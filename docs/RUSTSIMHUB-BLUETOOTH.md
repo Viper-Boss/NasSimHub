@@ -56,6 +56,23 @@ does not register a new line in the native web/Node device catalog.
 The existing AirSIM gateway remains subject to its original allowed private
 network access rules. Do not publish its plaintext ports on the Internet.
 
+## Concurrent radio validation
+
+Keep one private configuration per stick. Test several already-enrolled
+sticks with a read-only status request to each:
+
+```sh
+runuser -u nassimhub -- rustsimhub-bluetooth status-all /private/one.json /private/two.json
+```
+
+The command checks up to seven distinct peers within a shared ten-second
+deadline. It reports each line independently and exits unsuccessfully if any
+peer did not return status. It does not open media, edit pairings, or change
+the AirSIM gateway's single selected line. For a real N1 capacity test, start
+with two sticks, continue up to the controller's active-link limit, and verify
+that links overlap on the controller. Check media stability separately under
+concurrent voice load.
+
 ## Validation
 
 `go test -race ./internal/rustsimbt` uses two in-memory application streams to
