@@ -22,17 +22,19 @@ func WithBluetooth(fallback airsimgw.Backend, config Config) (airsimgw.Backend, 
 	if fallback == nil || !validLine(config.LineID) {
 		return nil, ErrInvalid
 	}
-	var client *Client
-	var err error
-	if config.SocketDirectory != "" {
-		client, err = newViaHost(config.SocketDirectory, config.Credential)
-	} else {
-		client, err = New(config.Peer, config.Credential)
-	}
+	client, err := config.NewClient()
 	if err != nil {
 		return nil, err
 	}
 	return &backend{Backend: fallback, line: config.LineID, client: client}, nil
+}
+
+// NewClient uses the same transport for the gateway and a read-only status check.
+func (config Config) NewClient() (*Client, error) {
+	if config.SocketDirectory != "" {
+		return newViaHost(config.SocketDirectory, config.Credential)
+	}
+	return New(config.Peer, config.Credential)
 }
 
 func validLine(value string) bool {

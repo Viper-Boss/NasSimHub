@@ -28,7 +28,18 @@ NasSimHub-Bluetooth credential before attempting a fresh enrollment.
 
 For a native NasSimHub process that can use host Bluetooth, omit the final
 socket-directory argument, then set `MODEMDECK_RUSTSIMHUB_BT_CONFIG` to the
-private config path. For Docker, create a host directory with mode 0700,
+private config path. On a native systemd installation, use a service drop-in
+and keep the private file under the service user's persistent data directory.
+Run this read-only check as the service user before configuring the gateway:
+
+```sh
+runuser -u nassimhub -- rustsimhub-bluetooth status /var/lib/nassimhub/rustsimhub-bluetooth/peer.json
+```
+
+The command makes one signed request, with a ten-second deadline, and prints
+the line state, operator, firmware and signal strength. The native service must
+allow `AF_BLUETOOTH` if its systemd unit uses an address-family allowlist.
+For Docker, create a host directory with mode 0700,
 and run the following host process under the same UID mapped into the container:
 
 ```sh

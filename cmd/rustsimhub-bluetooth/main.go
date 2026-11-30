@@ -18,13 +18,16 @@ import (
 )
 
 func run() error {
+	if len(os.Args) == 3 && os.Args[1] == "status" {
+		return readStatus(os.Args[2])
+	}
 	if len(os.Args) == 4 && os.Args[1] == "relay" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return rustsimbt.ServeHost(ctx, os.Args[3], os.Args[2])
 	}
 	if (len(os.Args) != 5 && len(os.Args) != 6) || os.Args[1] != "pair" {
-		return errors.New("usage: rustsimhub-bluetooth pair STICK_MAC LINE_ID ABSOLUTE_PRIVATE_FILE [CONTAINER_SOCKET_DIRECTORY] < pairing-code; or relay STICK_MAC PRIVATE_SOCKET_DIRECTORY")
+		return errors.New("usage: rustsimhub-bluetooth pair STICK_MAC LINE_ID ABSOLUTE_PRIVATE_FILE [CONTAINER_SOCKET_DIRECTORY] < pairing-code; status ABSOLUTE_PRIVATE_FILE; or relay STICK_MAC PRIVATE_SOCKET_DIRECTORY")
 	}
 	path := os.Args[4]
 	line := os.Args[3]
@@ -73,6 +76,24 @@ func run() error {
 	}
 	keep = true
 	return nil
+}
+
+func readStatus(path string) error {
+	config, err := rustsimbt.LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	client, err := config.NewClient()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := client.Status(ctx)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(status)
 }
 
 func main() {

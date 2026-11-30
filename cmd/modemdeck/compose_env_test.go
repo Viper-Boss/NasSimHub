@@ -94,6 +94,7 @@ func TestEveryEnvironmentVariableReachesTheContainer(t *testing.T) {
 		"docker-compose.cloudflare-turn.yml",
 		filepath.Join("deploy", "fnos", "compose.fnos.yml"),
 		"docker-compose.airsim.yml",
+		"docker-compose.rustsimhub-bluetooth.yml",
 	}
 	var compose strings.Builder
 	for _, name := range composeFiles {
