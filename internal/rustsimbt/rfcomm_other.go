@@ -14,5 +14,8 @@ func New(string, Credential) (*Client, error)                  { return nil, err
 func Pair(context.Context, string, string) (Credential, error) { return Credential{}, errPlatform }
 func LoadConfig(string) (Config, error)                        { return Config{}, errPlatform }
 func LoadPeerConfigs(string) ([]Config, error)                 { return nil, errPlatform }
+func PairProfile(context.Context, string, Candidate, string, string) (Config, error) {
+	return Config{}, errPlatform
+}
 
 func hostDial(string) (dialFunc, error) { return nil, errPlatform }

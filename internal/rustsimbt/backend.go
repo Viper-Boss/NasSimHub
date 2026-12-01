@@ -14,6 +14,12 @@ import (
 
 const MaxPeers = 7
 
+var (
+	ErrAlreadyPaired    = errors.New("RustSimHub Bluetooth: the stick or line is already bound")
+	ErrCandidateChanged = errors.New("RustSimHub Bluetooth: discovery details changed; scan again")
+	ErrEnrollmentBusy   = errors.New("RustSimHub Bluetooth: profile storage is busy")
+)
+
 type Config struct {
 	SocketDirectory string     `json:"socket_directory,omitempty"`
 	Peer            string     `json:"peer"`

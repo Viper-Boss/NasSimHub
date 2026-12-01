@@ -65,6 +65,37 @@ network access rules. Do not publish its plaintext ports on the Internet.
 
 ## Concurrent radio validation
 
+### Native pairing API
+
+The native API process must run on the Bluetooth host, be allowed to use BlueZ
+and RFCOMM, and have a writable private profile directory assigned via
+`MODEMDECK_RUSTSIMHUB_BT_PROFILES`. Existing administrator authentication and
+request-origin validation apply.
+
+| Method | API path | Result |
+| --- | --- | --- |
+| GET | `/api/v1/settings/rustsimhub-bluetooth` | Availability and installed bindings (MAC and line ID) |
+| POST | `/api/v1/settings/rustsimhub-bluetooth/scan` | A bounded Bluetooth scan followed by a list of matching RustSimHub advertisements |
+| POST | `/api/v1/settings/rustsimhub-bluetooth/pair` | Verify the one-time code, save the paired profile and activate it for the assigned gateway line |
+| GET | `/api/v1/settings/rustsimhub-bluetooth/verify?line_id=...` | Check a saved binding over authenticated Bluetooth using a fresh challenge |
+
+For pairing, send JSON with `candidate` copied verbatim from the scan,
+`line_id` assigned to the signed-in administrator, and `code` as a string of
+six ASCII digits. Display the candidate's `mac`, `wifi_ip`, `capacity_mib`,
+`boot_slot` and `firmware_version` before confirmation. An absent field is
+unknown. The API checks the same BlueZ advertisement again before submitting
+the code. Existing authenticated encrypted Bluetooth transport and the
+stick's owner-opened pairing window are required.
+
+Success returns HTTP 201 with the MAC and line ID. Verification returns
+`verified: true` only after a fresh device proof. Credentials and the code
+are never returned. On `bluetooth_pairing_unknown`, check the stick's binding
+status and the verification result before issuing another request. If the stick
+bound successfully and the N1 did not persist it, the stick owner can unbind
+and generate a new code. The API never resubmits the claim automatically.
+
+### Gateway profiles
+
 For a native gateway with multiple sticks, set
 `MODEMDECK_RUSTSIMHUB_BT_PROFILES` to a dedicated directory owned by the API
 service user (mode 0700). Keep a separate mode 0600 JSON profile for each stick

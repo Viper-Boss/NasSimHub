@@ -388,6 +388,7 @@ type API struct {
 	contactBackupDirectory     string
 	settingsSecrets            SecretBox
 	airsim                     *airsimgw.Gateway
+	rustSimHubBluetooth        *rustSimHubBluetooth
 	repository                 Repository
 	healthProbe                HealthProbe
 	capabilities               CapabilitySource
@@ -510,6 +511,10 @@ func New(repository Repository, options Options) (*API, error) {
 			backend, err = rustsimbt.WithBluetoothPeers(backend, configs)
 			if err != nil {
 				return nil, err
+			}
+			api.rustSimHubBluetooth = &rustSimHubBluetooth{
+				profiles: options.RustSimHubBluetoothProfiles, backend: backend, operation: make(chan struct{}, 1),
+				scan: rustsimbt.ScanCandidates, pair: rustsimbt.PairProfile,
 			}
 		} else if options.RustSimHubBluetoothConfig != "" {
 			config, err := rustsimbt.LoadConfig(options.RustSimHubBluetoothConfig)
@@ -805,6 +810,14 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.airsimPairing(response, request)
 	case "/api/v1/settings/airsim/devices/revoke":
 		api.postOnly(response, request, api.airsimRevoke)
+	case "/api/v1/settings/rustsimhub-bluetooth":
+		api.getOnly(response, request, api.rustSimHubBluetoothSettings)
+	case "/api/v1/settings/rustsimhub-bluetooth/scan":
+		api.postOnly(response, request, api.scanRustSimHubBluetooth)
+	case "/api/v1/settings/rustsimhub-bluetooth/pair":
+		api.postOnly(response, request, api.pairRustSimHubBluetooth)
+	case "/api/v1/settings/rustsimhub-bluetooth/verify":
+		api.getOnly(response, request, api.verifyRustSimHubBluetooth)
 	default:
 		if id, ok := accountSessionResourceID(request.URL.Path); ok {
 			api.accountSessionResource(response, request, id)

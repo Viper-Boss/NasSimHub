@@ -128,8 +128,9 @@ func defaultPort(explicit int, address string, fallback int) int {
 	return fallback
 }
 
-// SetBackend connects the gateway to NasSimHub. It must be called once,
-// before Serve.
+// SetBackend connects the gateway to NasSimHub. New requests use the new
+// backend. Bindings added at runtime wrap the existing backend so its active
+// calls and downstream ownership remain available to in-flight requests.
 func (g *Gateway) SetBackend(backend Backend) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

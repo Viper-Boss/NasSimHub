@@ -19,7 +19,11 @@ import (
 
 func run() error {
 	if len(os.Args) == 3 && os.Args[1] == "inspect" {
-		return inspectCandidate(os.Args[2])
+		result, err := rustsimbt.InspectCandidate(context.Background(), os.Args[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "status" {
 		return readStatus(os.Args[2])
@@ -46,7 +50,7 @@ func run() error {
 		return errors.New("configuration directory must be private with mode 0700")
 	}
 	if os.Args[1] == "pair-confirmed" {
-		stick, err := readCandidate(peer)
+		stick, err := rustsimbt.InspectCandidate(context.Background(), peer)
 		if err != nil {
 			return err
 		}
