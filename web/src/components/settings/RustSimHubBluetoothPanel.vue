@@ -1,0 +1,235 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Bluetooth, LoaderCircle } from '@lucide/vue'
+import {
+  getBluetoothBindings, pairBluetoothCandidate, scanBluetoothCandidates, verifyBluetoothBinding,
+  type BluetoothBinding, type BluetoothCandidate
+} from '../../api/rustSimHubBluetooth'
+import { ApiError } from '../../api/types'
+import { rustSimHubBluetoothMessages } from '../../i18n/rustSimHubBluetoothMessages'
+import { bootstrapResource, devicesResource, displayModuleLines, lineKey } from '../../state/workspace'
+import SelectControl from '../SelectControl.vue'
+import SettingsSection from './SettingsSection.vue'
+
+const { locale } = useI18n()
+const copy = computed(() => rustSimHubBluetoothMessages(locale.value))
+const available = ref<boolean | null>(null)
+const bindings = ref<BluetoothBinding[]>([])
+const candidates = ref<BluetoothCandidate[]>([])
+const peer = ref('')
+const line = ref('')
+const code = ref('')
+const scanned = ref(false)
+const running = ref<'load' | 'scan' | 'pair' | 'verify' | null>(null)
+const uncertain = ref(false)
+const notice = ref('')
+const error = ref('')
+let active: AbortController | undefined
+
+const selection = computed(() => candidates.value.find(item => item.mac === peer.value))
+const lines = computed(() =>
+  displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data)
+)
+const lineOptions = computed(() => lines.value.map(item => ({
+  value: lineKey(item),
+  label: item.line_label?.trim() || lineKey(item),
+  disabled: bindings.value.some(bound => bound.line_id === lineKey(item))
+})))
+const canPair = computed(() =>
+  !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
+  !bindings.value.some(bound => bound.mac === peer.value) &&
+  lineOptions.value.some(option => option.value === line.value && !option.disabled)
+)
+
+watch([peer, line], () => { code.value = '' }, { flush: 'sync' })
+
+function start(kind: NonNullable<typeof running.value>): AbortController | undefined {
+  if (active) return
+  active = new AbortController()
+  running.value = kind
+  notice.value = ''
+  error.value = ''
+  return active
+}
+
+function finish(operation: AbortController): void {
+  if (active !== operation) return
+  active = undefined
+  running.value = null
+}
+
+async function load(): Promise<void> {
+  const operation = start('load')
+  if (!operation) return
+  try {
+    const settings = await getBluetoothBindings()
+    if (operation.signal.aborted) return
+    available.value = settings.available
+    bindings.value = settings.bindings
+    if (uncertain.value) {
+      notice.value = copy.value.refreshed
+      uncertain.value = false
+    }
+  } catch {
+    if (!operation.signal.aborted) error.value = copy.value.readFailed
+  } finally {
+    finish(operation)
+  }
+}
+
+async function scan(): Promise<void> {
+  const operation = start('scan')
+  if (!operation) return
+  peer.value = ''
+  code.value = ''
+  candidates.value = []
+  scanned.value = false
+  try {
+    const result = await scanBluetoothCandidates(operation.signal)
+    if (operation.signal.aborted) return
+    candidates.value = result
+    scanned.value = true
+  } catch {
+    if (!operation.signal.aborted) error.value = copy.value.scanFailed
+  } finally {
+    finish(operation)
+  }
+}
+
+async function pair(): Promise<void> {
+  const stick = selection.value
+  if (!stick || !canPair.value) return
+  const operation = start('pair')
+  if (!operation) return
+  const submittedCode = code.value
+  code.value = ''
+  try {
+    const result = await pairBluetoothCandidate(stick, line.value, submittedCode, operation.signal)
+    if (operation.signal.aborted) return
+    bindings.value = [...bindings.value, result]
+    peer.value = ''
+    line.value = ''
+    notice.value = copy.value.saved
+  } catch (failure) {
+    if (operation.signal.aborted) return
+    const reason = failure instanceof ApiError ? failure.code : undefined
+    if (reason === 'bluetooth_candidate_changed') {
+      candidates.value = []
+      peer.value = ''
+      scanned.value = false
+      error.value = copy.value.changed
+    } else if (reason === 'bluetooth_pairing_conflict') {
+      error.value = copy.value.conflict
+    } else if (reason === 'bluetooth_pairing_failed') {
+      error.value = copy.value.refused
+    } else if (reason === 'bluetooth_busy') {
+      error.value = copy.value.busy
+    } else {
+      uncertain.value = true
+      error.value = copy.value.unknown
+    }
+  } finally {
+    finish(operation)
+  }
+}
+
+async function verify(binding: BluetoothBinding): Promise<void> {
+  const operation = start('verify')
+  if (!operation) return
+  try {
+    await verifyBluetoothBinding(binding)
+    if (!operation.signal.aborted) notice.value = copy.value.verified + ' ' + binding.mac
+  } catch (failure) {
+    if (operation.signal.aborted) return
+    error.value = failure instanceof ApiError && failure.code === 'bluetooth_binding_denied'
+      ? copy.value.denied
+      : copy.value.verifyFailed
+  } finally {
+    finish(operation)
+  }
+}
+
+onMounted(load)
+onBeforeUnmount(() => {
+  active?.abort()
+  active = undefined
+  code.value = ''
+})
+</script>
+
+<template>
+  <SettingsSection :title="copy.title" title-id="rustsimhub-bluetooth-title" mode="modules">
+    <template #icon><Bluetooth :size="18" /></template>
+    <div class="bluetooth-panel">
+      <div class="bluetooth-actions">
+        <button v-if="available" class="primary-button" type="button" :disabled="!!running" @click="scan">
+          {{ copy.scan }}
+        </button>
+        <button class="text-button" type="button" :disabled="!!running" @click="load">
+          {{ copy.refresh }}
+        </button>
+        <span v-if="running" role="status" class="bluetooth-actions">
+          <LoaderCircle class="spin" :size="16" aria-hidden="true" />{{ copy.working }}
+        </span>
+      </div>
+      <p v-if="available === false">{{ copy.unavailable }}</p>
+      <p v-if="error" role="alert" class="field-error">{{ error }}</p>
+      <p v-if="notice" role="status">{{ notice }}</p>
+
+      <template v-if="available">
+        <p v-if="scanned && !candidates.length">
+          {{ copy.noneFound }}
+        </p>
+        <form v-if="candidates.length" class="bluetooth-pair" @submit.prevent="pair">
+          <SelectControl v-model="peer" :options="candidates.map(item => ({ value: item.mac, label: item.mac }))"
+            :label="copy.select" :disabled="!!running" />
+          <template v-if="selection">
+            <dl class="bluetooth-details">
+              <div><dt>Wi-Fi IP</dt><dd>{{ selection.wifi_ip || '—' }}</dd></div>
+              <div><dt>{{ copy.capacity }}</dt><dd>{{ selection.capacity_mib ? selection.capacity_mib + ' MiB' : '—' }}</dd></div>
+              <div><dt>{{ copy.slot }}</dt><dd>{{ selection.boot_slot || '—' }}</dd></div>
+              <div><dt>MAC</dt><dd>{{ selection.mac }}</dd></div>
+              <div><dt>{{ copy.firmware }}</dt><dd>{{ selection.firmware_version || '—' }}</dd></div>
+            </dl>
+            <p v-if="bindings.some(binding => binding.mac === selection?.mac)">{{ copy.alreadyBound }}</p>
+            <template v-else>
+              <SelectControl v-model="line" :options="lineOptions" :label="copy.assign" :disabled="!!running" />
+              <p v-if="!lineOptions.some(option => !option.disabled)">{{ copy.noLines }}</p>
+              <label class="field">
+                <span>{{ copy.code }}</span>
+                <input v-model="code" inputmode="numeric" type="text" maxlength="6" autocomplete="off"
+                  spellcheck="false" :disabled="!!running || uncertain" />
+              </label>
+              <button class="primary-button" type="submit" :disabled="!canPair">{{ copy.confirm }}</button>
+            </template>
+          </template>
+        </form>
+
+        <div class="bluetooth-bindings">
+          <h4>{{ copy.bound }}</h4>
+          <p v-if="!bindings.length">{{ copy.noBindings }}</p>
+          <ul v-else>
+            <li v-for="binding in bindings" :key="binding.mac">
+              <span><strong>{{ binding.mac }}</strong><small>{{ lineOptions.find(item => item.value === binding.line_id)?.label || binding.line_id }}</small></span>
+              <button class="text-button" type="button" :disabled="!!running" @click="verify(binding)">{{ copy.verify }}</button>
+            </li>
+          </ul>
+        </div>
+      </template>
+    </div>
+  </SettingsSection>
+</template>
+
+<style scoped>
+.bluetooth-panel, .bluetooth-pair, .bluetooth-bindings { display: grid; gap: 0.9rem; }
+.bluetooth-panel p, .bluetooth-bindings h4 { margin: 0; }
+.bluetooth-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; }
+.bluetooth-pair { justify-items: start; }
+.bluetooth-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 0.75rem; width: 100%; margin: 0; }
+.bluetooth-details dd, .bluetooth-bindings ul { margin: 0; }
+.bluetooth-details dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bluetooth-bindings ul { list-style: none; padding: 0; }
+.bluetooth-bindings li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.65rem; padding-block: 0.45rem; }
+.bluetooth-bindings small { display: block; }
+</style>

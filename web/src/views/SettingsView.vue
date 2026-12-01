@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
+import { rustSimHubBluetoothMessages } from '../i18n/rustSimHubBluetoothMessages'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
@@ -17,6 +18,7 @@ import {
   LogOut,
   RadioTower,
   BellRing,
+  Bluetooth,
   Network,
   PhoneForwarded,
   RefreshCw,
@@ -87,6 +89,7 @@ const loadSmsForwardPanel = () => import('../components/settings/SmsForwardPanel
 const loadNetworkSwitchesPanel = () => import('../components/settings/NetworkSwitchesPanel.vue')
 const loadF50DevicePanel = () => import('../components/settings/F50DevicePanel.vue')
 const loadAirSIMPanel = () => import('../components/settings/AirSIMPanel.vue')
+const loadRustSimHubBluetoothPanel = () => import('../components/settings/RustSimHubBluetoothPanel.vue')
 
 const AccountPreferencesPanel = defineAsyncComponent(loadAccountPreferencesPanel)
 const SecuritySettingsPanel = defineAsyncComponent(loadSecuritySettingsPanel)
@@ -107,6 +110,7 @@ const SmsForwardPanel = defineAsyncComponent(loadSmsForwardPanel)
 const NetworkSwitchesPanel = defineAsyncComponent(loadNetworkSwitchesPanel)
 const F50DevicePanel = defineAsyncComponent(loadF50DevicePanel)
 const AirSIMPanel = defineAsyncComponent(loadAirSIMPanel)
+const RustSimHubBluetoothPanel = defineAsyncComponent(loadRustSimHubBluetoothPanel)
 const loadWireGuardPanel = () => import('../components/settings/WireGuardPanel.vue')
 const WireGuardPanel = defineAsyncComponent(loadWireGuardPanel)
 const loadDHTPanel = () => import('../components/settings/DHTPanel.vue')
@@ -127,7 +131,7 @@ function refreshDevices(): void {
   devicesRefreshTick.value += 1
 }
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const logoutPending = ref(false)
 const logoutError = ref('')
 const isAdmin = computed(() => sessionState.role === 'admin')
@@ -228,6 +232,12 @@ const sectionCatalog = computed<SettingsSectionDefinition[]>(() => [
     label: t('settings.airsim'),
     description: t('settings.airsimDescription'),
     icon: Smartphone
+  },
+  {
+    id: 'rustsimhub-bluetooth',
+    label: rustSimHubBluetoothMessages(locale.value).title,
+    description: rustSimHubBluetoothMessages(locale.value).description,
+    icon: Bluetooth
   },
   {
     id: 'net-switches',
@@ -361,6 +371,8 @@ function preloadSection(section: SettingsSection): void {
         return loadF50DevicePanel
       case 'airsim':
         return loadAirSIMPanel
+      case 'rustsimhub-bluetooth':
+        return loadRustSimHubBluetoothPanel
       case 'net-switches':
         return loadNetworkSwitchesPanel
       case 'wireguard':
@@ -639,6 +651,10 @@ onMounted(() => {
               <PageContentFrame mode="reading">
                 <AirSIMPanel />
               </PageContentFrame>
+            </div>
+
+            <div v-else-if="selectedSection === 'rustsimhub-bluetooth'" class="settings-content">
+              <PageContentFrame mode="reading"><RustSimHubBluetoothPanel /></PageContentFrame>
             </div>
 
             <div v-else-if="selectedSection === 'net-switches'" class="settings-content">

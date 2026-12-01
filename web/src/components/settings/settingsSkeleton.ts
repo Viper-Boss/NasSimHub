@@ -26,6 +26,7 @@ export function settingsSkeletonShape(section: string): SettingsSkeletonShape {
     case 'sms-forward':
     case 'f50':
     case 'airsim':
+    case 'rustsimhub-bluetooth':
     case 'net-switches':
       return 'form'
     case 'contacts':

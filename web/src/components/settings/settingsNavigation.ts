@@ -12,6 +12,7 @@ export type SettingsSection =
   | 'sms-forward'
   | 'f50'
   | 'airsim'
+  | 'rustsimhub-bluetooth'
   | 'net-switches'
   | 'nkn-network'
   | 'nkn-node'
@@ -45,6 +46,7 @@ export const SETTINGS_SECTION_ORDER: readonly SettingsSection[] = [
   'sms-forward',
   'f50',
   'airsim',
+  'rustsimhub-bluetooth',
   'net-switches',
   'nkn-network',
   'nkn-node',
@@ -77,6 +79,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   'f50',
   // Pairs a phone that then acts for the administrator who paired it.
   'airsim',
+  'rustsimhub-bluetooth',
   'net-switches',
   'users',
   'connectivity',
@@ -87,7 +90,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
 export function settingsSectionGroup(section: SettingsSection): SettingsSectionGroup {
   if (section === 'nkn-node' || section === 'nkn-network') return 'network'
   if (section === 'wireguard' || section === 'dht') return 'network'
-  if (['audio', 'call-services', 'devices', 'contacts', 'telegram', 'bark', 'sms-forward', 'airsim'].includes(section)) return 'communication'
+  if (['audio', 'call-services', 'devices', 'contacts', 'telegram', 'bark', 'sms-forward', 'airsim', 'rustsimhub-bluetooth'].includes(section)) return 'communication'
   if (['f50', 'net-switches', 'connectivity', 'pairing'].includes(section)) return 'network'
   return PERSONAL_SECTIONS.has(section) ? 'personal' : 'management'
 }

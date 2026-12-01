@@ -50,6 +50,7 @@ test('settings navigation groups personal and managed surfaces behind one visibi
       'f50',
       // Pairs an iPhone that then acts for the administrator who paired it.
       'airsim',
+      'rustsimhub-bluetooth',
       'net-switches',
       'connectivity',
       'diagnostics',
@@ -74,7 +75,7 @@ test('settings navigation groups personal and managed surfaces behind one visibi
   ]) {
     assert.equal(settingsSectionGroup(section), 'management')
   }
-  for (const section of ['audio', 'contacts', 'devices', 'telegram', 'bark', 'sms-forward', 'airsim']) {
+  for (const section of ['audio', 'contacts', 'devices', 'telegram', 'bark', 'sms-forward', 'airsim', 'rustsimhub-bluetooth']) {
     assert.equal(settingsSectionGroup(section), 'communication')
   }
   for (const section of ['pairing', 'f50', 'net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard']) {

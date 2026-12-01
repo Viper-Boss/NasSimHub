@@ -67,6 +67,12 @@ network access rules. Do not publish its plaintext ports on the Internet.
 
 ### Native pairing API
 
+In the NasSimHub administrator settings, open **RustSimHub Bluetooth**
+(`/settings/rustsimhub-bluetooth`). Scan, select the stick, check its details
+and choose an assigned line. Enter the current six-digit code from the
+stick's owner console and confirm. Use **Verify connection** to test the
+saved credential on the stick.
+
 The native API process must run on the Bluetooth host, be allowed to use BlueZ
 and RFCOMM, and have a writable private profile directory assigned via
 `MODEMDECK_RUSTSIMHUB_BT_PROFILES`. Existing administrator authentication and
@@ -103,8 +109,8 @@ and assign each one a different authorized NasSimHub line. The gateway loads
 up to seven profiles on startup. It rejects duplicate Bluetooth peers, line
 IDs and host socket directories. Each profile keeps its own credential and
 call ownership. The existing AirSIM connection still selects its line in
-Settings. Registering the lines in the main communications workspace and
-binding from the web interface are separate integration steps.
+Settings. Registering Bluetooth lines in the main communications workspace
+is a separate integration step.
 
 With Docker, use `docker-compose.rustsimhub-bluetooth-profiles.yml` and set
 `MODEMDECK_RUSTSIMHUB_BT_PROFILES_DIR` and
