@@ -35,7 +35,28 @@ func WithBluetooth(fallback airsimgw.Backend, config Config) (airsimgw.Backend, 
 	if err != nil {
 		return nil, err
 	}
-	return &backend{Backend: fallback, line: config.LineID, client: client}, nil
+	return &backend{Backend: fallback, line: config.LineID, client: client, callState: &callState{}}, nil
+}
+
+// WithUpdatedBluetooth replaces only the selected line. Unaffected lines keep
+// their existing clients and active call state, including during table swaps.
+func WithUpdatedBluetooth(current airsimgw.Backend, config Config) (airsimgw.Backend, error) {
+	var before []*backend
+	for node, ok := current.(*backend); ok; node, ok = node.Backend.(*backend) {
+		if node.line == config.LineID {
+			replacement, err := WithBluetooth(node.Backend, config)
+			if err != nil {
+				return nil, err
+			}
+			for i := len(before) - 1; i >= 0; i-- {
+				prior := before[i]
+				replacement = &backend{Backend: replacement, line: prior.line, client: prior.client, callState: prior.callState}
+			}
+			return replacement, nil
+		}
+		before = append(before, node)
+	}
+	return WithBluetooth(current, config)
 }
 
 // WithBluetoothPeers keeps each stick's call ownership and credentials separate.
@@ -81,8 +102,12 @@ func validLine(value string) bool {
 // pairing so another signed-in phone cannot control, renew, or hear it.
 type backend struct {
 	airsimgw.Backend
-	line         string
-	client       *Client
+	line   string
+	client *Client
+	*callState
+}
+
+type callState struct {
 	mu           sync.Mutex
 	call, holder string
 }

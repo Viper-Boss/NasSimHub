@@ -75,10 +75,10 @@ export async function scanBluetoothCandidates(signal: AbortSignal): Promise<Blue
   return result.map(candidate)
 }
 
-export async function pairBluetoothCandidate(stick: BluetoothCandidate, lineID: string, code: string, signal: AbortSignal): Promise<BluetoothBinding> {
+export async function pairBluetoothCandidate(stick: BluetoothCandidate, lineID: string, code: string, signal: AbortSignal, replaceExisting = false): Promise<BluetoothBinding> {
   if (!/^[0-9]{6}$/.test(code) || !lineID) throw new Error('Invalid Bluetooth pairing input')
   const result = binding(await writeJSON(base + '/pair', 'POST',
-    { candidate: stick, line_id: lineID, code }, 201, signal))
+    { candidate: stick, line_id: lineID, code, ...(replaceExisting ? { replace_existing: true } : {}) }, 201, signal))
   if (result.mac !== stick.mac || result.line_id !== lineID) {
     throw new Error('Pairing receipt did not match the chosen stick or line')
   }

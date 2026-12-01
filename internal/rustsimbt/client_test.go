@@ -155,7 +155,7 @@ func TestEnrollmentCallsAndPCMOverTwoApplicationStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := &backend{Backend: authority{}, line: "bt-line", client: newClient(dial, credential)}
+	adapter := &backend{Backend: authority{}, line: "bt-line", client: newClient(dial, credential), callState: &callState{}}
 	a := airsimgw.Identity{LineID: "bt-line", PairingID: "first"}
 	b := airsimgw.Identity{LineID: "bt-line", PairingID: "second"}
 	line, err := adapter.Line(ctx, a)

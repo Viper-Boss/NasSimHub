@@ -18,7 +18,7 @@ type rustSimHubBluetooth struct {
 	backend   airsimgw.Backend
 	operation chan struct{}
 	scan      func(context.Context) ([]rustsimbt.Candidate, error)
-	pair      func(context.Context, string, rustsimbt.Candidate, string, string) (rustsimbt.Config, error)
+	pair      func(context.Context, string, rustsimbt.Candidate, string, string, bool) (rustsimbt.Config, error)
 }
 
 type rustSimHubBinding struct {
@@ -101,6 +101,7 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 		Candidate rustsimbt.Candidate `json:"candidate"`
 		LineID    string              `json:"line_id"`
 		Code      string              `json:"code"`
+		Replace   bool                `json:"replace_existing"`
 	}
 	if !decodeJSONBodyWithLimit(response, request, &input, 1024) {
 		return
@@ -112,7 +113,7 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 	if !api.requireLineAccess(response, request, input.LineID) {
 		return
 	}
-	config, err := state.pair(request.Context(), state.profiles, input.Candidate, input.LineID, input.Code)
+	config, err := state.pair(request.Context(), state.profiles, input.Candidate, input.LineID, input.Code, input.Replace)
 	switch {
 	case errors.Is(err, rustsimbt.ErrUnknown):
 		writeError(response, http.StatusConflict, "bluetooth_pairing_unknown", "Pairing result is uncertain. Check both devices before trying again.", "")
@@ -130,7 +131,7 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 		writeError(response, http.StatusBadRequest, "bluetooth_pairing_failed", "Check the one-time code, Bluetooth connection and profile storage.", "")
 		return
 	}
-	backend, err := rustsimbt.WithBluetooth(state.backend, config)
+	backend, err := rustsimbt.WithUpdatedBluetooth(state.backend, config)
 	if err != nil {
 		writeError(response, http.StatusServiceUnavailable, "bluetooth_pairing_unknown", "Binding saved. Verify it before trying again.", "")
 		return

@@ -33,9 +33,9 @@ func TestRustSimHubBluetoothPairingEndpoint(t *testing.T) {
 	pairError := rustsimbt.ErrUnknown
 	api.rustSimHubBluetooth = &rustSimHubBluetooth{
 		profiles: t.TempDir(), backend: airsimBackend{api: api}, operation: make(chan struct{}, 1),
-		pair: func(_ context.Context, _ string, candidate rustsimbt.Candidate, line, code string) (rustsimbt.Config, error) {
+		pair: func(_ context.Context, _ string, candidate rustsimbt.Candidate, line, code string, replace bool) (rustsimbt.Config, error) {
 			calls++
-			if code != "000042" || candidate.FirmwareVersion != 132 || line != "line-a" {
+			if code != "000042" || candidate.FirmwareVersion != 132 || line != "line-a" || replace {
 				t.Fatal("incorrect pairing payload")
 			}
 			return rustsimbt.Config{Peer: candidate.MAC, LineID: line, Credential: rustsimbt.Credential{Agent: "private-fixture", Key: [32]byte{1}}}, pairError

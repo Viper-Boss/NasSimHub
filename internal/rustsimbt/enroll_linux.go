@@ -18,11 +18,11 @@ import (
 // established profiles from loading. Pairing requires a fresh manual code.
 const pairingStagingFile = ".pairing"
 
-func PairProfile(ctx context.Context, directory string, candidate Candidate, line string, code string) (Config, error) {
-	return pairProfile(ctx, directory, candidate, line, code, InspectCandidate, Pair)
+func PairProfile(ctx context.Context, directory string, candidate Candidate, line, code string, replace bool) (Config, error) {
+	return pairProfile(ctx, directory, candidate, line, code, replace, InspectCandidate, Pair)
 }
 
-func pairProfile(ctx context.Context, directory string, candidate Candidate, line string, code string,
+func pairProfile(ctx context.Context, directory string, candidate Candidate, line, code string, replace bool,
 	inspect func(context.Context, string) (Candidate, error),
 	pair func(context.Context, string, string) (Credential, error)) (Config, error) {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == "/" ||
@@ -46,17 +46,25 @@ func pairProfile(ctx context.Context, directory string, candidate Candidate, lin
 	if err := unix.Flock(root, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return Config{}, ErrEnrollmentBusy
 	}
-	existing, err := loadPeerConfigs(dir)
+	existing, err := loadPeerProfiles(dir)
 	if err != nil {
 		return Config{}, err
 	}
-	for _, config := range existing {
-		peer, err := net.ParseMAC(config.Peer)
-		if (err == nil && peer.String() == candidate.MAC) || config.LineID == line {
+	var previous *peerProfile
+	for i := range existing {
+		profile := &existing[i]
+		peer, err := net.ParseMAC(profile.config.Peer)
+		samePeer := err == nil && peer.String() == candidate.MAC
+		sameLine := profile.config.LineID == line
+		if !samePeer && !sameLine {
+			continue
+		}
+		if !replace || !samePeer || !sameLine || previous != nil {
 			return Config{}, ErrAlreadyPaired
 		}
+		previous = profile
 	}
-	if len(existing) == MaxPeers {
+	if replace && previous == nil || !replace && len(existing) == MaxPeers {
 		return Config{}, ErrAlreadyPaired
 	}
 	current, err := inspect(ctx, candidate.MAC)
@@ -82,8 +90,14 @@ func pairProfile(ctx context.Context, directory string, candidate Candidate, lin
 	}
 	config := Config{Peer: candidate.MAC, LineID: line, Credential: credential}
 	name := strings.ReplaceAll(candidate.MAC, ":", "") + ".json"
+	flags := uint(unix.RENAME_NOREPLACE)
+	if previous != nil {
+		config.SocketDirectory = previous.config.SocketDirectory
+		name = previous.name
+		flags = 0
+	}
 	if json.NewEncoder(stage).Encode(config) != nil || stage.Sync() != nil || stage.Close() != nil ||
-		unix.Renameat2(root, pairingStagingFile, root, name, unix.RENAME_NOREPLACE) != nil || dir.Sync() != nil {
+		unix.Renameat2(root, pairingStagingFile, root, name, flags) != nil || dir.Sync() != nil {
 		return Config{}, ErrUnknown
 	}
 	return config, nil

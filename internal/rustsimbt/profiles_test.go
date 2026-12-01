@@ -45,6 +45,19 @@ func TestBluetoothProfilesKeepLineAuthorizationAndCallStateSeparate(t *testing.T
 	if two.call != "" || two.holder != "" || one.client == two.client {
 		t.Fatal("paired sticks share call state")
 	}
+	two.call, two.holder = "call-two", "owner-two"
+	replacement := first
+	replacement.Credential.Key = [32]byte{3}
+	renewed, err := WithUpdatedBluetooth(wrapped, replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedTwo := renewed.(*backend)
+	updatedOne := updatedTwo.Backend.(*backend)
+	if updatedTwo.callState != two.callState || updatedTwo.client != two.client || updatedTwo.call != "call-two" ||
+		updatedOne.call != "" || updatedOne.client == one.client || updatedOne.Backend != fallback {
+		t.Fatal("rebind did not isolate the replaced line from the active line")
+	}
 	for _, line := range []string{"one", "two"} {
 		if _, err := wrapped.Line(context.Background(), airsimgw.Identity{LineID: line}); !errors.Is(err, airsimgw.ErrForbidden) {
 			t.Fatalf("line %s escaped existing scope check: %v", line, err)

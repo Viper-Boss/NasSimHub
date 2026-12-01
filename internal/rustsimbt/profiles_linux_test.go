@@ -24,13 +24,13 @@ func TestPairProfileBindsOnlyTheConfirmedStickAndKeepsPrivateReceipt(t *testing.
 	}
 	stale := actual
 	stale.FirmwareVersion--
-	if _, err := pairProfile(t.Context(), dir, stale, "line-a", "000042", inspect, pair); !errors.Is(err, ErrCandidateChanged) || count != 0 {
+	if _, err := pairProfile(t.Context(), dir, stale, "line-a", "000042", false, inspect, pair); !errors.Is(err, ErrCandidateChanged) || count != 0 {
 		t.Fatalf("stale details did not prevent pairing: %v", err)
 	}
-	if _, err := pairProfile(t.Context(), dir, actual, "line-a", "12345", inspect, pair); !errors.Is(err, ErrInvalid) || count != 0 {
+	if _, err := pairProfile(t.Context(), dir, actual, "line-a", "12345", false, inspect, pair); !errors.Is(err, ErrInvalid) || count != 0 {
 		t.Fatalf("invalid code did not prevent pairing: %v", err)
 	}
-	got, err := pairProfile(t.Context(), dir, actual, "line-a", "000042", inspect, pair)
+	got, err := pairProfile(t.Context(), dir, actual, "line-a", "000042", false, inspect, pair)
 	if err != nil || count != 1 {
 		t.Fatalf("paired %d times: %v", count, err)
 	}
@@ -38,8 +38,45 @@ func TestPairProfileBindsOnlyTheConfirmedStickAndKeepsPrivateReceipt(t *testing.
 	if err != nil || len(stored) != 1 || stored[0] != got {
 		t.Fatalf("binding did not survive reload: %v", err)
 	}
-	if _, err := pairProfile(t.Context(), dir, actual, "line-b", "000042", inspect, pair); !errors.Is(err, ErrAlreadyPaired) || count != 1 {
+	if _, err := pairProfile(t.Context(), dir, actual, "line-b", "000042", false, inspect, pair); !errors.Is(err, ErrAlreadyPaired) || count != 1 {
 		t.Fatalf("duplicate stick was accepted: %v", err)
+	}
+}
+
+func TestRebindOnlyReplacesTheMatchingProfileAfterStickApproval(t *testing.T) {
+	dir := t.TempDir()
+	stick := Candidate{MAC: "10:11:12:13:14:15"}
+	old := Config{LineID: "line-a", Peer: stick.MAC, Credential: Credential{Agent: "old", Key: [32]byte{3}}}
+	body, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir, "existing-profile.json")
+	if err := os.WriteFile(name, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	inspect := func(context.Context, string) (Candidate, error) { return stick, nil }
+	deny := func(context.Context, string, string) (Credential, error) { return Credential{}, ErrDenied }
+	if _, err := pairProfile(t.Context(), dir, stick, "line-a", "000042", true, inspect, deny); !errors.Is(err, ErrDenied) {
+		t.Fatalf("stick denial was not propagated: %v", err)
+	}
+	if saved, err := LoadConfig(name); err != nil || saved != old {
+		t.Fatalf("denial altered the previous profile: %v", err)
+	}
+	different := Candidate{MAC: "20:21:22:23:24:25"}
+	if _, err := pairProfile(t.Context(), dir, different, "line-a", "000042", true, inspect, deny); !errors.Is(err, ErrAlreadyPaired) {
+		t.Fatalf("different stick could replace the line: %v", err)
+	}
+	renewed := Credential{Agent: "new", Key: [32]byte{42}}
+	accept := func(context.Context, string, string) (Credential, error) { return renewed, nil }
+	if _, err := pairProfile(t.Context(), dir, stick, "line-a", "000042", true, inspect, accept); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := LoadConfig(name); err != nil || saved.Credential != renewed {
+		t.Fatalf("successful rebinding did not replace the private credential: %v", err)
+	}
+	if all, err := LoadPeerConfigs(dir); err != nil || len(all) != 1 {
+		t.Fatalf("rebinding left duplicate credentials: %v", err)
 	}
 }
 

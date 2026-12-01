@@ -39,16 +39,29 @@ func LoadPeerConfigs(path string) ([]Config, error) {
 	if unix.Fstat(fd, &stat) != nil || stat.Mode&0777 != 0700 || stat.Uid != uint32(os.Geteuid()) {
 		return nil, errors.New("RustSimHub Bluetooth: profile directory must be private")
 	}
-	return loadPeerConfigs(dir)
+	profiles, err := loadPeerProfiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	configs := make([]Config, 0, len(profiles))
+	for _, profile := range profiles {
+		configs = append(configs, profile.config)
+	}
+	return configs, nil
 }
 
-func loadPeerConfigs(dir *os.File) ([]Config, error) {
+type peerProfile struct {
+	name   string
+	config Config
+}
+
+func loadPeerProfiles(dir *os.File) ([]peerProfile, error) {
 	fd := int(dir.Fd())
 	names, err := dir.Readdirnames(MaxPeers + 2)
 	if (err != nil && !errors.Is(err, io.EOF)) || len(names) > MaxPeers+1 {
 		return nil, ErrInvalid
 	}
-	configs := make([]Config, 0, len(names))
+	profiles := make([]peerProfile, 0, len(names))
 	for _, name := range names {
 		if name == pairingStagingFile {
 			continue
@@ -64,12 +77,12 @@ func loadPeerConfigs(dir *os.File) ([]Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		configs = append(configs, config)
+		profiles = append(profiles, peerProfile{name: name, config: config})
 	}
-	if len(configs) > MaxPeers {
+	if len(profiles) > MaxPeers {
 		return nil, ErrInvalid
 	}
-	return configs, nil
+	return profiles, nil
 }
 
 func decodeConfig(fd int) (Config, error) {

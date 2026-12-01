@@ -28,18 +28,19 @@ const error = ref('')
 let active: AbortController | undefined
 
 const selection = computed(() => candidates.value.find(item => item.mac === peer.value))
+const existing = computed(() => bindings.value.find(item => item.mac === peer.value))
+const selectedLine = computed(() => existing.value?.line_id ?? line.value)
 const lines = computed(() =>
   displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data)
 )
 const lineOptions = computed(() => lines.value.map(item => ({
   value: lineKey(item),
   label: item.line_label?.trim() || lineKey(item),
-  disabled: bindings.value.some(bound => bound.line_id === lineKey(item))
+  disabled: bindings.value.some(bound => bound.line_id === lineKey(item) && bound.mac !== peer.value)
 })))
 const canPair = computed(() =>
   !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
-  !bindings.value.some(bound => bound.mac === peer.value) &&
-  lineOptions.value.some(option => option.value === line.value && !option.disabled)
+  lineOptions.value.some(option => option.value === selectedLine.value && !option.disabled)
 )
 
 watch([peer, line], () => { code.value = '' }, { flush: 'sync' })
@@ -103,11 +104,13 @@ async function pair(): Promise<void> {
   const operation = start('pair')
   if (!operation) return
   const submittedCode = code.value
+  const replacing = !!existing.value
+  const lineID = selectedLine.value
   code.value = ''
   try {
-    const result = await pairBluetoothCandidate(stick, line.value, submittedCode, operation.signal)
+    const result = await pairBluetoothCandidate(stick, lineID, submittedCode, operation.signal, replacing)
     if (operation.signal.aborted) return
-    bindings.value = [...bindings.value, result]
+    bindings.value = [...bindings.value.filter(bound => bound.mac !== result.mac), result]
     peer.value = ''
     line.value = ''
     notice.value = copy.value.saved
@@ -192,17 +195,17 @@ onBeforeUnmount(() => {
               <div><dt>MAC</dt><dd>{{ selection.mac }}</dd></div>
               <div><dt>{{ copy.firmware }}</dt><dd>{{ selection.firmware_version || '—' }}</dd></div>
             </dl>
-            <p v-if="bindings.some(binding => binding.mac === selection?.mac)">{{ copy.alreadyBound }}</p>
+            <p v-if="existing">{{ copy.rebindHint }}</p>
             <template v-else>
               <SelectControl v-model="line" :options="lineOptions" :label="copy.assign" :disabled="!!running" />
-              <p v-if="!lineOptions.some(option => !option.disabled)">{{ copy.noLines }}</p>
-              <label class="field">
-                <span>{{ copy.code }}</span>
-                <input v-model="code" inputmode="numeric" type="text" maxlength="6" autocomplete="off"
-                  spellcheck="false" :disabled="!!running || uncertain" />
-              </label>
-              <button class="primary-button" type="submit" :disabled="!canPair">{{ copy.confirm }}</button>
             </template>
+            <p v-if="!lineOptions.some(option => !option.disabled && (!existing || option.value === existing.line_id))">{{ copy.noLines }}</p>
+            <label class="field">
+              <span>{{ copy.code }}</span>
+              <input v-model="code" inputmode="numeric" type="text" maxlength="6" autocomplete="off"
+                spellcheck="false" :disabled="!!running || uncertain" />
+            </label>
+            <button class="primary-button" type="submit" :disabled="!canPair">{{ existing ? copy.rebind : copy.confirm }}</button>
           </template>
         </form>
 

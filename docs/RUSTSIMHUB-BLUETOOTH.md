@@ -100,6 +100,13 @@ status and the verification result before issuing another request. If the stick
 bound successfully and the N1 did not persist it, the stick owner can unbind
 and generate a new code. The API never resubmits the claim automatically.
 
+To rebind to the same line, first unlink NasSimHub in the stick's owner
+console and generate a fresh code. Select the same stick on the NasSimHub
+page and choose **Confirm rebind**. The API accepts `replace_existing: true`
+only for the same MAC and line. It replaces the saved credential after the
+stick accepts the fresh code. A denied or interrupted claim leaves the prior
+profile in place, and other lines keep their existing call state.
+
 ### Gateway profiles
 
 For a native gateway with multiple sticks, set
