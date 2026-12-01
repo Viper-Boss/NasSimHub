@@ -31,10 +31,18 @@ type busValue struct {
 }
 
 func inspectCandidate(address string) error {
+	result, err := readCandidate(address)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func readCandidate(address string) (candidate, error) {
 	mac, err := net.ParseMAC(address)
 	if err != nil || len(mac) != 6 || bytes.Equal(mac, make([]byte, 6)) ||
 		bytes.Equal(mac, bytes.Repeat([]byte{0xff}, 6)) {
-		return errors.New("enter a valid Bluetooth MAC")
+		return candidate{}, errors.New("enter a valid Bluetooth MAC")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -42,13 +50,9 @@ func inspectCandidate(address string) error {
 	out, err := exec.CommandContext(ctx, "/usr/bin/busctl", "--json=short", "get-property", "org.bluez",
 		path, "org.bluez.Device1", "ServiceData").Output()
 	if err != nil {
-		return errors.New("no discovery data for this device; run a BLE scan first")
+		return candidate{}, errors.New("no discovery data for this device; run a BLE scan first")
 	}
-	result, err := decodeServiceData(mac.String(), out)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	return decodeServiceData(mac.String(), out)
 }
 
 func decodeServiceData(mac string, body []byte) (candidate, error) {

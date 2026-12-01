@@ -15,22 +15,23 @@ Wi-Fi IPv4 address, eMMC capacity in MiB, running A/B slot and firmware version.
 The MAC is the address observed by BlueZ. Missing values stay unknown.
 Discovery data is informational and does not authorize a connection.
 
-Build with `go build ./cmd/rustsimhub-bluetooth`. Pair the N1 and stick with
-BlueZ using numeric confirmation on both devices. The stick operator must pin
-the N1 Bluetooth address and turn on the NasSimHub mode. On the stick console,
-open the existing AirSIM gateway enrollment window for this separate NAS
-credential. On the N1, run the command as the same effective UID that will
-read the credential:
+Build with `go build ./cmd/rustsimhub-bluetooth`. Use the encrypted BlueZ bond
+and turn on the stick's NasSimHub mode. The current firmware candidate still
+uses a maintenance-pinned N1 Bluetooth address. On the stick's owner page,
+open the NasSimHub pairing window. It has a separate six-digit code, lives
+for two minutes, and can create only one durable NAS binding. On the N1,
+run the command as the same effective UID that will read the credential:
 
 ```sh
-rustsimhub-bluetooth pair STICK_MAC APPROVED_LINE_ID /private/peer.json /run/rustsimhub-bt
+rustsimhub-bluetooth pair-confirmed STICK_MAC APPROVED_LINE_ID /private/peer.json /run/rustsimhub-bt
 ```
 
-Provide the six-digit code on stdin. The directory must already be private
+The command displays the inspected stick information before reading the
+six-digit code on stdin. The directory must already be private
 (0700). Do not pass the code in an argument. The file is created once with
 0600 permissions; it is not printed or overwritten. If pairing's result is
 unknown, check the list of pairings on RustSimHub and revoke an orphaned
-NasSimHub-Bluetooth credential before attempting a fresh enrollment.
+NasSimHub binding as the stick administrator before requesting a new code.
 
 For a native NasSimHub process that can use host Bluetooth, omit the final
 socket-directory argument, then set `MODEMDECK_RUSTSIMHUB_BT_CONFIG` to the

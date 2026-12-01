@@ -32,11 +32,12 @@ func run() error {
 		defer stop()
 		return rustsimbt.ServeHost(ctx, os.Args[3], os.Args[2])
 	}
-	if (len(os.Args) != 5 && len(os.Args) != 6) || os.Args[1] != "pair" {
-		return errors.New("usage: rustsimhub-bluetooth inspect STICK_MAC; pair STICK_MAC LINE_ID ABSOLUTE_PRIVATE_FILE [CONTAINER_SOCKET_DIRECTORY] < pairing-code; status ABSOLUTE_PRIVATE_FILE; status-all PRIVATE_FILE...; or relay STICK_MAC PRIVATE_SOCKET_DIRECTORY")
+	if (len(os.Args) != 5 && len(os.Args) != 6) || (os.Args[1] != "pair" && os.Args[1] != "pair-confirmed") {
+		return errors.New("usage: rustsimhub-bluetooth inspect STICK_MAC; pair or pair-confirmed STICK_MAC LINE_ID ABSOLUTE_PRIVATE_FILE [CONTAINER_SOCKET_DIRECTORY]; status ABSOLUTE_PRIVATE_FILE; status-all PRIVATE_FILE...; or relay STICK_MAC PRIVATE_SOCKET_DIRECTORY")
 	}
 	path := os.Args[4]
 	line := os.Args[3]
+	peer := os.Args[2]
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(line) == "" || len(line) > 128 || strings.ContainsAny(line, "\r\n\x00") {
 		return rustsimbt.ErrInvalid
 	}
@@ -44,6 +45,23 @@ func run() error {
 	if err != nil || !parent.IsDir() || parent.Mode().Perm() != 0700 {
 		return errors.New("configuration directory must be private with mode 0700")
 	}
+	if os.Args[1] == "pair-confirmed" {
+		stick, err := readCandidate(peer)
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(os.Stderr).Encode(stick); err != nil {
+			return err
+		}
+		peer = stick.MAC
+		fmt.Fprintln(os.Stderr, "Verify this stick and enter its one-time six-digit pairing code:")
+	}
+	// Never put the code or secret into a command argument or output.
+	lineInput, continued, err := bufio.NewReaderSize(os.Stdin, 32).ReadLine()
+	if err != nil || continued || !validCode(lineInput) {
+		return rustsimbt.ErrInvalid
+	}
+	defer clear(lineInput)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return errors.New("cannot create new private configuration")
@@ -55,19 +73,13 @@ func run() error {
 			_ = os.Remove(path)
 		}
 	}()
-	// Never put the code or secret into a command argument or output.
-	lineInput, _, err := bufio.NewReaderSize(os.Stdin, 32).ReadLine()
-	if err != nil || len(lineInput) != 6 {
-		return rustsimbt.ErrInvalid
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	credential, err := rustsimbt.Pair(ctx, os.Args[2], string(lineInput))
-	clear(lineInput)
+	credential, err := rustsimbt.Pair(ctx, peer, string(lineInput))
 	if err != nil {
 		return err
 	}
-	config := rustsimbt.Config{Peer: os.Args[2], LineID: line, Credential: credential}
+	config := rustsimbt.Config{Peer: peer, LineID: line, Credential: credential}
 	if len(os.Args) == 6 {
 		config.SocketDirectory = os.Args[5]
 	}
@@ -82,6 +94,18 @@ func run() error {
 	}
 	keep = true
 	return nil
+}
+
+func validCode(code []byte) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, digit := range code {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func readStatus(path string) error {
