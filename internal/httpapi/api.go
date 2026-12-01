@@ -303,15 +303,16 @@ type NetworkService interface {
 }
 
 type Options struct {
-	RustSimHubBluetoothConfig string
-	ContactBackupDirectory    string
-	HealthProbe               HealthProbe
-	Capabilities              CapabilitySource
-	Communications            CommunicationService
-	DeviceConfigurations      DeviceConfigurationService
-	WireGuard                 WireGuardService
-	DHT                       DHTService
-	CallServices              CallServicesService
+	RustSimHubBluetoothConfig   string
+	RustSimHubBluetoothProfiles string
+	ContactBackupDirectory      string
+	HealthProbe                 HealthProbe
+	Capabilities                CapabilitySource
+	Communications              CommunicationService
+	DeviceConfigurations        DeviceConfigurationService
+	WireGuard                   WireGuardService
+	DHT                         DHTService
+	CallServices                CallServicesService
 	// IssuerPublicKey is the base64 Ed25519 key that licence certificates are
 	// verified against. Empty locks every paid feature, which is the correct
 	// behaviour for a build with no key -- see internal/license.
@@ -433,6 +434,9 @@ type API struct {
 }
 
 func New(repository Repository, options Options) (*API, error) {
+	if options.RustSimHubBluetoothConfig != "" && options.RustSimHubBluetoothProfiles != "" {
+		return nil, errors.New("configure either a RustSimHub Bluetooth profile directory or a single profile")
+	}
 	if repository == nil {
 		return nil, ErrRepositoryRequired
 	}
@@ -498,7 +502,16 @@ func New(repository Repository, options Options) (*API, error) {
 	api.releasePeers = newReleasePeers(api)
 	if api.airsim != nil {
 		var backend airsimgw.Backend = airsimBackend{api: api}
-		if options.RustSimHubBluetoothConfig != "" {
+		if options.RustSimHubBluetoothProfiles != "" {
+			configs, err := rustsimbt.LoadPeerConfigs(options.RustSimHubBluetoothProfiles)
+			if err != nil {
+				return nil, err
+			}
+			backend, err = rustsimbt.WithBluetoothPeers(backend, configs)
+			if err != nil {
+				return nil, err
+			}
+		} else if options.RustSimHubBluetoothConfig != "" {
 			config, err := rustsimbt.LoadConfig(options.RustSimHubBluetoothConfig)
 			if err != nil {
 				return nil, err

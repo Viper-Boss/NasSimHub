@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -20,6 +21,47 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("RustSimHub Bluetooth: cannot open private configuration")
 	}
+	return decodeConfig(fd)
+}
+
+// LoadPeerConfigs reads only private, directly contained profile files.
+func LoadPeerConfigs(path string) ([]Config, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return nil, ErrInvalid
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, errors.New("RustSimHub Bluetooth: cannot open private profile directory")
+	}
+	dir := os.NewFile(uintptr(fd), "rustsimhub-bt-profiles")
+	defer dir.Close()
+	var stat unix.Stat_t
+	if unix.Fstat(fd, &stat) != nil || stat.Mode&0777 != 0700 || stat.Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("RustSimHub Bluetooth: profile directory must be private")
+	}
+	names, err := dir.Readdirnames(MaxPeers + 1)
+	if (err != nil && !errors.Is(err, io.EOF)) || len(names) > MaxPeers {
+		return nil, ErrInvalid
+	}
+	configs := make([]Config, 0, len(names))
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
+			return nil, ErrInvalid
+		}
+		profile, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, errors.New("RustSimHub Bluetooth: cannot open a private profile")
+		}
+		config, err := decodeConfig(profile)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, config)
+	}
+	return configs, nil
+}
+
+func decodeConfig(fd int) (Config, error) {
 	file := os.NewFile(uintptr(fd), "rustsimhub-bt-config")
 	defer file.Close()
 	var stat unix.Stat_t

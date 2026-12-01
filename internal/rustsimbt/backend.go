@@ -4,12 +4,15 @@ package rustsimbt
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/airsimgw"
 )
+
+const MaxPeers = 7
 
 type Config struct {
 	SocketDirectory string     `json:"socket_directory,omitempty"`
@@ -27,6 +30,32 @@ func WithBluetooth(fallback airsimgw.Backend, config Config) (airsimgw.Backend, 
 		return nil, err
 	}
 	return &backend{Backend: fallback, line: config.LineID, client: client}, nil
+}
+
+// WithBluetoothPeers keeps each stick's call ownership and credentials separate.
+// All other lines still use the existing NasSimHub backend.
+func WithBluetoothPeers(fallback airsimgw.Backend, configs []Config) (airsimgw.Backend, error) {
+	if fallback == nil || len(configs) > MaxPeers {
+		return nil, ErrInvalid
+	}
+	peers := make(map[string]bool, len(configs))
+	lines := make(map[string]bool, len(configs))
+	sockets := make(map[string]bool, len(configs))
+	for _, config := range configs {
+		mac, err := net.ParseMAC(config.Peer)
+		if err != nil || len(mac) != 6 || mac.String() == "00:00:00:00:00:00" ||
+			mac.String() == "ff:ff:ff:ff:ff:ff" || peers[mac.String()] || lines[config.LineID] ||
+			(config.SocketDirectory != "" && sockets[config.SocketDirectory]) {
+			return nil, ErrInvalid
+		}
+		config.Peer = mac.String()
+		peers[config.Peer], lines[config.LineID], sockets[config.SocketDirectory] = true, true, true
+		fallback, err = WithBluetooth(fallback, config)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return fallback, nil
 }
 
 // NewClient uses the same transport for the gateway and a read-only status check.

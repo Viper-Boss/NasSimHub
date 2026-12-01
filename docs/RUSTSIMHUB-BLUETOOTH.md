@@ -65,6 +65,24 @@ network access rules. Do not publish its plaintext ports on the Internet.
 
 ## Concurrent radio validation
 
+For a native gateway with multiple sticks, set
+`MODEMDECK_RUSTSIMHUB_BT_PROFILES` to a dedicated directory owned by the API
+service user (mode 0700). Keep a separate mode 0600 JSON profile for each stick
+and assign each one a different authorized NasSimHub line. The gateway loads
+up to seven profiles on startup. It rejects duplicate Bluetooth peers, line
+IDs and host socket directories. Each profile keeps its own credential and
+call ownership. The existing AirSIM connection still selects its line in
+Settings. Registering the lines in the main communications workspace and
+binding from the web interface are separate integration steps.
+
+With Docker, use `docker-compose.rustsimhub-bluetooth-profiles.yml` and set
+`MODEMDECK_RUSTSIMHUB_BT_PROFILES_DIR` and
+`MODEMDECK_RUSTSIMHUB_BT_HOST_SOCKETS` to the host paths. Start one existing
+`relay` per stick using a different subdirectory of the host socket root.
+Set each profile's socket directory to its matching container path under
+`/run/rustsimhub-bt`. Use either the single-profile or the multi-profile
+deployment settings.
+
 Keep one private configuration per stick. Test several already-enrolled
 sticks with a read-only status request to each:
 
@@ -75,7 +93,7 @@ runuser -u nassimhub -- rustsimhub-bluetooth status-all /private/one.json /priva
 The command checks up to seven distinct peers within a shared ten-second
 deadline. It reports each line independently and exits unsuccessfully if any
 peer did not return status. It does not open media, edit pairings, or change
-the AirSIM gateway's single selected line. For a real N1 capacity test, start
+the AirSIM gateway's selected line. For a real N1 capacity test, start
 with two sticks, continue up to the controller's active-link limit, and verify
 that links overlap on the controller. Check media stability separately under
 concurrent voice load.

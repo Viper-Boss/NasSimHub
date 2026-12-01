@@ -1,0 +1,18 @@
+# Optional multi-stick transport. Choose this overlay or the one for a single peer.
+services:
+  api:
+    environment:
+      MODEMDECK_RUSTSIMHUB_BT_PROFILES: /run/rustsimhub-bt-profiles
+    volumes:
+      - type: bind
+        source: ${MODEMDECK_RUSTSIMHUB_BT_PROFILES_DIR:?set the private Bluetooth profile directory}
+        target: /run/rustsimhub-bt-profiles
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MODEMDECK_RUSTSIMHUB_BT_HOST_SOCKETS:?set the private N1 socket directory}
+        target: /run/rustsimhub-bt
+        read_only: true
+        bind:
+          create_host_path: false
