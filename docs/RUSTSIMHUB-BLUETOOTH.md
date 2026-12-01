@@ -37,6 +37,15 @@ For a native NasSimHub process that can use host Bluetooth, omit the final
 socket-directory argument, then set `MODEMDECK_RUSTSIMHUB_BT_CONFIG` to the
 private config path. On a native systemd installation, use a service drop-in
 and keep the private file under the service user's persistent data directory.
+
+Build the native API with CGO and libopus, as in the production
+`Dockerfile`. The main binary initializes the Opus factory during startup.
+For a static ARM64 build, use an ARM64 compiler and libopus, `CGO_ENABLED=1`,
+`-tags=netgo,osusergo`, and
+`-ldflags="-s -w -linkmode=external -extldflags=-static"`. Launch the
+resulting binary against a disposable data directory and check API
+liveness and administrator access before switching the installed release.
+
 Run this read-only check as the service user before configuring the gateway:
 
 ```sh
