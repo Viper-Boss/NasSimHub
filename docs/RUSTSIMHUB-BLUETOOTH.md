@@ -9,6 +9,12 @@ are outside this provider. There are no new listening TCP ports.
 
 ## Pairing and host
 
+The discovery command `rustsimhub-bluetooth inspect STICK_MAC` reads the
+RustSimHub BLE advertisement cached by the N1's BlueZ scanner. It decodes the
+Wi-Fi IPv4 address, eMMC capacity in MiB, running A/B slot and firmware version.
+The MAC is the address observed by BlueZ. Missing values stay unknown.
+Discovery data is informational and does not authorize a connection.
+
 Build with `go build ./cmd/rustsimhub-bluetooth`. Pair the N1 and stick with
 BlueZ using numeric confirmation on both devices. The stick operator must pin
 the N1 Bluetooth address and turn on the NasSimHub mode. On the stick console,
