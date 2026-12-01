@@ -118,6 +118,12 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 	case errors.Is(err, rustsimbt.ErrUnknown):
 		writeError(response, http.StatusConflict, "bluetooth_pairing_unknown", "Pairing result is uncertain. Check both devices before trying again.", "")
 		return
+	case errors.Is(err, rustsimbt.ErrPairingWindow):
+		writeError(response, http.StatusGone, "bluetooth_pairing_window_closed", "Open a fresh pairing window on the stick.", "")
+		return
+	case errors.Is(err, rustsimbt.ErrPairingCode):
+		writeError(response, http.StatusBadRequest, "bluetooth_pairing_code_rejected", "Enter the current six-digit pairing code.", "code")
+		return
 	case errors.Is(err, rustsimbt.ErrAlreadyPaired):
 		writeError(response, http.StatusConflict, "bluetooth_pairing_conflict", "This stick or line is already bound, or the profile limit was reached.", "")
 		return

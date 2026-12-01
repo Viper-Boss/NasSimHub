@@ -32,9 +32,11 @@ const (
 )
 
 var (
-	ErrInvalid = errors.New("RustSimHub Bluetooth: invalid command or reply")
-	ErrDenied  = errors.New("RustSimHub Bluetooth: authentication or authority denied")
-	ErrUnknown = errors.New("RustSimHub Bluetooth: command outcome unknown")
+	ErrInvalid       = errors.New("RustSimHub Bluetooth: invalid command or reply")
+	ErrDenied        = errors.New("RustSimHub Bluetooth: authentication or authority denied")
+	ErrUnknown       = errors.New("RustSimHub Bluetooth: command outcome unknown")
+	ErrPairingWindow = errors.New("RustSimHub Bluetooth: pairing window expired or replaced")
+	ErrPairingCode   = errors.New("RustSimHub Bluetooth: pairing code rejected")
 )
 
 type dialFunc func(context.Context, byte) (net.Conn, error)
@@ -123,7 +125,12 @@ func (c *Client) exchange(ctx context.Context, pairing bool, method, path string
 		return "", unknownWrite(method, err)
 	}
 	defer reply.Body.Close()
-	if reply.StatusCode == 401 || reply.StatusCode == 403 {
+	if pairing && (reply.StatusCode < 200 || reply.StatusCode > 299) {
+		if err := pairingRejection(reply); err != nil {
+			return "", err
+		}
+	}
+	if !pairing && (reply.StatusCode == http.StatusUnauthorized || reply.StatusCode == http.StatusForbidden) {
 		return "", ErrDenied
 	}
 	if reply.StatusCode < 200 || reply.StatusCode > 299 {
@@ -137,6 +144,40 @@ func (c *Client) exchange(ctx context.Context, pairing bool, method, path string
 		return "", unknownWrite(method, ErrInvalid)
 	}
 	return nonce, nil
+}
+
+// These exact gateway errors are returned before a registration can be saved.
+// A short read, unexpected status or malformed response must keep the
+// existing unknown-write handling for a claim.
+func pairingRejection(reply *http.Response) error {
+	switch reply.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict, http.StatusGone:
+	default:
+		return nil
+	}
+	if reply.ContentLength <= 0 || reply.ContentLength > 1024 || len(reply.TransferEncoding) != 0 {
+		return nil
+	}
+	var response struct {
+		Error string `json:"error"`
+	}
+	raw, err := io.ReadAll(reply.Body)
+	if err != nil || int64(len(raw)) != reply.ContentLength || json.Unmarshal(raw, &response) != nil {
+		return nil
+	}
+	switch {
+	case reply.StatusCode == http.StatusGone && response.Error == "pairing_expired",
+		reply.StatusCode == http.StatusBadRequest && response.Error == "invalid_session":
+		return ErrPairingWindow
+	case reply.StatusCode == http.StatusUnauthorized && response.Error == "pairing_auth_failed":
+		return ErrPairingCode
+	case reply.StatusCode == http.StatusForbidden && response.Error == "private_network_required":
+		return ErrDenied
+	case reply.StatusCode == http.StatusConflict && response.Error == "too_many_paired_devices":
+		return ErrAlreadyPaired
+	default:
+		return nil
+	}
 }
 
 func unknownWrite(method string, err error) error {

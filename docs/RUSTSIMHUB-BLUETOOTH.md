@@ -95,7 +95,10 @@ stick's owner-opened pairing window are required.
 
 Success returns HTTP 201 with the MAC and line ID. Verification returns
 `verified: true` only after a fresh device proof. Credentials and the code
-are never returned. On `bluetooth_pairing_unknown`, check the stick's binding
+are never returned. The stick can report an expired or replaced pairing window
+(`bluetooth_pairing_window_closed`) or reject a code
+(`bluetooth_pairing_code_rejected`). Open a new window for the first error
+and check the current code for the second. On `bluetooth_pairing_unknown`, check the stick's binding
 status and the verification result before issuing another request. If the stick
 bound successfully and the N1 did not persist it, the stick owner can unbind
 and generate a new code. The API never resubmits the claim automatically.

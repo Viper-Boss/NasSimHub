@@ -12,6 +12,9 @@ import (
 
 func TestPairProfileBindsOnlyTheConfirmedStickAndKeepsPrivateReceipt(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	actual := Candidate{MAC: "10:11:12:13:14:15", FirmwareVersion: 132}
 	inspect := func(context.Context, string) (Candidate, error) { return actual, nil }
 	count := 0
@@ -45,6 +48,9 @@ func TestPairProfileBindsOnlyTheConfirmedStickAndKeepsPrivateReceipt(t *testing.
 
 func TestRebindOnlyReplacesTheMatchingProfileAfterStickApproval(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	stick := Candidate{MAC: "10:11:12:13:14:15"}
 	old := Config{LineID: "line-a", Peer: stick.MAC, Credential: Credential{Agent: "old", Key: [32]byte{3}}}
 	body, err := json.Marshal(old)

@@ -69,8 +69,16 @@ func TestRustSimHubBluetoothPairingEndpoint(t *testing.T) {
 	if got := do(admin, body); got.Code != http.StatusConflict || calls != 1 || !strings.Contains(got.Body.String(), "bluetooth_pairing_unknown") {
 		t.Fatalf("ambiguous pairing was retried or misreported: %d", got.Code)
 	}
+	pairError = rustsimbt.ErrPairingWindow
+	if got := do(admin, body); got.Code != http.StatusGone || calls != 2 || !strings.Contains(got.Body.String(), "bluetooth_pairing_window_closed") {
+		t.Fatalf("expired window was misreported: %d", got.Code)
+	}
+	pairError = rustsimbt.ErrPairingCode
+	if got := do(admin, body); got.Code != http.StatusBadRequest || calls != 3 || !strings.Contains(got.Body.String(), "bluetooth_pairing_code_rejected") {
+		t.Fatalf("invalid code was misreported: %d", got.Code)
+	}
 	pairError = nil
-	if got := do(admin, body); got.Code != http.StatusCreated || calls != 2 ||
+	if got := do(admin, body); got.Code != http.StatusCreated || calls != 4 ||
 		strings.Contains(got.Body.String(), "000042") || strings.Contains(got.Body.String(), "private-fixture") {
 		t.Fatalf("pairing reply did not report a safe receipt: %d", got.Code)
 	}
@@ -78,6 +86,9 @@ func TestRustSimHubBluetoothPairingEndpoint(t *testing.T) {
 
 func TestBTVerify(t *testing.T) {
 	root, sockets := t.TempDir(), t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(sockets, "control.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)

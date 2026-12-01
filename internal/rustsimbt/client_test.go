@@ -23,6 +23,56 @@ type authority struct{ airsimgw.Backend }
 
 func (authority) Authorize(context.Context, airsimgw.Identity) error { return nil }
 
+func TestPairingRejectionsKeepLostClaimUncertain(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		body    string
+		partial bool
+		want    error
+	}{
+		{410, `{"error":"pairing_expired"}`, false, ErrPairingWindow},
+		{400, `{"error":"invalid_session"}`, false, ErrPairingWindow},
+		{401, `{"error":"pairing_auth_failed"}`, false, ErrPairingCode},
+		{409, `{"error":"too_many_paired_devices"}`, false, ErrAlreadyPaired},
+		{410, `{"error":"pairing_expired"}`, true, ErrUnknown},
+		{401, `{"error":"unrecognized"}`, false, ErrUnknown},
+		{503, `{"error":"agent_unavailable"}`, false, ErrUnknown},
+	} {
+		t.Run(fmt.Sprintf("%d/%s/%t", tc.status, tc.body, tc.partial), func(t *testing.T) {
+			dial := func(_ context.Context, _ byte) (net.Conn, error) {
+				client, server := net.Pipe()
+				t.Cleanup(func() { _ = server.Close() })
+				go func() {
+					defer server.Close()
+					input := bufio.NewReader(server)
+					if _, err := input.ReadByte(); err != nil {
+						t.Error(err)
+						return
+					}
+					request, err := http.ReadRequest(input)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					request.Body.Close()
+					length := len(tc.body)
+					if tc.partial {
+						length++
+					}
+					_, _ = fmt.Fprintf(server, "HTTP/1.1 %d Error\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+						tc.status, length, tc.body)
+				}()
+				return client, nil
+			}
+			_, err := newClient(dial, Credential{}).exchange(context.Background(), true,
+				http.MethodPost, "/pair/v1/claim", nil, new(any))
+			if !errors.Is(err, tc.want) || (tc.want != ErrUnknown && errors.Is(err, ErrUnknown)) {
+				t.Fatalf("pairing returned %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestEnrollmentCallsAndPCMOverTwoApplicationStreams(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -124,6 +124,10 @@ async function pair(): Promise<void> {
       error.value = copy.value.changed
     } else if (reason === 'bluetooth_pairing_conflict') {
       error.value = copy.value.conflict
+    } else if (reason === 'bluetooth_pairing_window_closed') {
+      error.value = copy.value.windowClosed
+    } else if (reason === 'bluetooth_pairing_code_rejected') {
+      error.value = copy.value.codeRejected
     } else if (reason === 'bluetooth_pairing_failed') {
       error.value = copy.value.refused
     } else if (reason === 'bluetooth_busy') {
