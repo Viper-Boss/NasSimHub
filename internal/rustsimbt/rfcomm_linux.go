@@ -132,7 +132,22 @@ func Pair(ctx context.Context, peer, code string) (Credential, error) {
 	if err != nil {
 		return Credential{}, err
 	}
-	return enroll(ctx, dial, code)
+	// The pairing read and claim use separate HTTP connections on the same
+	// RFCOMM channel. The first socket can close before BlueZ finishes the
+	// channel disconnect. Let it settle before opening the claim connection.
+	reopen := false
+	return enroll(ctx, func(ctx context.Context, channel byte) (net.Conn, error) {
+		if reopen {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2500 * time.Millisecond):
+			}
+		}
+		conn, err := dial(ctx, channel)
+		reopen = err == nil
+		return conn, err
+	}, code)
 }
 
 func hostDial(peer string) (dialFunc, error) { return dialRFCOMM(peer) }

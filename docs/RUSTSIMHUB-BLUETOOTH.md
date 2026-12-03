@@ -121,6 +121,12 @@ profile in place, and other lines keep their existing call state.
 
 ### Gateway profiles
 
+In Settings, the RustSimHub Bluetooth switch controls pairing, verification,
+and Bluetooth access to existing gateway lines. Turning it off retains the
+stored bindings. Finish an active Bluetooth call before turning it off.
+Select **Bind device only** to establish and verify a binding without an existing
+communications line. An assigned line is still required for call routing.
+
 For a native gateway with multiple sticks, set
 `MODEMDECK_RUSTSIMHUB_BT_PROFILES` to a dedicated directory owned by the API
 service user (mode 0700). Keep a separate mode 0600 JSON profile for each stick

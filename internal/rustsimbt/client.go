@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/airsimproto"
@@ -48,11 +49,19 @@ type Credential struct {
 
 type Client struct {
 	dial       dialFunc
+	disabled   atomic.Bool
 	credential Credential
 	control    chan struct{}
 	mu         sync.Mutex
 	owned      string
 	audio      *PCM
+}
+
+func (c *Client) connect(ctx context.Context, channel byte) (net.Conn, error) {
+	if c.disabled.Load() {
+		return nil, ErrBluetoothDisabled
+	}
+	return c.dial(ctx, channel)
 }
 
 func newClient(dial dialFunc, credential Credential) *Client {
@@ -103,7 +112,7 @@ func (c *Client) exchange(ctx context.Context, pairing bool, method, path string
 		request.Header.Set(airsimproto.HeaderNonce, nonce)
 		request.Header.Set(airsimproto.HeaderSignature, airsimproto.Sign(c.credential.Key[:], airsimproto.Canonical(method, path, body, now, nonce)))
 	}
-	conn, err := c.dial(ctx, controlChannel)
+	conn, err := c.connect(ctx, controlChannel)
 	if err != nil {
 		return "", err
 	}
@@ -429,7 +438,7 @@ func (c *Client) OpenPCM(ctx context.Context, id string) (*PCM, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	conn, err := c.dial(ctx, audioChannel)
+	conn, err := c.connect(ctx, audioChannel)
 	if err != nil {
 		return nil, err
 	}

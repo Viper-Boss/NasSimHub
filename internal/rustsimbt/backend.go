@@ -15,10 +15,38 @@ import (
 const MaxPeers = 7
 
 var (
-	ErrAlreadyPaired    = errors.New("RustSimHub Bluetooth: the stick or line is already bound")
-	ErrCandidateChanged = errors.New("RustSimHub Bluetooth: discovery details changed; scan again")
-	ErrEnrollmentBusy   = errors.New("RustSimHub Bluetooth: profile storage is busy")
+	ErrAlreadyPaired     = errors.New("RustSimHub Bluetooth: the stick or line is already bound")
+	ErrCandidateChanged  = errors.New("RustSimHub Bluetooth: discovery details changed; scan again")
+	ErrEnrollmentBusy    = errors.New("RustSimHub Bluetooth: profile storage is busy")
+	ErrBluetoothDisabled = errors.New("RustSimHub Bluetooth: disabled")
 )
+
+// SetEnabled fences call admission while the setting is saved. An active call
+// keeps its Bluetooth transport until the gateway has released it.
+func SetEnabled(current airsimgw.Backend, enabled bool, save func() error) error {
+	var locked []*backend
+	defer func() {
+		for _, node := range locked {
+			node.mu.Unlock()
+		}
+	}()
+	for node, ok := current.(*backend); ok; node, ok = node.Backend.(*backend) {
+		if !node.mu.TryLock() {
+			return ErrEnrollmentBusy
+		}
+		locked = append(locked, node)
+		if !enabled && node.call != "" {
+			return ErrEnrollmentBusy
+		}
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	for _, node := range locked {
+		node.client.disabled.Store(!enabled)
+	}
+	return nil
+}
 
 type Config struct {
 	SocketDirectory string     `json:"socket_directory,omitempty"`
