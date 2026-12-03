@@ -57,13 +57,13 @@ type peerProfile struct {
 
 func loadPeerProfiles(dir *os.File) ([]peerProfile, error) {
 	fd := int(dir.Fd())
-	names, err := dir.Readdirnames(MaxPeers + 2)
-	if (err != nil && !errors.Is(err, io.EOF)) || len(names) > MaxPeers+1 {
+	names, err := dir.Readdirnames(MaxPeers + 3)
+	if (err != nil && !errors.Is(err, io.EOF)) || len(names) > MaxPeers+2 {
 		return nil, ErrInvalid
 	}
 	profiles := make([]peerProfile, 0, len(names))
 	for _, name := range names {
-		if name == pairingStagingFile {
+		if name == pairingStagingFile || name == ".disabled" {
 			continue
 		}
 		if !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {

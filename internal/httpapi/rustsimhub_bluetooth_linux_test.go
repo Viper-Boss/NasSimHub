@@ -84,6 +84,46 @@ func TestRustSimHubBluetoothPairingEndpoint(t *testing.T) {
 	}
 }
 
+func TestBluetoothSwitchPersistsAndBlocksPairingWhileOff(t *testing.T) {
+	profiles := t.TempDir()
+	api := &API{rustSimHubBluetooth: &rustSimHubBluetooth{profiles: profiles, operation: make(chan struct{}, 1)}}
+	do := func(role auth.Role, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/settings/rustsimhub-bluetooth/enabled", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request = request.WithContext(auth.ContextWithPrincipal(request.Context(), auth.Principal{UserID: "test", Role: role}))
+		response := httptest.NewRecorder()
+		api.setRustSimHubBluetoothEnabled(response, request)
+		return response
+	}
+	if got := do(auth.RoleMember, `{"enabled":false}`); got.Code != http.StatusForbidden {
+		t.Fatalf("member switch status = %d", got.Code)
+	}
+	if got := do(auth.RoleAdmin, `{}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("missing setting status = %d", got.Code)
+	}
+	if got := do(auth.RoleAdmin, `{"enabled":false}`); got.Code != http.StatusOK {
+		t.Fatalf("disable status = %d: %s", got.Code, got.Body.String())
+	}
+	next := &rustSimHubBluetooth{profiles: profiles, operation: make(chan struct{}, 1)}
+	if err := next.loadMode(); err != nil || !next.disabled.Load() {
+		t.Fatalf("disabled setting did not survive restart: %v", err)
+	}
+	api.rustSimHubBluetooth = next
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/settings/rustsimhub-bluetooth/pair", nil)
+	request = request.WithContext(auth.ContextWithPrincipal(request.Context(), auth.Principal{UserID: "admin", Role: auth.RoleAdmin}))
+	response := httptest.NewRecorder()
+	api.pairRustSimHubBluetooth(response, request)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "bluetooth_disabled") {
+		t.Fatalf("disabled pairing status = %d: %s", response.Code, response.Body.String())
+	}
+	if got := do(auth.RoleAdmin, `{"enabled":true}`); got.Code != http.StatusOK || next.disabled.Load() {
+		t.Fatalf("enable status = %d: %s", got.Code, got.Body.String())
+	}
+	if _, err := os.Stat(next.disableMarker()); !os.IsNotExist(err) {
+		t.Fatalf("disable marker retained: %v", err)
+	}
+}
+
 func TestBTVerify(t *testing.T) {
 	root, sockets := t.TempDir(), t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {

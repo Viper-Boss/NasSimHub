@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bluetooth, LoaderCircle } from '@lucide/vue'
 import {
-  getBluetoothBindings, pairBluetoothCandidate, scanBluetoothCandidates, verifyBluetoothBinding,
+  getBluetoothBindings, pairBluetoothCandidate, scanBluetoothCandidates, setBluetoothEnabled, verifyBluetoothBinding,
   type BluetoothBinding, type BluetoothCandidate
 } from '../../api/rustSimHubBluetooth'
 import { ApiError } from '../../api/types'
@@ -15,13 +15,16 @@ import SettingsSection from './SettingsSection.vue'
 const { locale } = useI18n()
 const copy = computed(() => rustSimHubBluetoothMessages(locale.value))
 const available = ref<boolean | null>(null)
+const enabled = ref(false)
+const modeUnconfirmed = ref(false)
 const bindings = ref<BluetoothBinding[]>([])
 const candidates = ref<BluetoothCandidate[]>([])
 const peer = ref('')
-const line = ref('')
+const deviceOnlyLine = ':device-only'
+const line = ref(deviceOnlyLine)
 const code = ref('')
 const scanned = ref(false)
-const running = ref<'load' | 'scan' | 'pair' | 'verify' | null>(null)
+const running = ref<'load' | 'mode' | 'scan' | 'pair' | 'verify' | null>(null)
 const uncertain = ref(false)
 const notice = ref('')
 const error = ref('')
@@ -29,17 +32,20 @@ let active: AbortController | undefined
 
 const selection = computed(() => candidates.value.find(item => item.mac === peer.value))
 const existing = computed(() => bindings.value.find(item => item.mac === peer.value))
-const selectedLine = computed(() => existing.value?.line_id ?? line.value)
+const selectedLine = computed(() => existing.value?.device_only ? deviceOnlyLine : existing.value?.line_id ?? line.value)
 const lines = computed(() =>
   displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data)
 )
-const lineOptions = computed(() => lines.value.map(item => ({
-  value: lineKey(item),
-  label: item.line_label?.trim() || lineKey(item),
-  disabled: bindings.value.some(bound => bound.line_id === lineKey(item) && bound.mac !== peer.value)
-})))
+const lineOptions = computed(() => [
+  { value: deviceOnlyLine, label: copy.value.deviceOnly, disabled: false },
+  ...lines.value.map(item => ({
+    value: lineKey(item),
+    label: item.line_label?.trim() || lineKey(item),
+    disabled: bindings.value.some(bound => bound.line_id === lineKey(item) && bound.mac !== peer.value)
+  }))
+])
 const canPair = computed(() =>
-  !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
+  enabled.value && !modeUnconfirmed.value && !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
   lineOptions.value.some(option => option.value === selectedLine.value && !option.disabled)
 )
 
@@ -67,6 +73,8 @@ async function load(): Promise<void> {
     const settings = await getBluetoothBindings()
     if (operation.signal.aborted) return
     available.value = settings.available
+    enabled.value = settings.enabled
+    modeUnconfirmed.value = false
     bindings.value = settings.bindings
     if (uncertain.value) {
       notice.value = copy.value.refreshed
@@ -74,6 +82,31 @@ async function load(): Promise<void> {
     }
   } catch {
     if (!operation.signal.aborted) error.value = copy.value.readFailed
+  } finally {
+    finish(operation)
+  }
+}
+
+async function toggle(): Promise<void> {
+  const operation = start('mode')
+  if (!operation) return
+  const next = !enabled.value
+  try {
+    await setBluetoothEnabled(next, operation.signal)
+    if (operation.signal.aborted) return
+    enabled.value = next
+    peer.value = ''
+    code.value = ''
+    candidates.value = []
+    scanned.value = false
+  } catch (failure) {
+    if (operation.signal.aborted) return
+    if (failure instanceof ApiError && failure.code === 'bluetooth_busy') {
+      error.value = copy.value.finishCall
+    } else {
+      modeUnconfirmed.value = true
+      error.value = copy.value.switchUnknown
+    }
   } finally {
     finish(operation)
   }
@@ -105,14 +138,14 @@ async function pair(): Promise<void> {
   if (!operation) return
   const submittedCode = code.value
   const replacing = !!existing.value
-  const lineID = selectedLine.value
+  const lineID = selectedLine.value === deviceOnlyLine ? '' : selectedLine.value
   code.value = ''
   try {
     const result = await pairBluetoothCandidate(stick, lineID, submittedCode, operation.signal, replacing)
     if (operation.signal.aborted) return
     bindings.value = [...bindings.value.filter(bound => bound.mac !== result.mac), result]
     peer.value = ''
-    line.value = ''
+    line.value = deviceOnlyLine
     notice.value = copy.value.saved
   } catch (failure) {
     if (operation.signal.aborted) return
@@ -170,7 +203,12 @@ onBeforeUnmount(() => {
     <template #icon><Bluetooth :size="18" /></template>
     <div class="bluetooth-panel">
       <div class="bluetooth-actions">
-        <button v-if="available" class="primary-button" type="button" :disabled="!!running" @click="scan">
+        <label v-if="available" class="bluetooth-actions">
+          <input class="ui-switch" type="checkbox" role="switch" :checked="enabled"
+            :disabled="!!running || modeUnconfirmed" @click.prevent="toggle" />
+          <span>{{ copy.title }}</span>
+        </label>
+        <button v-if="available && enabled" class="primary-button" type="button" :disabled="!!running || modeUnconfirmed" @click="scan">
           {{ copy.scan }}
         </button>
         <button class="text-button" type="button" :disabled="!!running" @click="load">
@@ -181,6 +219,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <p v-if="available === false">{{ copy.unavailable }}</p>
+      <p v-else-if="available && !enabled">{{ copy.disabled }}</p>
       <p v-if="error" role="alert" class="field-error">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
 
@@ -188,7 +227,7 @@ onBeforeUnmount(() => {
         <p v-if="scanned && !candidates.length">
           {{ copy.noneFound }}
         </p>
-        <form v-if="candidates.length" class="bluetooth-pair" @submit.prevent="pair">
+        <form v-if="enabled && candidates.length" class="bluetooth-pair" @submit.prevent="pair">
           <SelectControl v-model="peer" :options="candidates.map(item => ({ value: item.mac, label: item.mac }))"
             :label="copy.select" :disabled="!!running" />
           <template v-if="selection">
@@ -203,7 +242,7 @@ onBeforeUnmount(() => {
             <template v-else>
               <SelectControl v-model="line" :options="lineOptions" :label="copy.assign" :disabled="!!running" />
             </template>
-            <p v-if="!lineOptions.some(option => !option.disabled && (!existing || option.value === existing.line_id))">{{ copy.noLines }}</p>
+            <p v-if="selectedLine === deviceOnlyLine">{{ copy.deviceOnlyHint }}</p>
             <label class="field">
               <span>{{ copy.code }}</span>
               <input v-model="code" inputmode="numeric" type="text" maxlength="6" autocomplete="off"
@@ -218,8 +257,8 @@ onBeforeUnmount(() => {
           <p v-if="!bindings.length">{{ copy.noBindings }}</p>
           <ul v-else>
             <li v-for="binding in bindings" :key="binding.mac">
-              <span><strong>{{ binding.mac }}</strong><small>{{ lineOptions.find(item => item.value === binding.line_id)?.label || binding.line_id }}</small></span>
-              <button class="text-button" type="button" :disabled="!!running" @click="verify(binding)">{{ copy.verify }}</button>
+              <span><strong>{{ binding.mac }}</strong><small>{{ binding.device_only ? copy.deviceOnly : lineOptions.find(item => item.value === binding.line_id)?.label || binding.line_id }}</small></span>
+              <button class="text-button" type="button" :disabled="!!running || !enabled || modeUnconfirmed" @click="verify(binding)">{{ copy.verify }}</button>
             </li>
           </ul>
         </div>

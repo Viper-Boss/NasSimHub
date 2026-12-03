@@ -4,8 +4,12 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/airsimgw"
@@ -16,14 +20,24 @@ import (
 type rustSimHubBluetooth struct {
 	profiles  string
 	backend   airsimgw.Backend
+	disabled  atomic.Bool
 	operation chan struct{}
 	scan      func(context.Context) ([]rustsimbt.Candidate, error)
 	pair      func(context.Context, string, rustsimbt.Candidate, string, string, bool) (rustsimbt.Config, error)
 }
 
 type rustSimHubBinding struct {
-	MAC    string `json:"mac"`
-	LineID string `json:"line_id"`
+	MAC        string `json:"mac"`
+	LineID     string `json:"line_id"`
+	DeviceOnly bool   `json:"device_only,omitempty"`
+}
+
+func bluetoothDeviceLine(peer string) string {
+	return "rustsimhub-bt-" + strings.ReplaceAll(strings.ToLower(peer), ":", "")
+}
+
+func bluetoothBinding(config rustsimbt.Config) rustSimHubBinding {
+	return rustSimHubBinding{config.Peer, config.LineID, config.LineID == bluetoothDeviceLine(config.Peer)}
 }
 
 func (api *API) rustSimHubBluetoothSettings(response http.ResponseWriter, request *http.Request) {
@@ -42,12 +56,73 @@ func (api *API) rustSimHubBluetoothSettings(response http.ResponseWriter, reques
 	}
 	bindings := make([]rustSimHubBinding, 0, len(configs))
 	for _, config := range configs {
-		bindings = append(bindings, rustSimHubBinding{config.Peer, config.LineID})
+		bindings = append(bindings, bluetoothBinding(config))
 	}
 	writeJSON(response, http.StatusOK, struct {
 		Available bool                `json:"available"`
+		Enabled   bool                `json:"enabled"`
 		Bindings  []rustSimHubBinding `json:"bindings"`
-	}{true, bindings})
+	}{true, !state.disabled.Load(), bindings})
+}
+
+func (state *rustSimHubBluetooth) disableMarker() string {
+	return filepath.Join(state.profiles, ".disabled")
+}
+
+func (state *rustSimHubBluetooth) loadMode() error {
+	marker, err := os.Lstat(state.disableMarker())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !marker.Mode().IsRegular() || marker.Mode().Perm() != 0600 || marker.Size() != 0 {
+		return errors.New("RustSimHub Bluetooth: cannot read the local setting")
+	}
+	if err := rustsimbt.SetEnabled(state.backend, false, func() error { return nil }); err != nil {
+		return err
+	}
+	state.disabled.Store(true)
+	return nil
+}
+
+func (api *API) setRustSimHubBluetoothEnabled(response http.ResponseWriter, request *http.Request) {
+	state, ok := api.lockRustSimHubBluetooth(response, request)
+	if !ok {
+		return
+	}
+	defer func() { <-state.operation }()
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeJSONBodyWithLimit(response, request, &input, 128) {
+		return
+	}
+	if input.Enabled == nil {
+		writeError(response, http.StatusBadRequest, "bluetooth_enabled_required", "Choose whether to enable Bluetooth", "enabled")
+		return
+	}
+	enabled := *input.Enabled
+	if state.disabled.Load() == enabled {
+		err := rustsimbt.SetEnabled(state.backend, enabled, func() error {
+			if enabled {
+				return os.Remove(state.disableMarker())
+			}
+			marker, err := os.OpenFile(state.disableMarker(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return err
+			}
+			return marker.Close()
+		})
+		if errors.Is(err, rustsimbt.ErrEnrollmentBusy) {
+			writeError(response, http.StatusConflict, "bluetooth_busy", "Finish the Bluetooth call or operation before changing this setting", "")
+			return
+		}
+		if err != nil {
+			writeError(response, http.StatusServiceUnavailable, "bluetooth_setting_unavailable", "Cannot save the Bluetooth setting", "")
+			return
+		}
+		state.disabled.Store(!enabled)
+	}
+	writeJSON(response, http.StatusOK, map[string]bool{"enabled": enabled})
 }
 
 func rustSimHubBluetoothAdmin(response http.ResponseWriter, request *http.Request) bool {
@@ -59,7 +134,7 @@ func rustSimHubBluetoothAdmin(response http.ResponseWriter, request *http.Reques
 	return true
 }
 
-func (api *API) beginRustSimHubBluetooth(response http.ResponseWriter, request *http.Request) (*rustSimHubBluetooth, bool) {
+func (api *API) lockRustSimHubBluetooth(response http.ResponseWriter, request *http.Request) (*rustSimHubBluetooth, bool) {
 	if !rustSimHubBluetoothAdmin(response, request) {
 		return nil, false
 	}
@@ -75,6 +150,19 @@ func (api *API) beginRustSimHubBluetooth(response http.ResponseWriter, request *
 		writeError(response, http.StatusConflict, "bluetooth_busy", "Another Bluetooth operation is in progress", "")
 		return nil, false
 	}
+}
+
+func (api *API) beginRustSimHubBluetooth(response http.ResponseWriter, request *http.Request) (*rustSimHubBluetooth, bool) {
+	state, ok := api.lockRustSimHubBluetooth(response, request)
+	if !ok {
+		return nil, false
+	}
+	if state.disabled.Load() {
+		<-state.operation
+		writeError(response, http.StatusConflict, "bluetooth_disabled", "Enable RustSimHub Bluetooth before continuing", "")
+		return nil, false
+	}
+	return state, true
 }
 
 func (api *API) scanRustSimHubBluetooth(response http.ResponseWriter, request *http.Request) {
@@ -106,11 +194,14 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 	if !decodeJSONBodyWithLimit(response, request, &input, 1024) {
 		return
 	}
-	if input.LineID == "" || strings.TrimSpace(input.LineID) != input.LineID {
-		writeError(response, http.StatusBadRequest, "bluetooth_line_required", "Choose a line for the stick", "line_id")
-		return
-	}
-	if !api.requireLineAccess(response, request, input.LineID) {
+	if input.LineID == "" {
+		mac, err := net.ParseMAC(input.Candidate.MAC)
+		if err != nil || len(mac) != 6 {
+			writeError(response, http.StatusBadRequest, "bluetooth_pairing_failed", "Scan and select a Bluetooth stick", "candidate")
+			return
+		}
+		input.LineID = bluetoothDeviceLine(mac.String())
+	} else if !api.requireLineAccess(response, request, input.LineID) {
 		return
 	}
 	config, err := state.pair(request.Context(), state.profiles, input.Candidate, input.LineID, input.Code, input.Replace)
@@ -143,8 +234,10 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 		return
 	}
 	state.backend = backend
-	api.airsim.SetBackend(backend)
-	writeJSON(response, http.StatusCreated, rustSimHubBinding{config.Peer, config.LineID})
+	if api.airsim != nil {
+		api.airsim.SetBackend(backend)
+	}
+	writeJSON(response, http.StatusCreated, bluetoothBinding(config))
 }
 
 func (api *API) verifyRustSimHubBluetooth(response http.ResponseWriter, request *http.Request) {
@@ -158,9 +251,6 @@ func (api *API) verifyRustSimHubBluetooth(response http.ResponseWriter, request 
 		writeError(response, http.StatusBadRequest, "bluetooth_line_required", "Choose a line to verify", "line_id")
 		return
 	}
-	if !api.requireLineAccess(response, request, line) {
-		return
-	}
 	configs, err := rustsimbt.LoadPeerConfigs(state.profiles)
 	if err != nil {
 		writeError(response, http.StatusServiceUnavailable, "bluetooth_profiles_unavailable", "Cannot read Bluetooth bindings", "")
@@ -168,6 +258,9 @@ func (api *API) verifyRustSimHubBluetooth(response http.ResponseWriter, request 
 	}
 	for _, config := range configs {
 		if config.LineID == line {
+			if !bluetoothBinding(config).DeviceOnly && !api.requireLineAccess(response, request, line) {
+				return
+			}
 			verifyBluetoothProfile(response, request, config)
 			return
 		}
@@ -192,6 +285,6 @@ func verifyBluetoothProfile(response http.ResponseWriter, request *http.Request,
 		writeJSON(response, http.StatusOK, struct {
 			rustSimHubBinding
 			Verified bool `json:"verified"`
-		}{rustSimHubBinding{config.Peer, config.LineID}, true})
+		}{bluetoothBinding(config), true})
 	}
 }
