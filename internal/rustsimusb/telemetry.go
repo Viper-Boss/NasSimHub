@@ -8,13 +8,14 @@ import (
 // Telemetry carries the finite, signed runtime projection. A missing reading
 // stays absent even if an earlier scan had a value for the same device.
 type Telemetry struct {
-	Schema        uint8        `json:"schema"`
-	FirmwareEpoch *uint64      `json:"firmware_epoch,omitempty"`
-	System        SystemStatus `json:"system"`
-	WiFi          *WiFiStatus  `json:"wifi,omitempty"`
-	Cellular      *Cellular    `json:"cellular,omitempty"`
-	MobileData    *MobileData  `json:"mobile_data,omitempty"`
-	SMSStorage    SMSStorage   `json:"sms_storage"`
+	Schema          uint8        `json:"schema"`
+	FirmwareEpoch   *uint64      `json:"firmware_epoch,omitempty"`
+	System          SystemStatus `json:"system"`
+	WiFi            *WiFiStatus  `json:"wifi,omitempty"`
+	Cellular        *Cellular    `json:"cellular,omitempty"`
+	MobileData      *MobileData  `json:"mobile_data,omitempty"`
+	SMSStorage      SMSStorage   `json:"sms_storage"`
+	VoicePreference string       `json:"voice_preference,omitempty"`
 }
 
 type SystemStatus struct {
@@ -79,6 +80,9 @@ type SMSStorage struct {
 func decodeTelemetry(raw string) (*Telemetry, error) {
 	var reading Telemetry
 	if len(raw) > 2048 || json.Unmarshal([]byte(raw), &reading) != nil || reading.Schema != 1 {
+		return nil, ErrProof
+	}
+	if reading.VoicePreference != "" && reading.VoicePreference != "independent" && reading.VoicePreference != "nassimhub" {
 		return nil, ErrProof
 	}
 	return &reading, nil

@@ -8,6 +8,7 @@ export type USBDevice = {
   state: 'available' | 'bound' | 'owned_elsewhere' | 'offline' | 'unverified'
   line_status?: 'ready' | 'absent' | 'locked' | 'observing' | 'unavailable'
   telemetry?: {
+    voice_preference?: 'independent' | 'nassimhub'
     firmware_epoch?: number
     system: {
       firmware_version?: string; os?: string; kernel?: string

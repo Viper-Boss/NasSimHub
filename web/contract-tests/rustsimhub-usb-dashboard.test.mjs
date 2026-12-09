@@ -67,10 +67,11 @@ test('USB device keeps its eight cards before the global cards, including with o
 
   const current = textOf(await render(card, { device: {
     ...device, line_status: 'ready',
-    telemetry: { firmware_epoch: 139, system: { temperature_c: 42 }, wifi: { connected: true, ipv4: '192.0.2.9' }, sms_storage: {} },
+    telemetry: { firmware_epoch: 139, voice_preference: 'nassimhub', system: { temperature_c: 42 }, wifi: { connected: true, ipv4: '192.0.2.9' }, sms_storage: {} },
   } }, plugins))
   assert.match(current, /固件版本\s+139/)
   assert.match(current, /42 °C/)
   assert.match(current, /192\.0\.2\.9/)
+  assert.match(current, /通话模式偏好\s+NasSimHub USB/)
   assert.doesNotMatch(current, /暂未收到完整运行数据/)
 })

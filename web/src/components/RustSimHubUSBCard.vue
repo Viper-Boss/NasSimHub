@@ -58,6 +58,7 @@ const groups = computed(() => {
       [tr('型号', 'Model'), device.model || unknown],
       [copy.value.capacity, formatBytes(device.bytes)],
       [tr('固件版本', 'Firmware version'), sample?.firmware_epoch ?? system.firmware_version ?? unknown],
+      ...(sample?.voice_preference ? [[tr('通话模式偏好', 'Preferred call mode'), sample.voice_preference === 'nassimhub' ? 'NasSimHub USB' : tr('独立运行', 'Standalone')]] : []),
     ] },
     { icon: Activity, title: tr('系统运行', 'System runtime'), fields: [
       [tr('系统', 'OS'), system.os || unknown],
