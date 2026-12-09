@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { createI18n } from 'vue-i18n'
+import { loadComponent, render, textOf } from './support/render-sfc.mjs'
 import {
   attachedRustSimHubUSB, monitorRustSimHubUSB, onlineRustSimHubUSB,
   rustSimHubUSB, scanRustSimHubUSB,
@@ -44,4 +47,30 @@ test('USB dashboard keeps installed sticks separate from SIM service readiness',
     globalThis.fetch = original
   }
   assert.equal(attachedRustSimHubUSB.value.length, 0)
+})
+
+test('USB device keeps its eight cards before the global cards, including with old firmware', async () => {
+  const dashboard = await readFile(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8')
+  const moduleSection = dashboard.indexOf('aria-labelledby="dashboard-lines-title"')
+  const usbSection = dashboard.indexOf('aria-labelledby="dashboard-usb-title"')
+  assert.ok(moduleSection >= 0 && moduleSection < usbSection && usbSection < dashboard.indexOf('<NetworkGlobeCard />'))
+
+  const card = await loadComponent('components/RustSimHubUSBCard.vue')
+  const plugins = [createI18n({ legacy: false, locale: 'zh-CN' })]
+  const device = { device_key: 'bound', generation: 1, model: 'UFI003', bytes: 3 * 1024 ** 3, state: 'bound', line_status: 'absent' }
+  const legacy = await render(card, { device }, plugins)
+  assert.equal((legacy.match(/<h5[ >]/g) || []).length, 8)
+  assert.match(textOf(legacy), /3\.00 GiB/)
+  assert.match(textOf(legacy), /未插 SIM/)
+  assert.match(textOf(legacy), /暂未收到完整运行数据/)
+  assert.doesNotMatch(textOf(legacy), /0 B|0 °C/)
+
+  const current = textOf(await render(card, { device: {
+    ...device, line_status: 'ready',
+    telemetry: { firmware_epoch: 139, system: { temperature_c: 42 }, wifi: { connected: true, ipv4: '192.0.2.9' }, sms_storage: {} },
+  } }, plugins))
+  assert.match(current, /固件版本\s+139/)
+  assert.match(current, /42 °C/)
+  assert.match(current, /192\.0\.2\.9/)
+  assert.doesNotMatch(current, /暂未收到完整运行数据/)
 })

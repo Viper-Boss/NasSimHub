@@ -1301,6 +1301,13 @@ onBeforeUnmount(() => {
                 <ChevronRight :size="15" />
               </RouterLink>
             </header>
+            <section v-if="attachedRustSimHubUSB.length" class="dashboard-usb" aria-labelledby="dashboard-usb-title">
+              <header class="dashboard-device-group__head">
+                <h3 id="dashboard-usb-title">{{ usbCopy.title }} · {{ onlineRustSimHubUSB }}/{{ attachedRustSimHubUSB.length }}</h3>
+                <RouterLink :to="usbSettings">{{ usbCopy.link }}</RouterLink>
+              </header>
+              <RustSimHubUSBCard v-for="device in attachedRustSimHubUSB" :key="device.device_key" :device="device" />
+            </section>
             <LoadingSkeletonBoundary
               :loading="bootstrapResource.status === 'loading' || bootstrapResource.status === 'idle'"
             >
@@ -1370,13 +1377,6 @@ onBeforeUnmount(() => {
                 </div>
               </section>
             </LoadingSkeletonBoundary>
-            <section v-if="attachedRustSimHubUSB.length" class="dashboard-usb" aria-labelledby="dashboard-usb-title">
-              <header class="dashboard-device-group__head">
-                <h3 id="dashboard-usb-title">{{ usbCopy.title }} · {{ onlineRustSimHubUSB }}/{{ attachedRustSimHubUSB.length }}</h3>
-                <RouterLink :to="usbSettings">{{ usbCopy.link }}</RouterLink>
-              </header>
-              <RustSimHubUSBCard v-for="device in attachedRustSimHubUSB" :key="device.device_key" :device="device" />
-            </section>
           </section>
             </div>
           </template>
