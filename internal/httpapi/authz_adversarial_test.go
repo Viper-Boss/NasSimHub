@@ -153,6 +153,8 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/nkn-node/wallet/backup":   advAdmin,
 	"/api/v1/nodes":                     advAdmin,
 	"/api/v1/nodes/discover":            advAdmin,
+	"/api/v1/nodes/rustsimhub-usb":      advAdmin,
+	"/api/v1/nodes/rustsimhub-usb/bind": advAdmin,
 	"/api/v1/nodes/pair":                advAdmin,
 	"/api/v1/nodes/unpair":              advAdmin,
 	"/api/v1/nodes/admin":               advAdmin,

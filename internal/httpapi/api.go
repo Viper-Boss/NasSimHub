@@ -25,6 +25,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/rtcconfig"
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/rustsimusb"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
 	"github.com/human-agent65535/modemdeck/internal/updatecheck"
@@ -331,6 +332,7 @@ type Options struct {
 	// NasSimHubNodes pairs and manages UFI003 Nodes. Nil keeps the
 	// read-only inventory and USB probe.
 	NasSimHubNodes        NasSimHubNodeService
+	RustSimHubUSB         *rustsimusb.Service
 	IOSCallTests          IOSCallTestService
 	RTCConfiguration      rtcconfig.Provider
 	Authenticator         Authenticator
@@ -360,6 +362,7 @@ type Options struct {
 
 type API struct {
 	nodeFleet                  NasSimHubNodeService
+	rustSimHubUSB              *rustsimusb.Service
 	contactBackupMu            sync.Mutex
 	homeSIMDraftMu             sync.Mutex
 	homeSIMQuotaMu             sync.Mutex
@@ -480,6 +483,7 @@ func New(repository Repository, options Options) (*API, error) {
 		cloudflareOriginTLSService: options.CloudflareOriginTLS,
 		mobilePairingAvailability:  options.MobilePairing,
 		nodeFleet:                  options.NasSimHubNodes,
+		rustSimHubUSB:              options.RustSimHubUSB,
 		iosCallTests:               options.IOSCallTests,
 		rtcConfiguration:           options.RTCConfiguration,
 		authenticator:              options.Authenticator,
@@ -595,6 +599,10 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.nassimhubNodes)
 	case "/api/v1/nodes/discover":
 		api.getOnly(response, request, api.nassimhubDiscover)
+	case "/api/v1/nodes/rustsimhub-usb":
+		api.getOnly(response, request, api.scanRustSimHubUSB)
+	case "/api/v1/nodes/rustsimhub-usb/bind":
+		api.postOnly(response, request, api.bindRustSimHubUSB)
 	case "/api/v1/nodes/pair":
 		api.postOnly(response, request, api.nassimhubPair)
 	case "/api/v1/nodes/unpair":

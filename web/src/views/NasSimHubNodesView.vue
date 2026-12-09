@@ -91,6 +91,75 @@ const securityCopy = computed(() => nodeSecurityCopy(String(locale.value)))
 // told so: no pairing controls that can only be refused, and no poll that
 // would be answered 403 every ten seconds.
 const admin = computed(() => sessionState.role === 'admin')
+const usbCopy = computed(() => String(locale.value).startsWith('zh') ? {
+  scan: '查找 USB 棒子', empty: '未检测到可绑定的 RustSimHub，请把棒子直插这台 NasSimHub 主机。',
+  unavailable: '部分 USB 设备暂时无法读取。', unsupported: '检测到棒子，请先更新到支持 USB 绑定的固件。',
+  bind: '绑定', replace: '更换绑定', replaceConfirm: '确认将这根棒子的 USB 绑定换到本机',
+  note: '棒子无需审批或验证码。', failure: '未能确认 USB 操作结果，请刷新核对。',
+  states: { available: '可绑定', bound: '已绑定 · USB 在线', owned_elsewhere: '已绑定另一台 NasSimHub', offline: '已记录 · USB 离线', unverified: '等待验证' },
+  lines: { ready: 'SIM 就绪', absent: '未插 SIM', locked: 'SIM 已锁定', observing: '正在读取 SIM', unavailable: '暂时读不到 SIM' },
+} : {
+  scan: 'Find USB sticks', empty: 'No compatible RustSimHub stick found. Plug the stick directly into this NasSimHub host.',
+  unavailable: 'Some USB devices could not be read.', unsupported: 'A stick needs a firmware update to support USB binding.',
+  bind: 'Bind', replace: 'Replace binding', replaceConfirm: 'Confirm moving this USB binding to this NAS',
+  note: 'The stick does not require approval or a code.', failure: 'The USB result was not confirmed. Refresh to check it.',
+  states: { available: 'Ready to bind', bound: 'Bound · USB online', owned_elsewhere: 'Bound to another NasSimHub', offline: 'Saved · USB offline', unverified: 'Awaiting verification' },
+  lines: { ready: 'SIM ready', absent: 'No SIM', locked: 'SIM locked', observing: 'Reading SIM', unavailable: 'SIM unavailable' },
+})
+type USBDevice = {
+  device_key: string
+  generation: number
+  model?: string
+  bytes?: number
+  state: keyof typeof usbCopy.value.states
+  line_status?: keyof typeof usbCopy.value.lines
+}
+const usbDevices = ref<USBDevice[]>([])
+const usbUnavailable = ref(0)
+const usbUnsupported = ref(0)
+const usbScanned = ref(false)
+const usbReading = ref(false)
+const usbBinding = ref(false)
+const usbError = ref(false)
+const usbReplacing = ref('')
+
+async function scanUSB() {
+  if (!admin.value || usbReading.value || usbBinding.value) return
+  usbReading.value = true
+  try {
+    const result = await request<{ devices: USBDevice[]; unavailable: number; unsupported: number }>('GET', '/api/v1/nodes/rustsimhub-usb')
+    if (!Array.isArray(result.devices)) throw new Error('USB scan response')
+    usbDevices.value = result.devices
+    usbUnavailable.value = result.unavailable
+    usbUnsupported.value = result.unsupported
+    usbError.value = false
+    usbScanned.value = true
+  } catch {
+    usbError.value = true
+    usbDevices.value = usbDevices.value.map(device => device.state === 'bound'
+      ? { ...device, state: 'unverified', line_status: undefined } : device)
+  } finally {
+    usbReading.value = false
+  }
+}
+
+async function bindUSB(device: USBDevice, replace = false) {
+  if (!admin.value || usbReading.value || usbBinding.value) return
+  usbBinding.value = true
+  try {
+    const bound = await request<USBDevice>('POST', '/api/v1/nodes/rustsimhub-usb/bind', {
+      device_key: device.device_key, generation: device.generation, replace,
+    })
+    if (bound.device_key !== device.device_key || bound.state !== 'bound') throw new Error('USB binding receipt')
+    usbDevices.value = usbDevices.value.map(entry => entry.device_key === bound.device_key ? bound : entry)
+    usbError.value = false
+  } catch {
+    usbError.value = true
+  } finally {
+    usbReplacing.value = ''
+    usbBinding.value = false
+  }
+}
 // The flat resource fields carry no `omitempty`: a Node that did not sample
 // one sends 0, and the template shows that as unknown rather than as a reading.
 function mib(bytes: number) { return `${(Math.max(0, bytes) / 1048576).toFixed(1)} MiB` }
@@ -356,7 +425,8 @@ onMounted(() => {
   if (!admin.value) return
   void refresh()
   clock = setInterval(() => { now.value = Date.now() }, 1000)
-  poll = setInterval(() => { void refresh(true) }, 10000)
+  void scanUSB()
+  poll = setInterval(() => { void refresh(true); void scanUSB() }, 10000)
 })
 
 onBeforeUnmount(() => {
@@ -381,6 +451,38 @@ onBeforeUnmount(() => {
     </div>
     <p class="node-inventory__notice">{{ copy.notice }}</p>
     <p v-if="notice" class="node-inventory__success" role="status">{{ notice }}</p>
+
+    <section class="node-inventory__discovery" aria-labelledby="rustsimhub-usb-title">
+      <div class="node-inventory__heading">
+        <div>
+          <h2 id="rustsimhub-usb-title">RustSimHub USB</h2>
+          <p>{{ usbCopy.note }}</p>
+        </div>
+        <button type="button" :disabled="usbReading || usbBinding" @click="scanUSB">{{ usbReading ? copy.loading : usbCopy.scan }}</button>
+      </div>
+      <p v-if="usbError" role="alert" class="node-inventory__error">{{ usbCopy.failure }}</p>
+      <p v-if="usbUnsupported" role="status">{{ usbCopy.unsupported }}</p>
+      <p v-if="usbUnavailable" role="status">{{ usbCopy.unavailable }}</p>
+      <p v-if="usbScanned && !usbDevices.length && !usbUnsupported && !usbUnavailable">{{ usbCopy.empty }}</p>
+      <ul class="node-inventory__candidates">
+        <li v-for="device in usbDevices" :key="device.device_key" class="node-inventory__candidate">
+          <dl>
+            <div><dt>{{ copy.model }}</dt><dd>{{ device.model || 'RustSimHub' }}<template v-if="device.bytes"> · {{ (device.bytes / 1073741824).toFixed(2) }} GiB</template></dd></div>
+            <div><dt>{{ copy.deviceId }}</dt><dd class="node-inventory__id">{{ device.device_key.slice(0, 12) }}</dd></div>
+            <div><dt>{{ copy.pairing }}</dt><dd>{{ usbCopy.states[device.state] || copy.unknown }}</dd></div>
+            <div v-if="device.line_status"><dt>SIM</dt><dd>{{ usbCopy.lines[device.line_status] }}</dd></div>
+          </dl>
+          <button v-if="device.state === 'available'" type="button" :disabled="usbReading || usbBinding" @click="bindUSB(device)">{{ usbCopy.bind }}</button>
+          <template v-else-if="device.state === 'owned_elsewhere'">
+            <div v-if="usbReplacing === device.device_key" class="node-inventory__actions">
+              <button type="button" :disabled="usbReading || usbBinding" @click="bindUSB(device, true)">{{ usbCopy.replaceConfirm }}</button>
+              <button type="button" class="node-inventory__secondary" :disabled="usbBinding" @click="usbReplacing = ''">{{ copy.pairCancel }}</button>
+            </div>
+            <button v-else type="button" :disabled="usbReading || usbBinding" @click="usbReplacing = device.device_key">{{ usbCopy.replace }}</button>
+          </template>
+        </li>
+      </ul>
+    </section>
 
     <section class="node-inventory__discovery">
       <div class="node-inventory__heading">
