@@ -443,6 +443,10 @@ func run(
 		logger.Warn("AirSIM compatibility unavailable", "component", "airsim", "error", err)
 		airsimGateway = nil
 	}
+	rustSimHubUSB, err := rustsimusb.Configured(dataDirectory, os.Getenv("MODEMDECK_RUSTSIMHUB_USB_SOCKET"))
+	if err != nil {
+		logger.Warn("RustSimHub USB unavailable", "error", err)
+	}
 	api, err := httpapi.New(repository, httpapi.Options{
 		ContactBackupDirectory: filepath.Join(filepath.Dir(databasePath), "backups", "contacts"),
 		Communications:         communications,
@@ -487,7 +491,7 @@ func run(
 		},
 		MobilePairing:               cloudflareGateway,
 		NasSimHubNodes:              nodes.service(),
-		RustSimHubUSB:               rustsimusb.New(dataDirectory),
+		RustSimHubUSB:               rustSimHubUSB,
 		IOSCallTests:                applePushRuntime,
 		RTCConfiguration:            turnProvider,
 		Authenticator:               authenticator,

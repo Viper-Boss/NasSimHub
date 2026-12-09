@@ -1,0 +1,2 @@
+# Grant serial access only to the dedicated host bridge on fnOS.
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ATTRS{manufacturer}=="RustSimHub", GROUP="nassimhub-rustsimhub-usb", MODE="0660"

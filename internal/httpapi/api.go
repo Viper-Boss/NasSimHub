@@ -332,7 +332,7 @@ type Options struct {
 	// NasSimHubNodes pairs and manages UFI003 Nodes. Nil keeps the
 	// read-only inventory and USB probe.
 	NasSimHubNodes        NasSimHubNodeService
-	RustSimHubUSB         *rustsimusb.Service
+	RustSimHubUSB         rustsimusb.Controller
 	IOSCallTests          IOSCallTestService
 	RTCConfiguration      rtcconfig.Provider
 	Authenticator         Authenticator
@@ -362,7 +362,7 @@ type Options struct {
 
 type API struct {
 	nodeFleet                  NasSimHubNodeService
-	rustSimHubUSB              *rustsimusb.Service
+	rustSimHubUSB              rustsimusb.Controller
 	contactBackupMu            sync.Mutex
 	homeSIMDraftMu             sync.Mutex
 	homeSIMQuotaMu             sync.Mutex

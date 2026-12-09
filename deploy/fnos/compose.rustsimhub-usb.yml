@@ -1,0 +1,14 @@
+# Add this to the existing fnOS Compose project once the host bridge is active.
+services:
+  api:
+    group_add:
+      - ${RUSTSIMHUB_USB_GID:?Set the numeric group ID of the host USB bridge}
+    environment:
+      MODEMDECK_RUSTSIMHUB_USB_SOCKET: /run/nassimhub-rustsimhub-usb/bridge.sock
+    volumes:
+      - type: bind
+        source: /run/nassimhub-rustsimhub-usb
+        target: /run/nassimhub-rustsimhub-usb
+        read_only: true
+        bind:
+          create_host_path: false
