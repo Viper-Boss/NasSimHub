@@ -15,7 +15,7 @@ import (
 )
 
 const domain = "RustSimHub.UsbNas.v1\x00"
-const maxReply = 1024
+const maxReply = 4096
 
 type port interface {
 	io.ReadWriteCloser
@@ -63,6 +63,7 @@ type deviceReply struct {
 	NASKey     *string `json:"nas_key"`
 	Status     string  `json:"status"`
 	Signature  string  `json:"signature"`
+	Telemetry  string  `json:"telemetry"`
 }
 
 type frame struct {
@@ -197,14 +198,19 @@ func (l *link) request(ctx context.Context, input request) (deviceReply, error) 
 }
 
 func (l *link) authenticate(ctx context.Context, info deviceReply, key ed25519.PrivateKey, bind bool) (deviceReply, error) {
-	var nonce [32]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return deviceReply{}, err
-	}
 	op, code := "verify", byte(2)
 	if bind {
 		op, code = "bind", 1
 	}
+	return l.authenticateOperation(ctx, info, key, op, code)
+}
+
+func (l *link) authenticateOperation(ctx context.Context, info deviceReply, key ed25519.PrivateKey, op string, code byte) (deviceReply, error) {
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return deviceReply{}, err
+	}
+	bind := code == 1
 	device := hexBytes(info.DeviceKey)
 	nas := key.Public().(ed25519.PublicKey)
 	nasKey := hex.EncodeToString(nas)
@@ -223,9 +229,18 @@ func (l *link) authenticate(ctx context.Context, info deviceReply, key ed25519.P
 		}
 		expected++
 	}
+	payload := reply.Status
+	if code == 3 {
+		if reply.Telemetry == "" || len(reply.Telemetry) > 2048 {
+			return deviceReply{}, ErrProof
+		}
+		payload += "\x00" + reply.Telemetry
+	} else if reply.Telemetry != "" {
+		return deviceReply{}, ErrProof
+	}
 	if reply.DeviceKey != info.DeviceKey || reply.Generation != expected ||
 		reply.NASKey == nil || *reply.NASKey != nasKey || !validHex(reply.Signature, ed25519.SignatureSize) ||
-		!ed25519.Verify(device, transcript(code+0x80, device, expected, nas, nonce[:], reply.Status), hexBytes(reply.Signature)) {
+		!ed25519.Verify(device, transcript(code+0x80, device, expected, nas, nonce[:], payload), hexBytes(reply.Signature)) {
 		return deviceReply{}, ErrProof
 	}
 	if bind && reply.Status != "" || !bind && !validStatus(reply.Status) {

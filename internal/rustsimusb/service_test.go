@@ -15,11 +15,45 @@ import (
 )
 
 type simulatedStick struct {
-	key      ed25519.PrivateKey
-	owner    *string
-	gen      uint32
-	bindings int
-	dropAck  bool
+	key            ed25519.PrivateKey
+	owner          *string
+	gen            uint32
+	bindings       int
+	dropAck        bool
+	telemetry      string
+	alterTelemetry bool
+}
+
+func TestSignedTelemetryIsLiveOnlyAndRejectsAlteration(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stick := &simulatedStick{key: key, telemetry: `{"schema":1,"firmware_epoch":139,"system":{"temperature_c":0},"wifi":{"connected":true,"ipv4":"192.0.2.8"},"sms_storage":{}}`}
+	plugged := true
+	s := fakeService(t, stick, &plugged)
+	scan, err := s.Scan(t.Context())
+	if err != nil || len(scan.Devices) != 1 || scan.Devices[0].Telemetry != nil {
+		t.Fatalf("unbound scan: %+v, %v", scan, err)
+	}
+	if _, err := s.Bind(t.Context(), Selection{DeviceKey: scan.Devices[0].DeviceKey}); err != nil {
+		t.Fatal(err)
+	}
+	scan, err = s.Scan(t.Context())
+	if err != nil || len(scan.Devices) != 1 || scan.Devices[0].State != "bound" || scan.Devices[0].Telemetry == nil ||
+		*scan.Devices[0].Telemetry.System.Temperature != 0 || scan.Devices[0].Telemetry.System.MemoryTotal != nil {
+		t.Fatalf("signed reading: %+v, %v", scan, err)
+	}
+	stick.alterTelemetry = true
+	scan, err = s.Scan(t.Context())
+	if err != nil || scan.Devices[0].State != "unverified" || scan.Devices[0].Telemetry != nil {
+		t.Fatalf("altered reading: %+v, %v", scan, err)
+	}
+	plugged = false
+	scan, err = s.Scan(t.Context())
+	if err != nil || scan.Devices[0].State != "offline" || scan.Devices[0].Telemetry != nil {
+		t.Fatalf("offline reading: %+v, %v", scan, err)
+	}
 }
 
 type simulatedPort struct {
@@ -72,6 +106,12 @@ func (s *simulatedStick) request(body string) frame {
 	if input.Op == "bind" {
 		code = 1
 	}
+	if input.Op == "telemetry" {
+		if s.telemetry == "" {
+			return frame{Error: "invalid_request"}
+		}
+		code = 3
+	}
 	if !ed25519.Verify(nas, transcript(code, device, s.gen, nas, nonce, ""), hexBytes(p.Signature)) {
 		return frame{Error: "proof_rejected"}
 	}
@@ -85,7 +125,15 @@ func (s *simulatedStick) request(body string) frame {
 		reply.Status = "absent"
 	}
 	reply.Generation, reply.NASKey = s.gen, s.owner
-	reply.Signature = hex.EncodeToString(ed25519.Sign(s.key, transcript(code+0x80, device, s.gen, nas, nonce, reply.Status)))
+	payload := reply.Status
+	if code == 3 {
+		reply.Telemetry = s.telemetry
+		payload += "\x00" + reply.Telemetry
+	}
+	reply.Signature = hex.EncodeToString(ed25519.Sign(s.key, transcript(code+0x80, device, s.gen, nas, nonce, payload)))
+	if code == 3 && s.alterTelemetry {
+		reply.Telemetry += " "
+	}
 	return frame{OK: true, Reply: &reply}
 }
 

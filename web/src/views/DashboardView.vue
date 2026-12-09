@@ -32,6 +32,9 @@ import CallHistoryListItem from '../components/CallHistoryListItem.vue'
 import ContactEditor from '../components/ContactEditor.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import DeviceCardGrid from '../components/DeviceCardGrid.vue'
+import RustSimHubUSBCard from '../components/RustSimHubUSBCard.vue'
+import { rustSimHubUSBCopy } from '../i18n/rustSimHubUSB'
+import { attachedRustSimHubUSB, onlineRustSimHubUSB } from '../state/rustSimHubUSB'
 import NetworkGlobeCard from '../components/NetworkGlobeCard.vue'
 import DHTMeshCard from '../components/DHTMeshCard.vue'
 import WireGuardTrafficCard from '../components/WireGuardTrafficCard.vue'
@@ -157,6 +160,11 @@ const moduleLines = computed(() => presentModuleLines(lines.value, devicesResour
 const presentModules = computed(() =>
   presentModuleLines(lines.value, devicesResource.data)
 )
+const usbCopy = computed(() => rustSimHubUSBCopy(String(locale.value)))
+const onlyUSB = computed(() => attachedRustSimHubUSB.value.length > 0 && !presentModules.value.length)
+const visibleModuleTotal = computed(() => onlyUSB.value ? attachedRustSimHubUSB.value.length : presentModules.value.length)
+const visibleModuleOnline = computed(() => onlyUSB.value ? onlineRustSimHubUSB.value : onlineModules.value)
+const usbSettings = { name: 'sim-nodes', hash: '#rustsimhub-usb-title' }
 // ---------------------------------------------------------------------------
 // One card group per device that is here now
 // ---------------------------------------------------------------------------
@@ -854,8 +862,8 @@ onBeforeUnmount(() => {
           <small>
             {{
               t('dashboard.modulesOnline', {
-                online: onlineModules,
-                total: presentModules.length
+                online: visibleModuleOnline,
+                total: visibleModuleTotal
               })
             }}
           </small>
@@ -1108,16 +1116,16 @@ onBeforeUnmount(() => {
             </RouterLink>
             <RouterLink
               class="dashboard-summary-card is-lines"
-              :to="{ name: 'settings', params: { section: 'devices' } }"
+              :to="onlyUSB ? usbSettings : { name: 'settings', params: { section: 'devices' } }"
             >
               <span class="dashboard-summary-icon">
                 <RadioTower :size="20" />
               </span>
               <span class="dashboard-summary-value">
-                {{ onlineModules }}<small>/{{ presentModules.length }}</small>
+                {{ visibleModuleOnline }}<small>/{{ visibleModuleTotal }}</small>
               </span>
               <span class="dashboard-summary-label">
-                {{ t('dashboard.onlineModules') }}
+                {{ t('dashboard.onlineModules') }}<template v-if="onlyUSB"> · USB</template>
               </span>
               <ChevronRight :size="17" />
             </RouterLink>
@@ -1282,13 +1290,13 @@ onBeforeUnmount(() => {
               <div>
                 <h3 id="dashboard-lines-title">{{ t('dashboard.moduleStatus') }}</h3>
                 <span class="dashboard-section-metrics">
-                  <span><b>{{ presentModules.length }}</b> {{ t('device.modules') }}</span>
-                  <span><b>{{ onlineModules }}</b> {{ t('dashboard.online') }}</span>
+                  <span><b>{{ visibleModuleTotal }}</b> {{ t('device.modules') }}</span>
+                  <span><b>{{ visibleModuleOnline }}</b> {{ t('dashboard.online') }}</span>
                   <span><b>{{ callReadyLines }}</b> {{ t('dashboard.callReady') }}</span>
                   <span><b>{{ messageReadyLines }}</b> {{ t('dashboard.messageReady') }}</span>
                 </span>
               </div>
-              <RouterLink :to="{ name: 'settings', params: { section: 'devices' } }">
+              <RouterLink :to="onlyUSB ? usbSettings : { name: 'settings', params: { section: 'devices' } }">
                 {{ t('dashboard.manageDevices') }}
                 <ChevronRight :size="15" />
               </RouterLink>
@@ -1318,7 +1326,7 @@ onBeforeUnmount(() => {
                 {{ t('common.retry') }}
               </button>
               </div>
-              <div v-else-if="deviceGroups.length === 0" class="dashboard-section-state">
+              <div v-else-if="deviceGroups.length === 0 && !attachedRustSimHubUSB.length" class="dashboard-section-state">
                 <Inbox :size="17" />
                 {{ t('dashboard.noLines') }}
               </div>
@@ -1362,6 +1370,13 @@ onBeforeUnmount(() => {
                 </div>
               </section>
             </LoadingSkeletonBoundary>
+            <section v-if="attachedRustSimHubUSB.length" class="dashboard-usb" aria-labelledby="dashboard-usb-title">
+              <header class="dashboard-device-group__head">
+                <h3 id="dashboard-usb-title">{{ usbCopy.title }} · {{ onlineRustSimHubUSB }}/{{ attachedRustSimHubUSB.length }}</h3>
+                <RouterLink :to="usbSettings">{{ usbCopy.link }}</RouterLink>
+              </header>
+              <RustSimHubUSBCard v-for="device in attachedRustSimHubUSB" :key="device.device_key" :device="device" />
+            </section>
           </section>
             </div>
           </template>
@@ -1400,6 +1415,8 @@ onBeforeUnmount(() => {
 .dashboard-device-group__head > span { color: var(--muted); font: 12px ui-monospace, monospace; overflow-wrap: anywhere; }
 
 .dashboard-device-group--node { border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); }
+.dashboard-usb { display: grid; gap: 12px; margin-top: 16px; }
+.dashboard-usb > header { margin-bottom: 0; }
 @media(max-width: 860px) { .dashboard-device-group { padding: 14px; } }
 .dashboard-metrics-source { margin: 0; color: var(--muted); font-size: 12px; }
 .dashboard-workspace {

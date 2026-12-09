@@ -57,6 +57,7 @@ import {
   shutdownRuntimeEvents
 } from '../state/runtimeEvents'
 import { sessionState } from '../state/session'
+import { monitorRustSimHubUSB } from '../state/rustSimHubUSB'
 import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
 import {
   initializeApplicationVersionChecks
@@ -375,6 +376,15 @@ watch(
       query: { redirect: route.fullPath }
     })
   }
+)
+
+watch(
+  () => !fixtureMode && sessionState.status === 'authenticated' && sessionState.role === 'admin'
+    ? sessionState.userID : '',
+  (adminID, _, onCleanup) => {
+    if (adminID) onCleanup(monitorRustSimHubUSB())
+  },
+  { immediate: true }
 )
 
 watch(

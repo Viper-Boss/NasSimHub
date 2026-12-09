@@ -22,9 +22,19 @@ import { getNKNNetworkNodes, getNKNNetworkPeers, getNKNNetworkStatus, getVowifiD
 import type { NKNNetworkNodes, NKNNetworkPeers, NKNNetworkStatus, VowifiDiagnosticsSnapshot, VowifiPathProbe } from '../api/client'
 import { getDHTSettings, type DHTStatus } from '../api/client'
 import { unlockDHT } from '../state/dhtUnlock'
+import { rustSimHubUSBCopy } from '../i18n/rustSimHubUSB'
+import { attachedRustSimHubUSB, onlineRustSimHubUSB } from '../state/rustSimHubUSB'
 const LineSelector = defineAsyncComponent(() => import('./LineSelector.vue'))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const usbCopy = computed(() => rustSimHubUSBCopy(String(locale.value)))
+const usbLabel = computed(() => onlineRustSimHubUSB.value ? usbCopy.value.online
+  : attachedRustSimHubUSB.value.some(device => device.state === 'unverified') ? usbCopy.value.checking : usbCopy.value.offline)
+const usbSIM = computed(() => {
+  const devices = attachedRustSimHubUSB.value
+  const status = devices.length === 1 ? devices[0]?.line_status : undefined
+  return status ? usbCopy.value.lines[status] : ''
+})
 const root = ref<HTMLElement | null>(null)
 const open = ref(false)
 // The line this strip shows is THE selected line (state/lineSelection.ts), the
@@ -521,12 +531,21 @@ onBeforeUnmount(() => {
          vanishing: removing it left the NKN badge alone in the flex row, which
          made the badge visibly shrink and read as a rendering fault. A flat line
          where the signal bars were says "nothing is being measured" instead. -->
-    <div v-else class="line-status is-vacant" role="status" :aria-label="t('shell.noModuleStatus')">
+    <div v-else-if="!attachedRustSimHubUSB.length" class="line-status is-vacant" role="status" :aria-label="t('shell.noModuleStatus')">
       <span class="line-status__carrier">{{ t('shell.noModuleStatus') }}</span>
       <span class="line-status__divider" aria-hidden="true" />
       <span class="line-status__flatline" aria-hidden="true" />
       <span v-if="version" class="line-status__version">{{ version }}</span>
     </div>
+    <RouterLink v-if="attachedRustSimHubUSB.length"
+      class="line-status line-status--usb"
+      :class="{ 'is-online': onlineRustSimHubUSB > 0 }"
+      :to="{ name: 'sim-nodes', hash: '#rustsimhub-usb-title' }"
+    >
+      <span class="line-status__carrier">{{ usbLabel }}</span>
+      <span v-if="usbSIM">{{ usbSIM }}</span>
+      <span v-else>{{ onlineRustSimHubUSB }}/{{ attachedRustSimHubUSB.length }}</span>
+    </RouterLink>
 
     <!-- NKN network: standalone box beside the status strip, independent of any line -->
     <button
@@ -735,6 +754,8 @@ onBeforeUnmount(() => {
   cursor: default;
   opacity: 0.62;
 }
+.line-status--usb { text-decoration: none; }
+.line-status--usb.is-online .line-status__carrier { color: var(--success, #40c78c); }
 
 /* A flat line occupying the same width the signal bars had, so the header does
    not change size when a module is pulled. */

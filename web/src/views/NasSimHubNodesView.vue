@@ -7,6 +7,11 @@ import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
 import { nodeResourceCopy } from '../i18n/nodeResources'
 import { nodeSecurityCopy } from '../i18n/nodeSecurityCopy'
 import { sessionState } from '../state/session'
+import { rustSimHubUSBCopy } from '../i18n/rustSimHubUSB'
+import {
+  recordRustSimHubUSBBinding, rustSimHubUSB, rustSimHubUSBDevices as usbDevices,
+  scanRustSimHubUSB as scanUSB, type USBDevice,
+} from '../state/rustSimHubUSB'
 
 // The agent-update panel is opened for one device at a time and most visits
 // to this page never open it, so its code waits for the first click.
@@ -91,74 +96,35 @@ const securityCopy = computed(() => nodeSecurityCopy(String(locale.value)))
 // told so: no pairing controls that can only be refused, and no poll that
 // would be answered 403 every ten seconds.
 const admin = computed(() => sessionState.role === 'admin')
-const usbCopy = computed(() => String(locale.value).startsWith('zh') ? {
+const usbCopy = computed(() => ({
+  ...rustSimHubUSBCopy(String(locale.value)),
+  ...(String(locale.value).startsWith('zh') ? {
   scan: '查找 USB 棒子', empty: '未检测到可绑定的 RustSimHub，请把棒子直插这台 NasSimHub 主机。',
   unavailable: '部分 USB 设备暂时无法读取。', unsupported: '检测到棒子，请先更新到支持 USB 绑定的固件。',
   bind: '绑定', replace: '更换绑定', replaceConfirm: '确认将这根棒子的 USB 绑定换到本机',
   note: '棒子无需审批或验证码。', failure: '未能确认 USB 操作结果，请刷新核对。',
-  states: { available: '可绑定', bound: '已绑定 · USB 在线', owned_elsewhere: '已绑定另一台 NasSimHub', offline: '已记录 · USB 离线', unverified: '等待验证' },
-  lines: { ready: 'SIM 就绪', absent: '未插 SIM', locked: 'SIM 已锁定', observing: '正在读取 SIM', unavailable: '暂时读不到 SIM' },
 } : {
   scan: 'Find USB sticks', empty: 'No compatible RustSimHub stick found. Plug the stick directly into this NasSimHub host.',
   unavailable: 'Some USB devices could not be read.', unsupported: 'A stick needs a firmware update to support USB binding.',
   bind: 'Bind', replace: 'Replace binding', replaceConfirm: 'Confirm moving this USB binding to this NAS',
   note: 'The stick does not require approval or a code.', failure: 'The USB result was not confirmed. Refresh to check it.',
-  states: { available: 'Ready to bind', bound: 'Bound · USB online', owned_elsewhere: 'Bound to another NasSimHub', offline: 'Saved · USB offline', unverified: 'Awaiting verification' },
-  lines: { ready: 'SIM ready', absent: 'No SIM', locked: 'SIM locked', observing: 'Reading SIM', unavailable: 'SIM unavailable' },
-})
-type USBDevice = {
-  device_key: string
-  generation: number
-  model?: string
-  bytes?: number
-  state: keyof typeof usbCopy.value.states
-  line_status?: keyof typeof usbCopy.value.lines
-}
-const usbDevices = ref<USBDevice[]>([])
-const usbUnavailable = ref(0)
-const usbUnsupported = ref(0)
-const usbScanned = ref(false)
-const usbReading = ref(false)
-const usbBinding = ref(false)
-const usbError = ref(false)
+  }),
+}))
+const usbUnavailable = computed(() => rustSimHubUSB.scan?.unavailable)
+const usbUnsupported = computed(() => rustSimHubUSB.scan?.unsupported)
+const usbScanned = computed(() => rustSimHubUSB.scan !== null)
+const usbReading = computed(() => rustSimHubUSB.reading)
+const usbBinding = computed(() => rustSimHubUSB.binding)
+const usbError = computed(() => rustSimHubUSB.error)
 const usbReplacing = ref('')
-
-async function scanUSB() {
-  if (!admin.value || usbReading.value || usbBinding.value) return
-  usbReading.value = true
-  try {
-    const result = await request<{ devices: USBDevice[]; unavailable: number; unsupported: number }>('GET', '/api/v1/nodes/rustsimhub-usb')
-    if (!Array.isArray(result.devices)) throw new Error('USB scan response')
-    usbDevices.value = result.devices
-    usbUnavailable.value = result.unavailable
-    usbUnsupported.value = result.unsupported
-    usbError.value = false
-    usbScanned.value = true
-  } catch {
-    usbError.value = true
-    usbDevices.value = usbDevices.value.map(device => device.state === 'bound'
-      ? { ...device, state: 'unverified', line_status: undefined } : device)
-  } finally {
-    usbReading.value = false
-  }
-}
 
 async function bindUSB(device: USBDevice, replace = false) {
   if (!admin.value || usbReading.value || usbBinding.value) return
-  usbBinding.value = true
-  try {
-    const bound = await request<USBDevice>('POST', '/api/v1/nodes/rustsimhub-usb/bind', {
+  await recordRustSimHubUSBBinding(device, () =>
+    request<USBDevice>('POST', '/api/v1/nodes/rustsimhub-usb/bind', {
       device_key: device.device_key, generation: device.generation, replace,
-    })
-    if (bound.device_key !== device.device_key || bound.state !== 'bound') throw new Error('USB binding receipt')
-    usbDevices.value = usbDevices.value.map(entry => entry.device_key === bound.device_key ? bound : entry)
-    usbError.value = false
-  } catch {
-    usbError.value = true
-  } finally {
-    usbReplacing.value = ''
-    usbBinding.value = false
-  }
+    }))
+  usbReplacing.value = ''
 }
 // The flat resource fields carry no `omitempty`: a Node that did not sample
 // one sends 0, and the template shows that as unknown rather than as a reading.
@@ -425,8 +391,7 @@ onMounted(() => {
   if (!admin.value) return
   void refresh()
   clock = setInterval(() => { now.value = Date.now() }, 1000)
-  void scanUSB()
-  poll = setInterval(() => { void refresh(true); void scanUSB() }, 10000)
+  poll = setInterval(() => { void refresh(true) }, 10000)
 })
 
 onBeforeUnmount(() => {

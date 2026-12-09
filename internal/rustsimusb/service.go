@@ -16,12 +16,13 @@ import (
 )
 
 type Device struct {
-	DeviceKey  string `json:"device_key"`
-	Generation uint32 `json:"generation"`
-	Model      string `json:"model,omitempty"`
-	Bytes      uint64 `json:"bytes,omitempty"`
-	State      string `json:"state"`
-	LineStatus string `json:"line_status,omitempty"`
+	DeviceKey  string     `json:"device_key"`
+	Generation uint32     `json:"generation"`
+	Model      string     `json:"model,omitempty"`
+	Bytes      uint64     `json:"bytes,omitempty"`
+	State      string     `json:"state"`
+	LineStatus string     `json:"line_status,omitempty"`
+	Telemetry  *Telemetry `json:"telemetry,omitempty"`
 }
 
 type Scan struct {
@@ -75,7 +76,7 @@ func (s *Service) load() (memory, error) {
 	}
 	for id, device := range state.Devices {
 		if !validHex(id, ed25519.PublicKeySize) || device.DeviceKey != id || device.Generation == 0 ||
-			device.State != "offline" || device.LineStatus != "" {
+			device.State != "offline" || device.LineStatus != "" || device.Telemetry != nil {
 			return memory{}, errors.New("invalid RustSimHub USB device record")
 		}
 	}
@@ -205,10 +206,10 @@ func (s *Service) Scan(ctx context.Context) (Scan, error) {
 		if connection.info.NASKey != nil {
 			if *connection.info.NASKey == nas {
 				device.State = "unverified"
-				if verified, err := s.verify(ctx, connection, key); err == nil {
-					device.State, device.LineStatus = "bound", verified.Status
+				if verified, reading, err := s.verify(ctx, connection, key); err == nil {
+					device.State, device.LineStatus, device.Telemetry = "bound", verified.Status, reading
 					known := device
-					known.LineStatus, known.State = "", "offline"
+					known.LineStatus, known.State, known.Telemetry = "", "offline", nil
 					if state.Devices[device.DeviceKey] != known {
 						state.Devices[device.DeviceKey] = known
 						changed = true
@@ -234,13 +235,21 @@ func (s *Service) Scan(ctx context.Context) (Scan, error) {
 	return scan, ctx.Err()
 }
 
-func (s *Service) verify(ctx context.Context, connection connected, key ed25519.PrivateKey) (deviceReply, error) {
+func (s *Service) verify(ctx context.Context, connection connected, key ed25519.PrivateKey) (deviceReply, *Telemetry, error) {
 	l, err := openLink(s.open, connection.path)
 	if err != nil {
-		return deviceReply{}, err
+		return deviceReply{}, nil, err
 	}
 	defer l.port.Close()
-	return l.authenticate(ctx, connection.info, key, false)
+	reply, err := l.authenticateOperation(ctx, connection.info, key, "telemetry", 3)
+	if errors.Is(err, ErrUnsupported) {
+		reply, err = l.authenticate(ctx, connection.info, key, false)
+	}
+	if err != nil || reply.Telemetry == "" {
+		return reply, nil, err
+	}
+	reading, err := decodeTelemetry(reply.Telemetry)
+	return reply, reading, err
 }
 
 func (s *Service) Bind(ctx context.Context, input Selection) (Device, error) {
