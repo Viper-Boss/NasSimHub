@@ -18,7 +18,7 @@
     "libphonenumber-js": "1.13.9",
     "qrcode": "^1.5.4",
     "vue": "^3.5.42",
-    "vue-i18n": "^11.4.14",
+    "vue-i18n": "^11.4.22",
     "vue-router": "^5.2.0"
   },
   "devDependencies": {
@@ -38,7 +38,8 @@
     "vue-tsc": "^3.3.8"
   },
   "overrides": {
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.10",
+    "cross-spawn": "^7.1.1"
   },
   "allowScripts": {
     "esbuild@0.28.1": true,
