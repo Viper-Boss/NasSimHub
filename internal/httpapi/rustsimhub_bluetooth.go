@@ -142,6 +142,9 @@ func (api *API) pairRustSimHubBluetooth(response http.ResponseWriter, request *h
 		writeError(response, http.StatusServiceUnavailable, "bluetooth_pairing_unknown", "Binding saved. Verify it before trying again.", "")
 		return
 	}
+	if api.rustTransport != nil {
+		backend = rustsimbt.WithManagedAgentFilter(backend, api.rustTransport.ManagesAgent)
+	}
 	state.backend = backend
 	api.airsim.SetBackend(backend)
 	writeJSON(response, http.StatusCreated, rustSimHubBinding{config.Peer, config.LineID})

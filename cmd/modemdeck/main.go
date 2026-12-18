@@ -36,6 +36,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/recording"
 	"github.com/human-agent65535/modemdeck/internal/releasechannel"
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
+	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
 	"github.com/human-agent65535/modemdeck/internal/secretbox"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegramruntime"
@@ -234,6 +235,19 @@ func run(
 		_ = db.Close()
 		return err
 	}
+	rustFleet, err := rustsimbt.NewFleet(filepath.Join(dataDirectory, "rustsimhub-transport.json"), settingsSecrets, db)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("open RustSimHub transport profiles: %w", err)
+	}
+	combined := &combinedNodes{rust: rustFleet}
+	if nodes != nil {
+		combined.original = nodes.fleet
+	}
+	if err = communications.SetNodeSource(combined); err != nil {
+		_ = db.Close()
+		return err
+	}
 	var applePushRuntime *applepush.Runtime
 	applePushConfig, applePushConfigured, err := applepush.LoadConfigFromEnvironment()
 	if err != nil {
@@ -286,8 +300,8 @@ func run(
 		return fmt.Errorf("create host media opener: %w", err)
 	}
 	var endpointOpener callmedia.MediaEndpointOpener = mediaOpener
-	if nodes != nil {
-		endpointOpener, err = agentmedia.NewNodeMux(mediaOpener, nodes.fleet, repository)
+	if combined != nil {
+		endpointOpener, err = agentmedia.NewNodeMux(mediaOpener, combined, repository)
 		if err != nil {
 			_ = db.Close()
 			return fmt.Errorf("create Node media opener: %w", err)
@@ -486,6 +500,7 @@ func run(
 		},
 		MobilePairing:               cloudflareGateway,
 		NasSimHubNodes:              nodes.service(),
+		RustSimHubTransport:         rustFleet,
 		IOSCallTests:                applePushRuntime,
 		RTCConfiguration:            turnProvider,
 		Authenticator:               authenticator,
@@ -549,6 +564,11 @@ func run(
 	go func() {
 		defer close(nodesDone)
 		nodes.run(signals, communications, logger)
+	}()
+	rustDone := make(chan struct{})
+	go func() {
+		defer close(rustDone)
+		rustFleet.Run(signals, func(ctx context.Context) error { _, e := communications.Refresh(ctx); return e })
 	}()
 	syncDone := make(chan struct{})
 	go func() {
@@ -653,6 +673,7 @@ func run(
 	}
 	<-syncDone
 	<-nodesDone
+	<-rustDone
 	if applePushDone != nil {
 		<-applePushDone
 	}

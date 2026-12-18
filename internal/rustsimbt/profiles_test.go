@@ -69,6 +69,13 @@ func TestBluetoothProfilesKeepLineAuthorizationAndCallStateSeparate(t *testing.T
 	if line, err := wrapped.Line(context.Background(), airsimgw.Identity{LineID: "local"}); err != nil || line.DeviceName != "local" {
 		t.Fatalf("unrelated line did not use fallback: %v %v", line, err)
 	}
+	filtered := WithManagedAgentFilter(wrapped, func(agent string) bool { return agent == "first" })
+	if _, err := filtered.Line(t.Context(), airsimgw.Identity{LineID: "one"}); !errors.Is(err, airsimgw.ErrForbidden) || len(fallback.checked) != 2 {
+		t.Fatal("migrated direct Bluetooth route was not fenced")
+	}
+	if _, err := filtered.Line(t.Context(), airsimgw.Identity{LineID: "two"}); !errors.Is(err, airsimgw.ErrForbidden) || len(fallback.checked) != 3 {
+		t.Fatal("unrelated Bluetooth route did not retain original authorization")
+	}
 	for _, field := range []string{"peer", "line", "socket"} {
 		duplicate := second
 		switch field {

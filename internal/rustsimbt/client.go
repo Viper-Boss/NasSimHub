@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/airsimproto"
@@ -47,12 +48,13 @@ type Credential struct {
 }
 
 type Client struct {
-	dial       dialFunc
-	credential Credential
-	control    chan struct{}
-	mu         sync.Mutex
-	owned      string
-	audio      *PCM
+	dial          dialFunc
+	credential    Credential
+	control       chan struct{}
+	mu            sync.Mutex
+	owned         string
+	expectedEpoch atomic.Uint64
+	audio         *PCM
 }
 
 func newClient(dial dialFunc, credential Credential) *Client {
@@ -77,6 +79,15 @@ func (c *Client) exchange(ctx context.Context, pairing bool, method, path string
 
 	var body []byte
 	if input != nil {
+		if epoch := c.expectedEpoch.Load(); epoch != 0 && method == http.MethodPost && (path == "/api/sms/send" || strings.HasPrefix(path, "/api/calls/")) {
+			if values, ok := input.(map[string]string); ok {
+				bound := map[string]any{"expected_line_epoch": epoch}
+				for key, value := range values {
+					bound[key] = value
+				}
+				input = bound
+			}
+		}
 		var err error
 		body, err = json.Marshal(input)
 		if err != nil || len(body) > requestLimit {
@@ -270,10 +281,14 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
-	CellularState string `json:"cellular_state"`
-	Operator      string `json:"operator"`
-	Firmware      string `json:"firmware"`
-	SignalDBM     *int   `json:"signal_dbm"`
+	CellularState  string `json:"cellular_state"`
+	LineEpoch      uint64 `json:"line_epoch"`
+	SMSSupported   bool   `json:"sms_supported"`
+	CallsSupported bool   `json:"calls_supported"`
+	PCMRate        int    `json:"pcm_rate"`
+	Operator       string `json:"operator"`
+	Firmware       string `json:"firmware"`
+	SignalDBM      *int   `json:"signal_dbm"`
 }
 
 func (c *Client) Status(ctx context.Context) (LineStatus, error) {
@@ -314,6 +329,41 @@ func (c *Client) Messages(ctx context.Context) ([]Message, error) {
 	_, err := c.exchange(ctx, false, "GET", "/api/sms", nil, &messages)
 	return messages, err
 }
+
+// SendSMS carries one authenticated submission. Transport errors after a
+// request has been written remain unknown and are never retried automatically.
+func (c *Client) SendSMS(ctx context.Context, number, content, operation string) error {
+	if len(number) < 3 || len(number) > 32 || len([]rune(content)) < 1 || len([]rune(content)) > 1600 || len(operation) < 8 || len(operation) > 64 {
+		return ErrInvalid
+	}
+	var reply struct{ Sent bool }
+	_, err := c.exchange(ctx, false, "POST", "/api/sms/send", map[string]string{"phone": number, "message": content, "operation_id": operation}, &reply)
+	if err != nil {
+		return err
+	}
+	if !reply.Sent {
+		return ErrUnknown
+	}
+	return nil
+}
+
+func (c *Client) AckMessages(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var reply struct{ Acknowledged int }
+	_, err := c.exchange(ctx, false, "POST", "/api/sms/ack", map[string][]string{"ids": ids}, &reply)
+	if err != nil {
+		return err
+	}
+	if reply.Acknowledged != len(ids) {
+		return ErrUnknown
+	}
+	return nil
+}
+
+func (c *Client) OwnedCall() string    { c.mu.Lock(); defer c.mu.Unlock(); return c.owned }
+func (c *Client) ForgetCall(id string) { c.release(id) }
 
 func (c *Client) Dial(ctx context.Context, number, operation string) (Call, error) {
 	if len(number) < 3 || len(number) > 64 || len(operation) < 8 || len(operation) > 64 {

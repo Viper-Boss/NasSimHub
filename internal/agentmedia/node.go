@@ -55,6 +55,13 @@ func (m *NodeMux) Open(ctx context.Context, active callmedia.ActiveCall) (callme
 	if err != nil {
 		return nil, err
 	}
+	if direct, ok := m.nodes.(interface {
+		OpenDirectMedia(context.Context, string, string, callmedia.PCMFormat) (callmedia.MediaEndpoint, error)
+	}); ok {
+		if endpoint, err := direct.OpenDirectMedia(openCtx, call.EndpointLineID, call.EndpointCallID, format); endpoint != nil || err != nil {
+			return endpoint, err
+		}
+	}
 	if format.SampleRate != 16000 || format.FrameDuration != 20*time.Millisecond {
 		return nil, callmedia.ErrUnsupported
 	}

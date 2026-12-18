@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 
 import { useI18n } from 'vue-i18n'
 import { NodeApiError, readNodeSecurity, resetNodePQPin } from '../api/nodeSecurity'
 import NodeSecurityBlock from '../components/NodeSecurityBlock.vue'
+import RustSimHubTransport from '../components/RustSimHubTransport.vue'
 import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
 import { nodeResourceCopy } from '../i18n/nodeResources'
 import { nodeSecurityCopy } from '../i18n/nodeSecurityCopy'
@@ -382,6 +383,7 @@ onBeforeUnmount(() => {
     <p class="node-inventory__notice">{{ copy.notice }}</p>
     <p v-if="notice" class="node-inventory__success" role="status">{{ notice }}</p>
 
+    <RustSimHubTransport v-if="admin" />
     <section class="node-inventory__discovery">
       <div class="node-inventory__heading">
         <h2>{{ copy.candidateTitle }}</h2>
