@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { fixtureMode, writeJSON } from '../api/client'
 import { useI18n } from 'vue-i18n'
 import { requestConfirmation } from '../state/confirmation'
@@ -25,6 +25,9 @@ const busy = ref(false)
 const error = ref('')
 const searched = ref(false)
 const endpoint = '/api/v1/nodes/rustsimhub-transport'
+let refreshTimer: ReturnType<typeof setInterval> | undefined
+let disposed = false
+let refreshing = false
 
 async function send(action: string, extra: Record<string, unknown> = {}) {
   return await writeJSON(endpoint, 'POST', { action, ...extra }, 200, undefined, 32000) as Response
@@ -75,7 +78,27 @@ function edit(device: Device) {
 async function remove(device: Device) {
   if (await requestConfirmation({ title: words.value.removeConfirm })) await run('remove', { id: device.id })
 }
-onMounted(() => void run('list'))
+onMounted(async () => {
+  await run('list')
+  if (disposed) return
+  if (!fixtureMode && !error.value && !devices.value.length) void run('discover')
+  // Keep the online/transport badge live without replacing the form or
+  // repeatedly scanning the network while the operator has a device bound.
+  refreshTimer = setInterval(async () => {
+    if (fixtureMode || busy.value || refreshing || document.visibilityState !== 'visible') return
+    refreshing = true
+    try {
+      const result = await send('list')
+      if (!disposed && !busy.value) devices.value = result.devices ?? []
+    }
+    catch { /* Preserve the last observed state until an explicit refresh. */ }
+    finally { refreshing = false }
+  }, 5000)
+})
+onUnmounted(() => {
+  disposed = true
+  if (refreshTimer !== undefined) clearInterval(refreshTimer)
+})
 </script>
 
 <template>
