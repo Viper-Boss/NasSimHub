@@ -15,7 +15,7 @@ require (
 	github.com/pion/webrtc/v4 v4.2.18
 	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.54.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
 
