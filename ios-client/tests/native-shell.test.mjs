@@ -103,9 +103,11 @@ test('CallKit owns native WebRTC audio and keeps synthetic calls local', async (
   ])
 
   assert.match(project, /stasel\/WebRTC\.git/)
-  assert.match(project, /kind = exactVersion;[\s\S]*version = 151\.0\.0;/)
+  assert.match(project, /kind = exactVersion;[\s\S]*version = 152\.0\.0;/)
   assert.match(project, /WebRTC in Frameworks/)
-  assert.match(resolved, /"identity" : "webrtc"/)
+  const rtc = JSON.parse(resolved).pins.find(pin => pin.identity === 'webrtc')
+  assert.equal(rtc?.state.version, '152.0.0')
+  assert.equal(rtc?.state.revision, '1d04692697cb642bfebf6ad2dd99fe52649c3d6d')
   assert.match(audio, /useManualAudio = true/)
   assert.match(audio, /audioSessionDidActivate/)
   assert.match(audio, /func start\(audioSession: AVAudioSession\)/)
