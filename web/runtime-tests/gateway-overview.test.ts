@@ -32,6 +32,23 @@ beforeEach(()=>{
 })
 afterEach(()=>{vi.useRealTimers()})
 
+it('requests just the summary and keeps known counts through an outage until a retry succeeds',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']})
+  fetchPeers.mockResolvedValueOnce({active_24h:2,active_month:5,active_90d:8})
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce({active_24h:0,active_month:6,active_90d:9})
+  const wrapper=panel()
+  await flushPromises()
+  expect(fetchPeers).toHaveBeenCalledWith('summary')
+  const counts=()=>wrapper.findAll('.counts b').map(e=>e.text())
+  await wrapper.get('.orbit-card button').trigger('click')
+  await flushPromises()
+  expect(counts()).toEqual(['2','5','8'])
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(counts()).toEqual(['0','6','9'])
+  wrapper.unmount()
+})
+
 it('distinguishes missing windows and zero, shows used and total capacity, and stops polling when closed',async()=>{
   vi.useFakeTimers({toFake:['setInterval','clearInterval']})
   fetchPeers.mockResolvedValue({active_24h:0,active_month:null,active_90d:70})

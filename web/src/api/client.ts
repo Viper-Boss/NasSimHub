@@ -3068,7 +3068,7 @@ export async function updateNKNNetwork(next: { enabled: boolean; expected_revisi
   return { settings: result.settings, runtime: result.runtime, topic: typeof result.topic === 'string' ? result.topic : '' }
 }
 
-export async function getNKNNetworkPeers(): Promise<NKNNetworkPeers> {
+export async function getNKNNetworkPeers(mode: 'directory' | 'summary' = 'directory'): Promise<NKNNetworkPeers> {
   if (fixtureMode) {
     return {
       active_24h: 7, active_month: 23, active_90d: 41,
@@ -3077,7 +3077,10 @@ export async function getNKNNetworkPeers(): Promise<NKNNetworkPeers> {
       statistics_scope: 'local_observed_identities'
     }
   }
-  const result = await get(`${API_ROOT}/settings/nkn-network/peers`) as Partial<NKNNetworkPeers> | null
+  const path = `${API_ROOT}/settings/nkn-network/peers`
+  const result = await (mode === 'summary'
+    ? request(path + '?summary=1', { method: 'GET', headers: { Accept: 'application/json' } }, 200, 6000)
+    : get(path)) as Partial<NKNNetworkPeers> | null
   if (!result || !Array.isArray(result.peers)) throw new Error('网络目录列表响应无效。')
   const metric = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
   return {

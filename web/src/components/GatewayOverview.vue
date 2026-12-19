@@ -19,23 +19,44 @@ const windows = computed(() => [
   {label:t('homesim.nknBadge.monthly'),value: peers.value?.active_month},
   {label:t('homesim.nknBadge.registered'),value: peers.value?.active_90d}
 ])
-async function refresh() {
+let retry: number | undefined
+let disposed = false
+async function refresh(allowRetry = true) {
   if (!admin.value || pending.value || document.hidden) return
+  window.clearTimeout(retry)
   pending.value = true
   failed.value = false
-  try { peers.value = await getNKNNetworkPeers() }
-  catch { failed.value = true; peers.value = null }
-  finally { pending.value = false }
+  try {
+    const next = await getNKNNetworkPeers('summary')
+    if (disposed) return
+    const previous = peers.value
+    for (const key of ['active_24h','active_month','active_90d'] as const) {
+      if (next[key] == null) failed.value = true
+    }
+    peers.value = {
+      ...next,
+      active_24h: next.active_24h ?? previous?.active_24h ?? null,
+      active_month: next.active_month ?? previous?.active_month ?? null,
+      active_90d: next.active_90d ?? previous?.active_90d ?? null,
+    }
+  } catch { failed.value = true }
+  finally {
+    pending.value = false
+    if (!disposed && failed.value && allowRetry) retry = window.setTimeout(() => refresh(false), 10000)
+  }
 }
+function requestRefresh() { void refresh() }
 let timer: number | undefined
 onMounted(() => {
   void refresh()
   timer = window.setInterval(refresh, 120000)
-  document.addEventListener('visibilitychange', refresh)
+  document.addEventListener('visibilitychange', requestRefresh)
 })
 onBeforeUnmount(() => {
+  disposed = true
+  window.clearTimeout(retry)
   window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', refresh)
+  document.removeEventListener('visibilitychange', requestRefresh)
 })
 
 const metrics = computed(() => systemMetricsState.available ? systemMetricsState.metrics : null)
@@ -86,9 +107,9 @@ const uptime = computed(() => {
         </div>
         <footer>
           <span v-if="failed">{{ t('homesim.nknNetwork.fetchFailed') }}</span>
-          <span v-else-if="pending">{{ t('common.loading') }}</span>
+          <span v-else-if="pending && !peers">{{ t('common.loading') }}</span>
           <span v-else>{{ t(peers?.statistics_scope === 'onchain_topic_subscribers' ? 'homesim.nknNetwork.onChain' : 'homesim.nknNetwork.directoryTitle') }}</span>
-          <button type="button" :disabled="pending" :aria-label="t('homesim.nknNetwork.refresh')" :title="t('homesim.nknNetwork.refresh')" @click="refresh"><RefreshCw :size="14" /></button>
+          <button type="button" :disabled="pending" :aria-label="t('homesim.nknNetwork.refresh')" :title="t('homesim.nknNetwork.refresh')" @click="requestRefresh"><RefreshCw :size="14" /></button>
         </footer>
       </template>
       <template v-else>

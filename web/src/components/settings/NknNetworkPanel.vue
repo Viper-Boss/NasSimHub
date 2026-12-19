@@ -138,7 +138,7 @@ async function refreshPeers(): Promise<void> {
   peersLoading.value = true
   peersError.value = ''
   try {
-    peers.value = await getNKNNetworkPeers()
+    peers.value = await getNKNNetworkPeers('summary')
   } catch {
     peersError.value = t('homesim.nknNetwork.fetchFailed')
   } finally {
