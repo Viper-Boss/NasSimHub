@@ -90,16 +90,28 @@ type hubRuntime struct {
 	jobs         map[string]bool
 }
 
+// Keep request values out of filesystem paths, including for internal callers.
+func hubFile(key string) string {
+	switch key {
+	case "ops":
+		return "hub-ops.json"
+	case "sim-assets":
+		return "hub-sim-assets.json"
+	default:
+		return ""
+	}
+}
+
 func (api *API) hubRead(key string) (hubDocument, error) {
 	var out hubDocument
 	d, ok := api.homeSIMDataDirectory()
 	if !ok {
 		return out, errors.New("storage unavailable")
 	}
-	if key != "ops" && key != "sim-assets" {
+	if hubFile(key) == "" {
 		return out, errors.New("unknown key")
 	}
-	b, e := os.ReadFile(filepath.Join(d, "hub-"+key+".json"))
+	b, e := os.ReadFile(filepath.Join(d, hubFile(key)))
 	if os.IsNotExist(e) {
 		return out, nil
 	}
@@ -114,7 +126,7 @@ func (api *API) hubRead(key string) (hubDocument, error) {
 }
 func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
-	if key != "ops" && key != "sim-assets" {
+	if hubFile(key) == "" {
 		writeError(w, 400, "invalid_argument", "不支持的配置", "key")
 		return
 	}
@@ -192,8 +204,8 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next.Revision++
-	d, _ := api.homeSIMDataDirectory()
-	if e := writeHomeSIMJSON(filepath.Join(d, "hub-"+key+".json"), next); e != nil {
+	d, available := api.homeSIMDataDirectory()
+	if !available || writeHomeSIMJSON(filepath.Join(d, hubFile(key)), next) != nil {
 		writeError(w, 503, "save_failed", "保存失败，请检查磁盘", "")
 		return
 	}

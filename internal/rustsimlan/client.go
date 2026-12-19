@@ -54,8 +54,14 @@ func ParseTarget(origin, deviceKey, certificate string) (Target, error) {
 	} else if strings.HasSuffix(u.Host, ":") {
 		return Target{}, ErrInvalid
 	}
-	u.Host = strings.ToLower(u.Host)
-	u.Path = ""
+	authority := ip.String()
+	if ip.Is6() {
+		authority = "[" + authority + "]"
+	}
+	if u.Port() != "" {
+		authority = net.JoinHostPort(ip.String(), u.Port())
+	}
+	u = &url.URL{Scheme: "https", Host: authority}
 	deviceKey = strings.ToLower(strings.TrimSpace(deviceKey))
 	certificate = strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(strings.TrimSpace(certificate)))
 	if !validHex(deviceKey, ed25519.PublicKeySize) || certificate != "" && !validHex(certificate, sha256.Size) {
@@ -73,8 +79,9 @@ func validHex(value string, size int) bool {
 }
 
 type client struct {
-	http   *http.Client
-	target Target
+	http     *http.Client
+	target   Target
+	endpoint string
 }
 
 func newClient(target Target) (*client, func(), error) {
@@ -106,7 +113,7 @@ func newClient(target Target) (*client, func(), error) {
 	}
 	httpClient := &http.Client{Transport: transport, Timeout: 6 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &client{httpClient, target}, transport.CloseIdleConnections, nil
+	return &client{httpClient, target, target.Origin + "/api/v2"}, transport.CloseIdleConnections, nil
 }
 
 func (c *client) command(ctx context.Context, command map[string]any, result any) error {
@@ -115,7 +122,7 @@ func (c *client) command(ctx context.Context, command map[string]any, result any
 	if err != nil {
 		return ErrInvalid
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.target.Origin+"/api/v2", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return ErrInvalid
 	}

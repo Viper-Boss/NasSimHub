@@ -186,7 +186,11 @@ func fleetURL(origin string) (string, error) {
 	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ip.Unmap().IsGlobalUnicast() {
 		return "", errors.New("invalid address")
 	}
-	return "https://" + strings.ToLower(u.Host), nil
+	authority, err := outboundAuthority(u)
+	if err != nil {
+		return "", err
+	}
+	return "https://" + authority, nil
 }
 func fleetDial(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, e := net.SplitHostPort(address)

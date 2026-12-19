@@ -112,10 +112,15 @@ func safeChildPath(baseDir, name string) (string, error) {
 
 func writeAtomic(dir, name string, b []byte, mode os.FileMode) error {
 	cleanDir := filepath.Clean(dir)
-	target, e := safeChildPath(cleanDir, name)
+	_, e := safeChildPath(cleanDir, name)
 	if e != nil {
 		return e
 	}
+	dirfd, e := unix.Open(cleanDir, unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDONLY, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(dirfd)
 	f, e := os.CreateTemp(cleanDir, ".system-admin-")
 	if e != nil {
 		return e
@@ -134,7 +139,7 @@ func writeAtomic(dir, name string, b []byte, mode os.FileMode) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), target)
+	return unix.Renameat(dirfd, filepath.Base(f.Name()), dirfd, name)
 }
 func (m *Manager) accounts() ([]Account, error) {
 	passwd, e := readRegular(m.path("/etc/passwd"))
@@ -375,11 +380,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (Status, error) {
 		if account != nil {
 			return Status{}, errors.New("account already exists")
 		}
-		homePath, pathErr := safeChildPath(m.path("/home"), r.User)
+		_, pathErr := safeChildPath(m.path("/home"), r.User)
 		if pathErr != nil {
 			return Status{}, pathErr
 		}
-		if _, e := os.Lstat(homePath); !os.IsNotExist(e) {
+		homes, err := os.OpenRoot(m.path("/home"))
+		if err != nil {
+			return Status{}, err
+		}
+		defer homes.Close()
+		if _, e := homes.Lstat(r.User); !os.IsNotExist(e) {
 			return Status{}, errors.New("home directory already exists or cannot be checked")
 		}
 		// No shell, inherited environment or caller-selected home/UID.
@@ -413,11 +423,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (Status, error) {
 		case "delete":
 			_, e = m.exec(ctx, "", "/usr/sbin/userdel", r.User)
 			if e == nil {
-				keyPath, pathErr := safeChildPath(filepath.Join(m.dir(), "keys"), r.User)
+				_, pathErr := safeChildPath(filepath.Join(m.dir(), "keys"), r.User)
 				if pathErr != nil {
 					e = pathErr
 				} else {
-					e = os.Remove(keyPath)
+					keys, err := os.OpenRoot(filepath.Join(m.dir(), "keys"))
+					if err != nil {
+						return Status{}, err
+					}
+					defer keys.Close()
+					e = keys.Remove(r.User)
 					if os.IsNotExist(e) {
 						e = nil
 					}

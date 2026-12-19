@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +149,37 @@ func isBlockedForwarderIP(ip net.IP) bool {
 	return !ok || !addr.IsGlobalUnicast() || addr.IsPrivate() || forwarderSharedAddressRange.Contains(addr)
 }
 
+var destinationLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+// Canonicalize a bare host/port only. The caller separately enforces the
+// address policy for each channel on the actual connection.
+func outboundAuthority(u *url.URL) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || len(host) > 253 || strings.Contains(u.Host, "%") || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("invalid destination")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.Unmap().String()
+	} else {
+		for _, label := range strings.Split(host, ".") {
+			if !destinationLabel.MatchString(label) {
+				return "", errors.New("invalid destination label")
+			}
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, e := strconv.ParseUint(port, 10, 16)
+		if e != nil || n == 0 {
+			return "", errors.New("invalid destination port")
+		}
+		return net.JoinHostPort(host, strconv.FormatUint(n, 10)), nil
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]", nil
+	}
+	return host, nil
+}
+
 func validateForwarderURL(raw string) (*url.URL, error) {
 	if len(raw) == 0 || len(raw) > 1024 {
 		return nil, errors.New("forwarder URL length is invalid")
@@ -166,7 +198,11 @@ func validateForwarderURL(raw string) (*url.URL, error) {
 	if ip := net.ParseIP(host); ip != nil && isBlockedForwarderIP(ip) {
 		return nil, errors.New("forwarder target IP is not allowed")
 	}
-	return endpoint, nil
+	authority, err := outboundAuthority(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &url.URL{Scheme: "https", Host: authority, Path: endpoint.Path, RawPath: endpoint.RawPath, RawQuery: endpoint.RawQuery, ForceQuery: endpoint.ForceQuery}, nil
 }
 
 func httpsOriginOnly(raw string) bool {
