@@ -504,7 +504,7 @@ func New(repository Repository, options Options) (*API, error) {
 	// address listed in the directory has to be one that can be messaged.
 	api.nknNetwork.seed = api.managedNKNSeed
 	api.releasePeers = newReleasePeers(api)
-	if api.airsim != nil {
+	if api.airsim != nil || options.RustSimHubBluetoothProfiles != "" {
 		var backend airsimgw.Backend = airsimBackend{api: api}
 		if options.RustSimHubBluetoothProfiles != "" {
 			configs, err := rustsimbt.LoadPeerConfigs(options.RustSimHubBluetoothProfiles)
@@ -518,6 +518,9 @@ func New(repository Repository, options Options) (*API, error) {
 			api.rustSimHubBluetooth = &rustSimHubBluetooth{
 				profiles: options.RustSimHubBluetoothProfiles, backend: backend, operation: make(chan struct{}, 1),
 				scan: rustsimbt.ScanCandidates, pair: rustsimbt.PairProfile,
+			}
+			if err := api.rustSimHubBluetooth.loadMode(); err != nil {
+				return nil, err
 			}
 		} else if options.RustSimHubBluetoothConfig != "" {
 			config, err := rustsimbt.LoadConfig(options.RustSimHubBluetoothConfig)
@@ -535,7 +538,9 @@ func New(repository Repository, options Options) (*API, error) {
 				api.rustSimHubBluetooth.backend = backend
 			}
 		}
-		api.airsim.SetBackend(backend)
+		if api.airsim != nil {
+			api.airsim.SetBackend(backend)
+		}
 	}
 	return api, nil
 }
@@ -823,6 +828,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.airsimRevoke)
 	case "/api/v1/settings/rustsimhub-bluetooth":
 		api.getOnly(response, request, api.rustSimHubBluetoothSettings)
+	case "/api/v1/settings/rustsimhub-bluetooth/enabled":
+		api.postOnly(response, request, api.setRustSimHubBluetoothEnabled)
 	case "/api/v1/settings/rustsimhub-bluetooth/scan":
 		api.postOnly(response, request, api.scanRustSimHubBluetooth)
 	case "/api/v1/settings/rustsimhub-bluetooth/pair":
