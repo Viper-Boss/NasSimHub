@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useFleetAlerts } from '../state/fleetAlerts'
+import {fleetWord} from '../i18n/fleetHealth'
 import { hubLayout,loadHubLayout,setPrivacy } from '../state/hubLayout'
 import { EyeOff } from '@lucide/vue'
 import { centerLabel,privateText } from '../i18n/hubEntry'
@@ -109,6 +111,7 @@ provide('hubNetwork', ref<NKNNetworkStatus | null>(null))
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const fleetWarning=useFleetAlerts(locale,()=>{void router.push('/devices/node-pairing')})
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)
@@ -575,6 +578,12 @@ onBeforeUnmount(() => {
   <div class="app-shell">
     <OverlayDialog :open="hubLayout.privacy" layer="critical" placement="center" :close-on-backdrop="false" :close-on-escape="false" :label="privateCopy[0]" surface-class="privacy-surface">
       <div class="privacy-curtain">
+        <div v-if="bootstrapResource.data?.lines.length" class="safe-grid">
+          <div v-for="(item,i) in bootstrapResource.data.lines" :key="i">
+            <strong>{{fleetWord(locale,'line')}} {{i+1}}</strong>
+            <span>{{typeof item.signal_quality==='number'&&item.signal_quality>=0&&item.signal_quality<=100?Math.round(item.signal_quality)+'%':'—'}}</span>
+          </div>
+        </div>
         <EyeOff :size="34"/><strong>{{ privateCopy[1] }}</strong><small>{{ privateCopy[2] }}</small>
         <button type="button" class="secondary-button" @click="setPrivacy(false)">{{ privateCopy[3] }}</button>
       </div>
@@ -712,6 +721,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-hidden-on-mobile': mobileDrilldownControlsHidden }"
           >
             <IncomingCallModeControl v-if="sessionState.role === 'admin'" />
+            <button v-if="fleetWarning" type="button" class="icon-button fleet-warning" :aria-label="fleetWarning" :title="fleetWarning" @click="router.push('/devices/node-pairing')"><Activity :size="18"/></button>
             <AppearanceToggle />
             <button
               class="icon-button"
@@ -839,6 +849,7 @@ onBeforeUnmount(() => {
           <button type="button" class="secondary-button" @click="closeMobileMore();setPrivacy(true)"><EyeOff :size="18"/>{{ privateCopy[0] }}</button>
           <header class="mobile-more-sheet__header">
             <h2 id="mobile-more-title">{{ t('common.more') }}</h2>
+            <button v-if="fleetWarning" type="button" class="icon-button fleet-warning" :aria-label="fleetWarning" :title="fleetWarning" @click="router.push('/devices/node-pairing')"><Activity :size="18"/></button>
             <AppearanceToggle />
             <button type="button" class="icon-button" :title="browserNotificationTitle" :aria-label="browserNotificationTitle"
               :disabled="!browserNotificationState.secureContext || !browserNotificationState.supported || browserNotificationState.requesting || (browserNotificationState.permission === 'denied' && !browserNotificationState.preferenceEnabled)"
@@ -970,4 +981,7 @@ onBeforeUnmount(() => {
     transform: scale(0.985);
   }
 }
+.fleet-warning{color:#ee9b37}.safe-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;width:100%;max-width:480px}
+.safe-grid>div{padding:14px;border:1px solid var(--border);background:var(--surface);border-radius:14px;display:grid;gap:8px}
+.safe-grid span{color:var(--accent);font-size:20px}
 </style>

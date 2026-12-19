@@ -1,0 +1,49 @@
+import {afterEach,expect,it,vi} from 'vitest'
+import {mount,flushPromises} from '@vue/test-utils'
+import {createI18n} from 'vue-i18n'
+import Transport from '../src/components/RustSimHubTransport.vue'
+
+const {upload,send,approve}=vi.hoisted(()=>({upload:vi.fn(),send:vi.fn(),approve:vi.fn()}))
+vi.mock('../src/api/client',()=>({fixtureMode:false,writeJSON:send,submitStickPackage:upload}))
+vi.mock('../src/state/confirmation',()=>({requestConfirmation:approve}))
+afterEach(()=>{vi.resetAllMocks();vi.useRealTimers()})
+
+it.each(['invalid signature','cancel','lost response','rollback','success'])('signed fleet update stops safely on %s',async mode=>{
+  vi.useFakeTimers({toFake:['setInterval','clearInterval','setTimeout','clearTimeout']})
+  const devices=Array.from({length:2},(_,i)=>({
+    id:'example-'+i,paths:{wifi:{address:'10.0.0.'+(10+i),certificate:'ab'.repeat(32)}},transport:'wifi',
+    last_seen:'2026-01-01T01:00:00Z',line_epoch:2,online:true,registered:true,
+    resources:{firmware_epoch:198,temperature_c:40,cpu_percent:12,memory_total_bytes:100,memory_available_bytes:65,uptime_seconds:100}
+  }))
+  send.mockImplementation(async()=>({devices:structuredClone(devices)}))
+  const preview={state:'preview',verified:mode!=='invalid signature',manifest_sha256:'ac'.repeat(32),epoch:199}
+  upload.mockResolvedValueOnce(preview).mockResolvedValueOnce({...preview,state:'received',request_id:'test-receipt'})
+  if(mode==='lost response')upload.mockReset().mockResolvedValueOnce(preview).mockRejectedValueOnce(new Error('unconfirmed'))
+  approve.mockResolvedValue(mode!=='cancel')
+  const view=mount(Transport,{global:{plugins:[createI18n({legacy:false,locale:'en-US'})]}})
+  try{
+    await flushPromises()
+    const file=view.get('input[type=file]')
+    Object.defineProperty(file.element,'files',{value:[new File(['RSHAPP01'+'0'.repeat(100)],'demo.rshapp')]})
+    await file.trigger('change')
+    const form=view.findAll('form').at(-1)!
+    for(const box of form.findAll('input[type=checkbox]'))await box.setValue(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(upload).toHaveBeenCalledTimes(mode==='invalid signature'||mode==='cancel'?1:2)
+    const metadata=JSON.parse(upload.mock.calls[0][0].get('metadata'))
+    expect(metadata.target).toMatchObject({address:'10.0.0.10',line_epoch:2,installed:198})
+    if(mode==='invalid signature')expect(approve).not.toHaveBeenCalled()
+    if(mode==='rollback'||mode==='success'){
+      for(let tick=1;tick<=4;tick++){
+        devices[0]!.last_seen='2026-01-01T01:00:0'+tick+'Z'
+        devices[0]!.resources.firmware_epoch=mode==='rollback'&&tick>1?198:199
+        await vi.advanceTimersByTimeAsync(5000)
+        await flushPromises()
+      }
+      expect(upload).toHaveBeenCalledTimes(mode==='success'?3:2)
+      if(mode==='rollback')expect(view.text()).toContain('rollback')
+    }
+    if(mode==='lost response')expect(view.text()).toContain('Submission unconfirmed')
+  }finally{view.unmount()}
+})

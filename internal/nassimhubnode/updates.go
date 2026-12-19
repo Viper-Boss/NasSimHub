@@ -167,8 +167,58 @@ func OpenNodeReleaseStore(options NodeReleaseStoreOptions) (*NodeReleaseStore, e
 	if now == nil {
 		now = time.Now
 	}
+	cleanInterruptedImports(options.Dir, now())
 	return &NodeReleaseStore{dir: options.Dir, keys: options.Keyring, pqKeys: options.PQKeyring,
 		policy: policy, maximum: maximum, now: now}, nil
+}
+
+// Before serving uploads, reclaim abandoned CreateTemp payloads only.
+// Never clean a manifest, a resumable peer download, or an installed slot.
+func cleanInterruptedImports(dir string, now time.Time) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || proto.ValidateOTAReleaseID(entry.Name()) != nil {
+			continue
+		}
+		d, err := root.OpenRoot(entry.Name())
+		if err != nil {
+			continue
+		}
+		if st, err := d.Lstat(releaseManifestName); err == nil && st.Mode().IsRegular() {
+			cleanReleasePartials(d, now.Add(-24*time.Hour))
+		}
+		_ = d.Close()
+	}
+}
+func cleanReleasePartials(d *os.Root, cutoff time.Time) {
+	f, err := d.Open(".")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(128)
+		for _, name := range names {
+			suffix, ok := strings.CutPrefix(name, ".artifact-")
+			if !ok || len(suffix) == 0 || len(suffix) > 10 || strings.Trim(suffix, "0123456789") != "" {
+				continue
+			}
+			if st, e := d.Lstat(name); e == nil && st.Mode().IsRegular() && st.ModTime().Before(cutoff) {
+				_ = d.Remove(name)
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 // VerifiesReleases reports whether the gateway has release keys of its own.

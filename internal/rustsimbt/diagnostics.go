@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package rustsimbt
+
+import "time"
+
+// Per SIM generation, in memory only. Never include contact or message data.
+type HealthPoint struct {
+	At          time.Time `json:"at"`
+	Temperature *float64  `json:"temperature"`
+	CPU         *float64  `json:"cpu"`
+	Signal      *int      `json:"signal"`
+	Memory      *int      `json:"memory"`
+	Free        *uint64   `json:"free"`
+	Uptime      uint64    `json:"uptime"`
+}
+type Diagnostics struct {
+	SIMState      string        `json:"sim_state,omitempty"`
+	History       []HealthPoint `json:"history"`
+	SMSReadFailed bool          `json:"sms_read_failed"`
+	SMSAckFailed  bool          `json:"sms_ack_failed"`
+	Pending       int           `json:"pending"`
+	Voice         string        `json:"voice"`
+	PCM           int           `json:"pcm"`
+	Signal        *int          `json:"signal"`
+	Switches      int           `json:"switches"`
+	Restarts      int           `json:"restarts"`
+	Alerts        []string      `json:"alerts"`
+	lastPath      string
+	lastErrors    uint64
+	restartUntil  time.Time
+	storageUntil  time.Time
+}
+
+func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
+	r := p.resources
+	// Only the signed state from the Core is evidence of a SIM fault.
+	// Older nodes omit it and redact identifiers even for registered SIMs.
+	d.SIMState = ""
+	switch s.SIMState {
+	case "locked", "absent", "observing", "unavailable":
+		if s.CellularState != "registered" {
+			d.SIMState = s.SIMState
+		}
+	case "ready":
+		d.SIMState = s.SIMState
+	}
+	d.Signal = nil
+	if v := s.SignalPercent; v != nil && *v >= 0 && *v <= 100 && s.CellularState == "registered" {
+		d.Signal = v
+	}
+	d.PCM = 0
+	if s.CallsSupported && (s.PCMRate == 8000 || s.PCMRate == 16000) {
+		d.PCM = s.PCMRate
+	}
+	if !s.SMSSupported || !p.profile.settings().Sync {
+		d.SMSReadFailed = false
+	}
+	if len(p.ids) == 0 && !d.SMSReadFailed {
+		d.SMSAckFailed = false
+	}
+	path := p.routes.Current()
+	if d.lastPath != "" && path != "" && path != d.lastPath {
+		d.Switches++
+	}
+	d.lastPath = path
+	d.Alerts = nil
+	if r.StorageErrors != nil {
+		if *r.StorageErrors > d.lastErrors {
+			d.storageUntil = now.Add(150 * time.Second)
+		}
+		d.lastErrors = *r.StorageErrors
+	}
+	if n := len(d.History); n > 0 {
+		last := d.History[n-1]
+		if r.Uptime > 0 && last.Uptime > r.Uptime {
+			d.Restarts++
+			d.restartUntil = now.Add(time.Minute)
+		} else if now.Sub(last.At) < 15*time.Second {
+			return
+		}
+	}
+	var memory *int
+	if r.Available != nil && r.Memory != 0 && *r.Available <= r.Memory {
+		pct := int(100 * float64(r.Memory-*r.Available) / float64(r.Memory))
+		memory = &pct
+	}
+	d.History = append(d.History, HealthPoint{now, r.Temperature, r.CPU, d.Signal, memory, r.AppFree, r.Uptime})
+	if len(d.History) > 120 {
+		d.History = d.History[1:]
+	}
+}
+
+func (d Diagnostics) view(p *managedPeer) Diagnostics {
+	d.History = append([]HealthPoint(nil), d.History...)
+	d.Alerts = append([]string{}, d.Alerts...)
+	d.Voice = "unknown"
+	if !p.online {
+		d.Alerts = []string{"offline"}
+		d.SIMState = ""
+		d.PCM = 0
+		d.Signal = nil
+		return d
+	}
+	if time.Now().Before(d.restartUntil) {
+		d.Alerts = append(d.Alerts, "restart")
+	}
+	if time.Now().Before(d.storageUntil) {
+		d.Alerts = append(d.Alerts, "storage_error")
+	}
+	if p.line.State != "registered" {
+		switch d.SIMState {
+		case "locked", "absent":
+			d.Alerts = append(d.Alerts, "sim_"+d.SIMState)
+			d.PCM = 0
+		default:
+			d.Alerts = append(d.Alerts, "network")
+		}
+	} else if v := p.profile.VoiceCheck.forLine(p.epoch, time.Now()); v != nil {
+		d.Voice = v.Result
+	}
+	if !p.profile.settings().Calls {
+		d.PCM = 0
+	}
+	if p.profile.settings().Sync && d.SIMState != "locked" && d.SIMState != "absent" {
+		d.Pending = len(p.ids)
+		if d.SMSReadFailed || d.SMSAckFailed {
+			d.Alerts = append(d.Alerts, "sms")
+		}
+	}
+	r := p.resources
+	if r.Temperature != nil && *r.Temperature >= 75 {
+		d.Alerts = append(d.Alerts, "hot")
+	}
+	if r.AppFree != nil && r.AppTotal != nil && *r.AppTotal > 0 && *r.AppFree <= *r.AppTotal && *r.AppFree <= 32<<20 {
+		d.Alerts = append(d.Alerts, "space")
+	}
+	if r.DataFree != nil && r.DataTotal != nil && *r.DataTotal > 0 && *r.DataFree <= *r.DataTotal/20 {
+		d.Alerts = append(d.Alerts, "data")
+	}
+	return d
+}
+
+// AlertCounts never exports a device identifier, SIM, path or message.
+func (f *Fleet) AlertCounts() map[string]int {
+	counts := make(map[string]int)
+	for _, p := range f.all() {
+		p.mu.Lock()
+		d := p.diagnostics
+		d.History = nil
+		alerts := d.view(p).Alerts
+		p.mu.Unlock()
+		for _, code := range alerts {
+			counts[code]++
+		}
+	}
+	return counts
+}

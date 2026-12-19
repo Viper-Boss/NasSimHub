@@ -264,6 +264,7 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	public := h.journal
 	public.Identities = nil
+	public.ForwardSeen = nil
 	public.Pending = nil
 	snapshot, _ := json.Marshal(public)
 	state := map[string]any{"ready": h.ready, "assistantReady": hubAIReady(), "voiceReady": len(h.greeting) > 0, "heartbeatReady": hubHeartbeatURL() != "", "busy": h.busy, "journal": json.RawMessage(snapshot)}

@@ -28,7 +28,7 @@ func TestSharedCallAndSMSAcrossThreeTransports(t *testing.T) {
 	defer cancel()
 	credential := Credential{Agent: "rustsimhub-fixture", Key: [32]byte{9, 8, 7}}
 	set := &SelectedPaths{credential: credential}
-	var usb, wifi, bluetooth, wrong, loseSMS atomic.Bool
+	var usb, wifi, bluetooth, wrong, loseSMS, inboxFailure atomic.Bool
 	usb.Store(true)
 	wifi.Store(true)
 	bluetooth.Store(true)
@@ -97,6 +97,10 @@ func TestSharedCallAndSMSAcrossThreeTransports(t *testing.T) {
 				case "/api/status":
 					response = map[string]any{"cellular_state": "registered", "line_epoch": 3, "sms_supported": true, "calls_supported": true, "pcm_rate": 8000}
 				case "/api/sms":
+					if inboxFailure.Load() {
+						mu.Unlock()
+						return
+					}
 					response = []map[string]string{{"delivery_id": "synthetic-1", "sender": "10010", "content": "fixture", "timestamp": "2026-12-19T12:00:00Z"}}
 				case "/api/sms/send":
 					sends++
@@ -151,6 +155,15 @@ func TestSharedCallAndSMSAcrossThreeTransports(t *testing.T) {
 	}, credential)
 	if _, e := c.Device(ctx); e != nil || set.Current() != "usb" {
 		t.Fatalf("USB: %v", e)
+	}
+	peer := &managedPeer{profile: Profile{Credential: credential}, client: c, routes: set}
+	inboxFailure.Store(true)
+	if e := peer.poll(ctx); e != nil || !peer.online || !peer.line.Capabilities.Dial || !peer.diagnostics.SMSReadFailed {
+		t.Fatal("inbox fault affected voice", e)
+	}
+	inboxFailure.Store(false)
+	if e := peer.poll(ctx); e != nil || len(peer.messages) != 1 || peer.diagnostics.SMSReadFailed {
+		t.Fatal("inbox did not recover", e)
 	}
 	if e := c.SendSMS(ctx, "10010", "synthetic only", "request-0001"); e != nil {
 		t.Fatal(e)
@@ -209,7 +222,6 @@ func TestSharedCallAndSMSAcrossThreeTransports(t *testing.T) {
 	if _, e = c.Device(ctx); e != nil || set.Current() != "usb" {
 		t.Fatalf("USB recovery: %v", e)
 	}
-	peer := &managedPeer{profile: Profile{Credential: credential}, client: c, routes: set}
 	fleet := &Fleet{peers: map[string]*managedPeer{credential.Agent: peer}}
 	if e = peer.poll(ctx); e != nil {
 		t.Fatal(e)

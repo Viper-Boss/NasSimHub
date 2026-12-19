@@ -280,20 +280,41 @@ func (s *SelectedPaths) selectDial(ctx context.Context, channel byte, candidates
 	if time.Since(s.verifiedAt) < 5*time.Second {
 		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].name == s.current && candidates[j].name != s.current })
 	}
-	for _, c := range candidates {
+	for i, c := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
 		verified := c.name != s.current || time.Since(s.verifiedAt) >= 5*time.Second
 		if verified {
-			verify, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+			// Never let an unreachable preferred route consume the whole
+			// poll deadline and starve the working fallback.
+			budget := 3500 * time.Millisecond
+			if i+1 < len(candidates) {
+				budget = 900 * time.Millisecond
+				if deadline, ok := ctx.Deadline(); ok {
+					budget = min(budget, time.Until(deadline)/time.Duration(len(candidates)-i+1))
+				}
+			}
+			verify, cancel := context.WithTimeout(ctx, budget)
 			_, err := newClient(c.dial, s.credential).Device(verify)
 			cancel()
 			if err != nil {
 				continue
 			}
 		}
-		conn, err := c.dial(ctx, channel)
+		// Even the most recently verified endpoint can disappear between
+		// requests. Leave a dial budget for the remaining candidates.
+		attempt := ctx
+		cancelDial := func() {}
+		if i+1 < len(candidates) {
+			left := 1200 * time.Millisecond
+			if end, ok := ctx.Deadline(); ok {
+				left = min(left, time.Until(end)/time.Duration(len(candidates)-i))
+			}
+			attempt, cancelDial = context.WithTimeout(ctx, left)
+		}
+		conn, err := c.dial(attempt, channel)
+		cancelDial()
 		if err == nil {
 			s.current = c.name
 			if verified {

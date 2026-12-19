@@ -355,7 +355,6 @@ function persistPreferences(): void {
 function onPreferenceStorage(event: StorageEvent): void {
   if (event.key !== null && event.key !== SOUND_STORAGE_KEY) return
   applyPreferences(storedPreferences())
-  activeCallPlaybackKey = ''
   syncCallSounds(currentSession)
 }
 
@@ -395,7 +394,7 @@ function playbackError(error: unknown): string {
 async function playAudio(
   element: HTMLAudioElement,
   source: string,
-  options: { loop: boolean; volume: number; restart: boolean }
+  options: { loop: boolean; volume: number; restart: boolean; current?: () => boolean }
 ): Promise<void> {
   setAudioSource(element, source)
   element.loop = options.loop
@@ -410,6 +409,8 @@ async function playAudio(
   if (!(await applySelectedAudioOutput(element))) {
     throw new Error(audioState.outputRoutingError || translate('audio.playbackFailed'))
   }
+  // The shared element may have switched calls while the sink was selected.
+  if (options.current && !options.current()) return
   await element.play()
 }
 
@@ -454,6 +455,8 @@ export function syncCallSounds(session: CallSession | null): void {
   const mode = callSoundMode(session)
   const source = callPlaybackSource(mode)
   const key = source && session ? `${mode}:${session.id}:${source.source}` : ''
+  // Keep the previous key through preference changes. Disabling a playing
+  // tone must transition to the empty key and stop the old element.
   if (key === activeCallPlaybackKey) return
 
   activeCallPlaybackKey = key
@@ -467,14 +470,15 @@ export function syncCallSounds(session: CallSession | null): void {
   void playAudio(callAudio, source.source, {
     loop: true,
     volume: source.volume,
-    restart: true
+    restart: true,
+    current: () => token === callPlaybackGeneration
   }).then(
     () => {
-      if (token !== callPlaybackGeneration) stopAudio(callAudio)
-      else {
-        browserSoundState.playbackBlocked = false
-        browserSoundState.error = ''
-      }
+      // A newer request already stopped this generation and may be using
+      // the same audio element. Its playback must not be interrupted.
+      if (token !== callPlaybackGeneration) return
+      browserSoundState.playbackBlocked = false
+      browserSoundState.error = ''
     },
     error => {
       if (token !== callPlaybackGeneration) return
@@ -606,14 +610,12 @@ export function setRingtone(ringtone: RingtoneID): void {
   if (!VALID_RINGTONES.has(ringtone)) return
   browserSoundState.ringtone = ringtone
   persistPreferences()
-  activeCallPlaybackKey = ''
   syncCallSounds(currentSession)
 }
 
 export function setRingtoneEnabled(enabled: boolean): void {
   browserSoundState.ringtoneEnabled = enabled
   persistPreferences()
-  activeCallPlaybackKey = ''
   syncCallSounds(currentSession)
 }
 
@@ -642,7 +644,6 @@ export function setOutgoingMessageSoundEnabled(enabled: boolean): void {
 export function setWaitingSound(enabled: boolean): void {
   browserSoundState.waiting = enabled
   persistPreferences()
-  activeCallPlaybackKey = ''
   syncCallSounds(currentSession)
 }
 

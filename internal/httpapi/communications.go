@@ -884,6 +884,23 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 		})
 		return
 	}
+	// Resolve read-only recording prerequisites after replay handling, before
+	// claiming the call. A failed preflight must not occupy the line.
+	recordingEnabled := input.RecordingEnabled
+	if action == "answer" {
+		if api.recordings == nil && recordingEnabled != nil {
+			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
+			return
+		}
+		if api.recordings != nil && recordingEnabled == nil {
+			settings, settingsErr := api.recordings.Settings(request.Context())
+			if settingsErr != nil {
+				api.writeRecordingError(response, request, "load incoming call recording default", settingsErr, nil)
+				return
+			}
+			recordingEnabled = &settings.DefaultEnabled
+		}
+	}
 	claimed := action == "answer" || action == "reject"
 	var leaseErr error
 	if claimed {
@@ -906,31 +923,19 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 	if claimed {
 		api.publishLiveState()
 	}
-	if action == "answer" && api.recordings != nil {
-		recordingEnabled := false
-		if input.RecordingEnabled != nil {
-			recordingEnabled = *input.RecordingEnabled
-		} else {
-			settings, settingsErr := api.recordings.Settings(request.Context())
-			if settingsErr != nil {
-				api.writeRecordingError(response, request, "load incoming call recording default", settingsErr, nil)
-				return
-			}
-			recordingEnabled = settings.DefaultEnabled
-		}
+	// Only the winning browser can change recording state. A write error
+	// may follow persistence; do not revoke an existing or uncertain lease.
+	if action == "answer" && recordingEnabled != nil {
 		state, recordingErr := api.recordings.SetEnabled(
 			request.Context(),
 			callID,
-			recordingEnabled,
+			*recordingEnabled,
 		)
 		if recordingErr != nil {
 			api.writeRecordingError(response, request, "prepare incoming call recording", recordingErr, &state)
 			return
 		}
 		api.publishDurableChange()
-	} else if action == "answer" && input.RecordingEnabled != nil {
-		writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
-		return
 	}
 	_, err = api.communications.CallAction(request.Context(), actionInput)
 	if err != nil {

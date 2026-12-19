@@ -1044,7 +1044,8 @@ async function requestWithResponse(
   init: RequestInit,
   expectedStatus: number | readonly number[],
   timeoutMilliseconds?: number,
-  authenticationRequired = true
+  authenticationRequired = true,
+  binary = false
 ): Promise<RequestResult> {
   const method = (init.method || 'GET').toUpperCase()
   const headers = new Headers(init.headers)
@@ -1082,7 +1083,7 @@ async function requestWithResponse(
 
   let body: unknown
   try {
-    body = await responseBody(response)
+    body = binary && response.ok ? await response.blob() : await responseBody(response)
   } catch (error) {
     if (init.signal?.aborted || authenticationSignal?.aborted) throw error
     if (timeoutSignal.aborted) {
@@ -1193,6 +1194,18 @@ function getPublic(path: string): Promise<unknown> {
 /** Lifts the anti-fraud daily distinct-number dial limit (dial pad "unlock"). */
 export async function unlockCallGuard(): Promise<void> {
   await writeJSON('/api/v1/calls/guard', 'POST', { action: 'unlock' }, 200)
+}
+
+export async function fetchStickRelease(id: string, signal: AbortSignal): Promise<Blob> {
+  const result = await requestWithResponse('/api/v1/nodes/rustsimhub-transport', {
+    method: 'POST', signal,
+    headers: { Accept: 'application/octet-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify({action: 'release_fetch', id})
+  }, 200, 30000, true, true)
+  if (!(result.body instanceof Blob) || result.body.type !== 'application/octet-stream') {
+    throw new ApiError(translate('serviceErrors.invalidJSON'), 200, 'invalid_response')
+  }
+  return result.body
 }
 
 export function submitStickPackage(body: FormData) {

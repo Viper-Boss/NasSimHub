@@ -249,7 +249,7 @@ test('live call and SMS paths own sound playback instead of view components', as
 
   assert.match(
     calls,
-    /function applyForegroundSession[\s\S]*syncCallSounds\([\s\S]*owned[\s\S]*incomingAvailable[\s\S]*\? session : null/
+    /function applyForegroundSession[\s\S]*syncCallSounds\([\s\S]*owned && !claimedIncomingRinging \? session : incomingAvailable \? audible : null/
   )
   assert.match(calls, /shutdownCallRuntime[\s\S]*syncCallSounds\(null\)/)
   assert.match(

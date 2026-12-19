@@ -45,6 +45,7 @@ let runtimeStarted = false
 let activeCallRefreshRequested = false
 let activeCallRefreshLoop: Promise<void> | undefined
 let mutationEpoch = 0
+let runtimeGeneration = 0
 let deferredRuntimeCallRefresh = false
 let activeRouter: Router | undefined
 let callLeaseRenewal: Promise<void> | undefined
@@ -160,17 +161,21 @@ export function lineIsOccupied(
   )
 }
 
-export function showActiveCallForLine(lineID: string): boolean {
+// A queued caller can hang up and another caller can reuse that line before
+// a pointer click or browser notification is delivered. Never retarget it.
+export function showActiveCallForLine(lineID: string, expectedID?: string): boolean {
+  if (callState.busy || !lineID.trim()) return false
   const normalizedLineID = lineID.trim()
   const selected = callState.sessions.find(
     session =>
       isLiveCallSession(session) &&
-      session.line_id.trim() === normalizedLineID
+      session.line_id.trim() === normalizedLineID &&
+      (expectedID === undefined || session.id === expectedID)
   )
   if (!selected) return false
 
   const foreground = selectForegroundSession(callState.sessions, selected.id)
-  if (!foreground) return false
+  if (!foreground || foreground.id !== selected.id) return false
   applyForegroundSession(foreground)
   showCallSurface()
   return foreground.id === selected.id
@@ -228,8 +233,17 @@ function applyForegroundSession(session: CallSession): void {
   callState.session = session
   callState.owned = owned
   if (newCall && (owned || incomingAvailable)) showCallSurface()
+  // A quiet foreground line must not silence an allowed parallel call.
+  // Keep the selected controls on the same session, independent of sound.
+  const audible = incomingAvailable && !allowAlert(session.remote_number)
+    ? callState.sessions.find(other =>
+        other.id !== session.id && other.control_state === 'available' &&
+        other.direction === 'incoming' && other.phase === 'ringing' &&
+        allowAlert(other.remote_number)
+      ) ?? null
+    : session
   syncCallSounds(
-    (owned && !claimedIncomingRinging) || (incomingAvailable && allowAlert(session.remote_number)) ? session : null
+    owned && !claimedIncomingRinging ? session : incomingAvailable ? audible : null
   )
   syncCallMedia(owned ? session : null)
   syncCallRecording(owned || incomingAvailable ? session : null)
@@ -369,6 +383,7 @@ function showIncomingCallNotification(session: CallSession): void {
     contact?.display_name ||
     displayPhoneNumber(session.remote_number, session.line_id)
   const line = lineForKey(session.line_id)
+  const generation = runtimeGeneration
   showBrowserNotification({
     title: caller,
     body: line
@@ -376,7 +391,9 @@ function showIncomingCallNotification(session: CallSession): void {
       : translate('runtime.incomingCall'),
     tag: `modemdeck-call-${session.id}`,
     onClick: () => {
+      if (generation !== runtimeGeneration) return
       window.focus()
+      showActiveCallForLine(session.line_id, session.id)
       void activeRouter?.push(incomingCallRoute())
     }
   })
@@ -479,6 +496,8 @@ export function requestActiveCallRefresh(): Promise<void> {
 export function shutdownCallRuntime(): void {
   resetRedial()
   runtimeStarted = false
+  runtimeGeneration += 1
+  notifiedIncomingCallIDs.clear()
   activeCallRefreshRequested = false
   deferredRuntimeCallRefresh = false
   activeRouter = undefined
@@ -524,6 +543,7 @@ export async function dial(
   number = number.trim() || redialNumbers[lineKey] || ''
   if (!number) return false
   const redialEpoch = redialGeneration()
+  const generation = runtimeGeneration
   const unavailable = capabilityReason('dial')
   if (unavailable) {
     callState.error = unavailable
@@ -556,6 +576,7 @@ export async function dial(
   callState.fraudGuard = false
   try {
     const session = await gateway.startCall(lineKey, number, recordingEnabled)
+    if (generation !== runtimeGeneration) return false
     rememberDialedNumber(lineKey, number, redialEpoch)
     acceptSession(session)
     // A successful command also expands an already observed/minimized call.
@@ -563,6 +584,7 @@ export async function dial(
     closeDialer()
     return true
   } catch (error) {
+    if (generation !== runtimeGeneration) return false
     if (error instanceof ApiError && error.code === 'fraud_guard') {
       callState.fraudGuard = true
       callState.error = ''
@@ -576,19 +598,26 @@ export async function dial(
     await requestActiveCallRefresh()
     return false
   } finally {
-    await finishCallMutation()
+    if (generation === runtimeGeneration) await finishCallMutation()
   }
 }
 
-async function act(action: CallAction): Promise<void> {
+async function act(action: CallAction, expectedID?: string): Promise<void> {
   const id = callState.session?.id
-  if (!id || callState.busy) return
-  if (action === 'hangup' && !callState.owned) {
+  if (!id || callState.busy || (expectedID !== undefined && expectedID !== id)) return
+  const target = callState.session
+  if (!target || !isLiveCallSession(target) || target.phase === 'ending') return
+  if (action !== 'hangup' && (
+    target.control_state !== 'available' || target.phase !== 'ringing' ||
+    target.direction !== 'incoming' || ownedSession()
+  )) return
+  if (action === 'hangup' && (!callState.owned || target.control_state !== 'owned')) {
     callState.error = translate('runtime.callOwnedElsewhere')
     callState.errorStatus = 409
     return
   }
   const previousSession = callState.session
+  const generation = runtimeGeneration
 
   mutationEpoch += 1
   callState.busy = true
@@ -602,7 +631,8 @@ async function act(action: CallAction): Promise<void> {
       action,
       action === 'answer' ? preferredCallRecording(id) : undefined
     )
-    if (action === 'answer' && previousSession) {
+    if (generation !== runtimeGeneration) return
+    if (action === 'answer' && previousSession && callState.session?.id === id) {
       acceptSession({
         ...previousSession,
         control_state: 'owned'
@@ -610,25 +640,26 @@ async function act(action: CallAction): Promise<void> {
     }
     await requestActiveCallRefresh()
   } catch (error) {
+    if (generation !== runtimeGeneration) return
     const failure = requestError(error, translate('runtime.callActionFailed'))
     callState.error = failure.message
     callState.errorStatus = failure.status
     await requestActiveCallRefresh()
   } finally {
-    await finishCallMutation()
+    if (generation === runtimeGeneration) await finishCallMutation()
   }
 }
 
-export function answerCall(): Promise<void> {
-  return act('answer')
+export function answerCall(expectedID?: string): Promise<void> {
+  return act('answer', expectedID)
 }
 
-export function rejectCall(): Promise<void> {
-  return act('reject')
+export function rejectCall(expectedID?: string): Promise<void> {
+  return act('reject', expectedID)
 }
 
-export function hangupCall(): Promise<void> {
-  return act('hangup')
+export function hangupCall(expectedID?: string): Promise<void> {
+  return act('hangup', expectedID)
 }
 
 export async function sendDTMF(digit: string): Promise<void> {
@@ -642,6 +673,7 @@ export async function sendDTMF(digit: string): Promise<void> {
     return
   }
 
+  const generation = runtimeGeneration
   callState.dtmfDigits += digit
   mutationEpoch += 1
   callState.busy = true
@@ -651,11 +683,12 @@ export async function sendDTMF(digit: string): Promise<void> {
   try {
     await gateway.sendDTMF(id, digit)
   } catch (error) {
+    if (generation !== runtimeGeneration) return
     const failure = requestError(error, translate('runtime.dtmfFailed'))
     callState.error = failure.message
     callState.errorStatus = failure.status
   } finally {
-    await finishCallMutation()
+    if (generation === runtimeGeneration) await finishCallMutation()
   }
 }
 

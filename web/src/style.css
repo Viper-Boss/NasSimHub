@@ -3632,3 +3632,10 @@ html.hub-private body > :not(:has(.privacy-curtain)) * {visibility:hidden!import
 html.hub-private .overlay-backdrop:has(.privacy-curtain){background:var(--surface-subtle);z-index:2147483647}.privacy-curtain{padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;z-index:2147483647;background:var(--surface-subtle);color:var(--text);text-align:center;padding:20px}
 .privacy-curtain svg{color:var(--accent)}.privacy-curtain small{color:var(--muted)}
 .app-shell .rail .hub-private-button{background:transparent;cursor:pointer;text-align:left;margin-top:auto;border-color:transparent;width:100%;font-family:inherit}
+
+.call-surface .line-queue{flex-shrink:0;width:100%;margin-bottom:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-height:108px;overflow:auto}
+.call-surface .line-queue button{min-height:40px;cursor:pointer;color:var(--text);border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:7px 10px;max-width:100%;overflow-wrap:anywhere}
+.call-surface .line-queue button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+
+.call-surface .line-queue button:disabled{cursor:default}
+.call-surface .line-queue button[aria-pressed=false]:not(:disabled):hover{border-color:var(--accent)}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {fleetWord} from '../i18n/fleetHealth'
 const QualityPanel=defineAsyncComponent(()=>import('./QualityPanel.vue'))
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -17,11 +18,12 @@ import {
 } from '@lucide/vue'
 import { PhoneHangup } from './PhoneHangupIcon'
 import {
-  answerCall,
+  showActiveCallForLine,
+  answerCall as answerSession,
   callState,
   dismissCall,
-  hangupCall,
-  rejectCall,
+  hangupCall as hangupSession,
+  rejectCall as rejectSession,
   retryActiveCallMedia,
   sendDTMF
 } from '../state/call'
@@ -52,7 +54,7 @@ import { phoneKeypad } from '../utils/phoneKeypad'
 import CommunicationAvatar from './CommunicationAvatar.vue'
 import LineTag from './LineTag.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const now = ref(Date.now())
 const dtmfOpen = ref(false)
 const dtmfDisplay = ref<HTMLOutputElement>()
@@ -62,6 +64,20 @@ let timer: number | undefined
 // invented before the gateway confirms the call.
 const pendingDial = computed(() => callState.pendingDial)
 const session = computed(() => pendingDial.value ? null : callState.session)
+// Read the ID from the rendered control, not a newer reactive selection.
+function renderedCall(event: MouseEvent): string {
+  return (event.currentTarget as HTMLButtonElement).dataset.callId ?? ''
+}
+const answerCall = (event: MouseEvent) => answerSession(renderedCall(event))
+const rejectCall = (event: MouseEvent) => rejectSession(renderedCall(event))
+const hangupCall = (event: MouseEvent) => hangupSession(renderedCall(event))
+
+function queueLabel(id: string, index: number): string {
+  const item = lineForKey(id)
+  if (!item) return '#' + (index + 1)
+  const suffix = item.phone_number?.replace(/\D/g, '').slice(-4)
+  return lineLabel(item) + (suffix ? ' · ••' + suffix : '')
+}
 const dtmfDigits = computed(() => callState.dtmfDigits)
 const lineID = computed(() => pendingDial.value?.lineID || session.value?.line_id || '')
 const line = computed(() => lineForKey(lineID.value))
@@ -333,6 +349,15 @@ onBeforeUnmount(() => {
   <Transition name="call-surface">
     <section v-if="session || pendingDial" class="call-surface" :aria-busy="Boolean(pendingDial)">
       <div class="call-surface__content" :class="{ 'is-dtmf-open': dtmfOpen }">
+        <div v-if="!pendingDial && callState.sessions.length>1" class="line-queue" aria-live="polite">
+          <button v-for="(other,index) in callState.sessions" :key="other.id" type="button"
+            :aria-pressed="session?.id===other.id"
+            :disabled="callState.busy||other.control_state!=='available'||other.direction!=='incoming'||other.phase!=='ringing'||callState.owned"
+            @click="showActiveCallForLine(other.line_id,other.id)">
+            {{queueLabel(other.line_id,index)}}
+            · {{other.phase==='ringing'&&other.direction==='incoming'&&other.control_state==='available'?(fleetWord(locale,'ringing')):(fleetWord(locale,'busy'))}}
+          </button>
+        </div>
         <div class="call-surface__identity">
           <CommunicationAvatar
             channel="call"
@@ -518,7 +543,7 @@ onBeforeUnmount(() => {
         </Transition>
       </div>
 
-      <div class="call-surface__primary-actions keypad-action-grid">
+      <div :key="session?.id" class="call-surface__primary-actions keypad-action-grid">
         <button
           v-if="recordingAdjustable"
           class="call-footer-action call-footer-action--recording keypad-action-item"
@@ -557,6 +582,7 @@ onBeforeUnmount(() => {
               :aria-label="t('calls.reject')"
               :aria-describedby="rejectUnavailable ? 'call-capability-notice' : undefined"
               :disabled="callState.busy || Boolean(rejectUnavailable)"
+              :data-call-id="session?.id"
               @click="rejectCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'reject'" class="spin" :size="25" />
@@ -572,6 +598,7 @@ onBeforeUnmount(() => {
               :aria-label="t('calls.answer')"
               :aria-describedby="answerUnavailable ? 'call-capability-notice' : undefined"
               :disabled="callState.busy || Boolean(answerUnavailable)"
+              :data-call-id="session?.id"
               @click="answerCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'answer'" class="spin" :size="25" />
@@ -595,6 +622,7 @@ onBeforeUnmount(() => {
               :aria-label="t('calls.hangup')"
               :aria-describedby="hangupUnavailable ? 'call-capability-notice' : undefined"
               :disabled="callState.busy || Boolean(hangupUnavailable) || !callState.owned"
+              :data-call-id="session?.id"
               @click="hangupCall"
             >
               <LoaderCircle v-if="callState.pendingAction === 'hangup'" class="spin" :size="25" />
