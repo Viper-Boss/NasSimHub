@@ -793,3 +793,11 @@ test('connected data details render only values reported by the device API', () 
     assert.match(devicePanelSource, new RegExp(protocolLabel))
   }
 })
+
+test('SIM number is masked in the slot and the edit input is opt-in', () => {
+  assert.ok(devicePanelSource.includes('const masked = maskIdentifier(number)'))
+  assert.ok(devicePanelSource.includes('v-if="!ownNumberEditing"'))
+  assert.ok(devicePanelSource.includes('<form v-else class="sim-form" @submit.prevent="applyOwnNumber"'))
+  assert.ok(devicePanelSource.includes('if (revision !== ownNumberRevision) return'))
+  assert.ok(devicePanelSource.includes('await saveOwnNumber(lineID, iccid, submitted)'))
+})
