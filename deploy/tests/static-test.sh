@@ -306,19 +306,23 @@ cloudflare_redirect_target_count=$(
 # from these headers; the API never sees TLS itself. Direct HTTPS names the
 # handshake, Cloudflare names only the edge, and each is SET on every proxy so
 # a client can never supply its own.
-# Each listener proxies two paths to the API (/api/ and /sim-nodes/setting/),
-# so the HTTPS listener carries each header twice and the two Cloudflare
-# listeners four times.
+# HTTPS has an exact, size-limited stick upload location in addition to
+# /api/ and /sim-nodes/setting/. Cloudflare keeps its two paths per listener.
+stick_upload=$(sed -n '/location = \/api\/v1\/nodes\/rustsimhub-transport {/,/^        }/p' "${repo_dir}/web/nginx.conf")
+for directive in 'client_max_body_size 25m;' 'proxy_request_buffering off;' 'proxy_set_header X-Forwarded-Proto https;' 'proxy_set_header X-ModemDeck-Edge direct;'; do
+    printf '%s\n' "$stick_upload" | grep -Fq "$directive" ||
+        fail "Stick upload location is missing $directive"
+done
 nginx_count() {
     grep -Fc -- "$1" "${repo_dir}/web/nginx.conf" || true
 }
-[ "$(nginx_count 'proxy_set_header X-ModemDeck-Edge direct;')" -eq 2 ] ||
+[ "$(nginx_count 'proxy_set_header X-ModemDeck-Edge direct;')" -eq 3 ] ||
     fail "The HTTPS listener does not name its edge to the API"
-[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Protocol $ssl_protocol;')" -eq 2 ] ||
+[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Protocol $ssl_protocol;')" -eq 3 ] ||
     fail "The HTTPS listener does not pass the negotiated TLS version"
-[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Group $ssl_curve;')" -eq 2 ] ||
+[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Group $ssl_curve;')" -eq 3 ] ||
     fail "The HTTPS listener does not pass the key-exchange group"
-[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Cipher $ssl_cipher;')" -eq 2 ] ||
+[ "$(nginx_count 'proxy_set_header X-ModemDeck-TLS-Cipher $ssl_cipher;')" -eq 3 ] ||
     fail "The HTTPS listener does not pass the cipher"
 [ "$(nginx_count 'proxy_set_header X-ModemDeck-Edge cloudflare;')" -eq 4 ] ||
     fail "The Cloudflare listeners do not both name their edge"
@@ -340,7 +344,7 @@ grep -Fq 'proxy_pass http://modemdeck_api;' "${repo_dir}/web/nginx.conf" ||
 grep -Fq 'proxy_buffering off;' "${repo_dir}/web/nginx-proxy-common.conf" ||
     fail "Nginx would buffer API event streams"
 connection_header_count=$(grep -Fc 'include /etc/nginx/modemdeck-proxy-common.conf;' "${repo_dir}/web/nginx.conf" || true)
-[ "$connection_header_count" -eq 6 ] ||
+[ "$connection_header_count" -eq 7 ] ||
     fail "Nginx API proxies do not consistently preserve upstream keepalive"
 grep -Fq 'proxy_set_header Connection "";' "${repo_dir}/web/nginx-proxy-common.conf" ||
     fail "Shared API proxy configuration does not preserve keepalive"
