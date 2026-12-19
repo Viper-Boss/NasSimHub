@@ -188,6 +188,19 @@ func (api *API) hubWatch(ctx context.Context) {
 					alerts = append(alerts, desc)
 				}
 			}
+			// Reuse the NAS notification queue, quiet hours and recovery
+			// debounce even when no browser is open. No subscriber data in notices.
+			if api.rustTransport != nil {
+				counts := api.rustTransport.AlertCounts()
+				for _, item := range []struct{ code, label string }{
+					{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
+					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
+					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
+					{"storage_error", "SIM 节点存储写入异常"},
+				} {
+					check("rustsimhub:"+item.code, item.label, counts[item.code] > 0)
+				}
+			}
 			check("agent", "主机代理离线", !sample.Agent)
 			check("no-lines", "未检测到通信线路", sample.Agent && len(lines) == 0)
 			check("network", "NKN 连接异常", sample.NKN == "error")

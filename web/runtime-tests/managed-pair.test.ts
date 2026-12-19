@@ -46,3 +46,27 @@ it('supports direct pairing during discovery, clears the password and keeps node
     expect(view.findAll('.managed')).toHaveLength(4)
   }finally{view.unmount()}
 })
+
+it('filters four nodes, keeps unknown IMS distinct from LTE, and never copies credentials', async()=>{
+ const policy={sync_sms:true,forward_sms:false,calls:true,send_sms:true}
+ const devices=Array.from({length:4},(_,i)=>({
+  id:'example-'+i,paths:{wifi:{address:'10.0.0.'+(10+i)}},transport:'wifi',online:true,registered:true,
+  line_epoch:3,policy:{...policy,calls:i!==0},resources:{access_technologies:['lte'],firmware_epoch:198,app_storage_free_bytes:1048576},
+  diagnostics:{signal:0,voice:'unknown',history:null,alerts:['space'],pcm:8000,pending:0,restarts:0,switches:1}
+ }))
+ send.mockResolvedValue({devices})
+ const {requestConfirmation}=await import('../src/state/confirmation')
+ vi.mocked(requestConfirmation).mockResolvedValue(true)
+ const view=mount(Transport,{global:{plugins:[createI18n({legacy:false,locale:'zh-CN'})]}})
+ try {
+  await flushPromises()
+  expect(view.findAll('.fleet-diagnostics')).toHaveLength(4)
+  expect(view.get('.fleet-diagnostics').text()).toContain('LTE · IMS 未核实')
+  expect(view.get('.fleet-diagnostics summary').text()).toContain('0%')
+  await view.get('input[type=search]').setValue('10.0.0.11')
+  expect(view.findAll('.fleet-diagnostics')).toHaveLength(1)
+  await view.get('.fleet-diagnostics + details button').trigger('click')
+  await flushPromises()
+  expect(send.mock.calls.at(-1)?.[2]).toEqual({action:'policy',id:'example-1',policy:{...policy,calls:false}})
+ } finally {view.unmount()}
+})

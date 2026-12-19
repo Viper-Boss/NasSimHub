@@ -34,6 +34,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		Revision        int64                 `json:"revision"`
 		Address         string                `json:"address"`
 		Username        string                `json:"username"`
 		Password        string                `json:"password"`
@@ -51,12 +52,25 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "restore_policy":
+		if !secureManagementRequest(r) {
+			writeError(w, 403, "rsh_https", "HTTPS required", "")
+			return
+		}
+		d, e := api.rustTransport.RestorePolicy(in.ID, in.Revision)
+		if e != nil {
+			writeError(w, 409, "rsh_busy", "Policy restore not confirmed", "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
 	case "voice_check":
 		if !secureManagementRequest(r) || in.VoiceCheck == nil || api.rustTransport.RecordVoiceCheck(in.ID, *in.VoiceCheck) != nil {
 			writeError(w, 409, "rsh_voice_check", "Voice sample not accepted", "")
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"saved": true})
+	case "alert_counts":
+		writeJSON(w, 200, map[string]any{"alerts": api.rustTransport.AlertCounts()})
 	case "list":
 		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List()})
 	case "discover":

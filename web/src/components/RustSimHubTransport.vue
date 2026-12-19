@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import {fleetWord} from '../i18n/fleetHealth'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Radio, Activity, Smartphone, Phone, Send, MessagesSquare, ArrowUpRight, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
+import SelectControl from './SelectControl.vue'
+import { issues } from '../i18n/fleetHealth'
 import { ApiError } from '../api/types'
 import { fixtureMode, writeJSON, submitStickPackage } from '../api/client'
 import { useI18n } from 'vue-i18n'
@@ -10,13 +13,64 @@ import { transportWords } from '../i18n/rustSimHubTransport'
 type Route = { address: string; certificate: string }
 type Paths = { usb?: Route; wifi?: Route; bluetooth?: string }
 type Policy = { calls:boolean; sync_sms:boolean; send_sms:boolean; forward_sms:boolean }
-type Health = { firmware_epoch:number; build_epoch:number; temperature_c:number|null; cpu_percent:number|null; memory_total_bytes:number; memory_available_bytes:number|null; uptime_seconds:number }
-type Device = { policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
+type Metric = 'cpu'|'signal'|'temperature'|'memory'|'free'
+type Point = Record<Metric,number|null> & {at:string;uptime:number}
+type Diagnostics={alerts:string[];signal:number|null;voice:string;switches:number;restarts:number;pcm:number;pending:number;history:Point[]|null}
+type Health = { app_storage_total_bytes?:number;app_storage_free_bytes?:number;data_storage_free_bytes?:number;access_technologies?:string[]; firmware_epoch:number; build_epoch:number; temperature_c:number|null; cpu_percent:number|null; memory_total_bytes:number; memory_available_bytes:number|null; uptime_seconds:number }
+type Backup={revision:number;policy:Policy}
+type Device = { diagnostics?:Diagnostics;backups?:Backup[]; policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
 type Response = { routes?: Route[]; devices?: Device[]; device?: Device }
 const { locale } = useI18n()
 const words = computed(() => transportWords(locale.value))
 const devices = ref<Device[]>([])
 const candidates = ref<Route[]>([])
+const zh=computed(()=>locale.value.startsWith('zh'))
+const query=ref(''), filter=ref('all'), sort=ref('state'), compact=ref(false)
+const metric=ref<Metric>('signal')
+const stale=ref(false)
+const showChecks=ref(false)
+async function runChecks(){
+  await run('list')
+  showChecks.value=!error.value && !stale.value
+}
+async function migrate(d:Device,source:string){
+  const from=devices.value.find(item=>item.id===source)
+  if(!from || from===d || stale.value || d.in_call || upgrading.value || busy.value)return
+  const next={...from.policy}
+  if(await requestConfirmation({title:fleetWord(locale.value,'copy')+' → '+(networkIP(d)||d.id)+' · '+policyLabel(next)})){
+    if(!disposed && !stale.value && devices.value.find(item=>item.id===d.id)?.line_epoch===d.line_epoch)await run('policy',{id:d.id,policy:next})
+  }
+}
+const alerts=(d:Device)=>d.diagnostics?.alerts||(!d.online?['offline']:[])
+const issueText=(d:Device)=>alerts(d).map(k=>issues[k]?.[zh.value?0:1]||'—').join(' · ')
+const visible=computed(()=>devices.value.filter(d=>{
+  const match=[networkIP(d),d.id,d.operator,d.transport,d.resources?.firmware_epoch].join(' ').toLowerCase().includes(query.value.toLowerCase().trim())
+  return match && (filter.value==='all'||(filter.value==='online'?d.online:filter.value==='calls'?d.in_call:alerts(d).length>0))
+}).sort((a,b)=>{
+  if(sort.value==='temperature')return (b.resources?.temperature_c??-100)-(a.resources?.temperature_c??-100)
+  if(sort.value==='ip')return (networkIP(a)||'').localeCompare(networkIP(b)||'',undefined,{numeric:true})
+  return Number(b.in_call)-Number(a.in_call)||alerts(b).length-alerts(a).length
+}))
+const alertCount=computed(()=>devices.value.filter(d=>alerts(d).length).length)
+const mib=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?(v/1048576).toFixed(1)+' MiB':'—'
+const metrics=computed(()=>({signal:fleetWord(locale.value,'signal'),cpu:'CPU',memory:words.value.memory,temperature:words.value.temperature,free:fleetWord(locale.value,'freeSpace')}))
+function points(d:Device){
+  const list=d.diagnostics?.history||[]
+  const scale=metric.value==='free'?Math.max(1,...list.map(p=>p.free??0)):100
+  return list.map(p=>{
+    const v=p[metric.value]
+    const value=v==null?'—':metric.value==='free'?mib(v):Math.round(v)+(metric.value==='temperature'?' °C':'%')
+    return {at:p.at,label:new Date(p.at).toLocaleTimeString()+' · '+value,height:v==null?0:Math.max(2,Math.min(100,v/scale*100))}
+  })
+}
+function policyLabel(p:Policy){
+  return options.value.filter(o=>p[o.key]).map(o=>o.name).join(' · ')||(fleetWord(locale.value,'allOff'))
+}
+async function restore(d:Device,b:Backup){
+  if(await requestConfirmation({title:(fleetWord(locale.value,'restorePolicy'))+(networkIP(d)||d.id)+' · '+policyLabel(b.policy)}))
+    await run('restore_policy',{id:d.id,revision:b.revision})
+}
+
 const selected = ref<string[]>([])
 const ownerName=ref('')
 const ownerPass=ref('')
@@ -30,50 +84,88 @@ function chooseFile(e:Event){
 }
 async function upgrade(){
   const pkg=file.value
-  if(!pkg || busy.value || upgrading.value || fixtureMode) return
+  if(!pkg || stale.value || busy.value || upgrading.value || fixtureMode) return
   const targets=eligible.value.filter(d=>selected.value.includes(d.id))
+  if(!targets.length || targets.length!==selected.value.length){
+    error.value=words.value.changedTarget
+    return
+  }
+  if(!/\.rshapp$/i.test(pkg.name) || pkg.size<76 || pkg.size>24*1024*1024+8192+76){
+    error.value=words.value.badPackage
+    return
+  }
   upgrading.value=true
   stopAfter.value=false
   error.value=''
   notes.value={}
   const auth={username:ownerName.value.normalize('NFC'),password:ownerPass.value.normalize('NFC')}
   ownerPass.value=''
-  const post=async(id:string,manifest='')=>{
-    const body=new FormData()
-    body.append('metadata',JSON.stringify({id,...auth,manifest}))
-    body.append('package',pkg)
-    return await submitStickPackage(body) as {epoch:number; manifest_sha256:string; state:string}
-  }
+  const version=(d:Device)=>d.resources.firmware_epoch || d.resources.build_epoch
+  const route=(d:Device)=>d.transport==='usb' && d.paths.usb ? d.paths.usb : d.paths.wifi || d.paths.usb
+  let current='',failure=words.value.changedTarget
   try {
-    for(const target of targets){
+    for(const [index,target] of targets.entries()){
       if(disposed || stopAfter.value) break
       const id=target.id
-      notes.value[id]=words.value.progress
-      const preview=await post(id)
-      if(preview.state!=='preview' || preview.epoch<=(target.resources.firmware_epoch || target.resources.build_epoch || 0)) throw Error()
-      if(disposed || stopAfter.value || !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' → '+preview.epoch})){
+      current=id
+      const expected=route(target)
+      const installed=version(target)
+      const approved={address:expected?.address,certificate:expected?.certificate,line_epoch:target.line_epoch,installed}
+      const post=async(manifest='')=>{
+        const live=devices.value.find(d=>d.id===id)
+        failure=words.value.changedTarget
+        if(stale.value||!live?.online||live.in_call||!expected||route(live)?.certificate!==expected.certificate||
+          route(live)?.address!==expected.address||version(live)!==installed||!Number.isSafeInteger(installed)||installed<=0||
+          !Number.isSafeInteger(target.line_epoch)||live.line_epoch!==target.line_epoch) throw Error()
+        const body=new FormData()
+        body.append('metadata',JSON.stringify({id,...auth,manifest,target:approved}))
+        body.append('package',pkg)
+        failure=manifest?words.value.unknownUpdate:words.value.failedUpdate
+        return await submitStickPackage(body) as {epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string}
+      }
+      notes.value[id]=words.value.progress+' · '+(index+1)+' / '+targets.length
+      const preview=await post()
+      if(preview.state!=='preview'||preview.verified!==true||!Number.isSafeInteger(preview.epoch)||
+        preview.epoch<=installed||!/^[a-f0-9]{64}$/i.test(preview.manifest_sha256)) throw Error()
+      if(disposed || stopAfter.value || !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+installed+' → '+preview.epoch}) || disposed || stopAfter.value){
         notes.value[id]=words.value.cancel
         break
       }
-      if(disposed || stopAfter.value) break
-      const receipt=await post(id,preview.manifest_sha256)
-      if(receipt.state!=='received' || receipt.epoch!==preview.epoch) throw Error()
+      const receipt=await post(preview.manifest_sha256)
+      if(receipt.state!=='received' || receipt.epoch!==preview.epoch || receipt.manifest_sha256!==preview.manifest_sha256 || !receipt.request_id) throw Error()
       notes.value[id]=words.value.queued
-      let observed=false
-      for(let n=0;n<96 && !disposed && !stopAfter.value;n++){
+      let samples=0,previousSeen=Date.parse(target.last_seen)
+      let seenNewVersion=false
+      // Cancellation stops the remaining batch. The submitted operation cannot
+      // be cancelled, so continue observing it, without resubmitting the file.
+      for(let n=0;n<96 && !disposed;n++){
         await new Promise(resolve=>setTimeout(resolve,5000))
+        if(disposed) return
         const live=devices.value.find(d=>d.id===id)
-        if(live?.online && (live.resources.firmware_epoch || live.resources.build_epoch)===receipt.epoch){
-          observed=true
-          notes.value[id]=words.value.running+' · '+receipt.epoch
-          break
+        if(stale.value||!live?.online){samples=0;continue}
+        const seen=Date.parse(live.last_seen)
+        if(!Number.isFinite(seen)||!(seen>previousSeen))continue
+        previousSeen=seen
+        if(live.line_epoch!==target.line_epoch || route(live)?.certificate!==expected?.certificate){
+          failure=words.value.changedAfterUpdate
+          throw Error()
         }
+        if(version(live)!==receipt.epoch){
+          if(seenNewVersion || (version(live) && version(live)!==installed)){
+            failure=words.value.rollbackDetected
+            throw Error()
+          }
+          continue
+        }
+        seenNewVersion=true
+        notes.value[id]=words.value.running+' · '+receipt.epoch+' · '+(++samples)+' / 2'
+        if(samples===2)break
       }
-      if(!observed && !stopAfter.value) throw Error()
+      if(samples<2) throw Error()
     }
   } catch {
-    error.value=words.value.failedUpdate
-    for(const id in notes.value) if(notes.value[id]===words.value.progress) notes.value[id]=words.value.failedUpdate
+    error.value=failure
+    if(current)notes.value[current]=failure
   } finally {
     auth.password=''
     upgrading.value=false
@@ -152,10 +244,11 @@ async function run(action: string, extra: Record<string, unknown> = {}) {
   error.value = ''
   try {
     const result = await send(action, extra)
-    if (action === 'list') devices.value = result.devices ?? []
+    if (action === 'list') {devices.value = result.devices ?? [];stale.value=false}
     else if (result.device) devices.value=[...devices.value.filter(d=>d.id!==result.device?.id),result.device].sort((a,b)=>a.id.localeCompare(b.id))
     else if (action === 'remove') devices.value=devices.value.filter(d=>d.id!==extra.id)
   } catch (e) {
+    if(action==='list') stale.value=true
     const tips:Record<string,string>={
       rsh_invalid:words.value.bad,
       rsh_https:words.value.secure,
@@ -214,14 +307,14 @@ onMounted(async () => {
   // Keep the online/transport badge live without replacing the form or
   // repeatedly scanning the network while the operator has a device bound.
   refreshTimer = setInterval(async () => {
-    if (fixtureMode || busy.value || refreshing || document.visibilityState !== 'visible') return
+    if (fixtureMode || busy.value || refreshing || (!upgrading.value && document.visibilityState !== 'visible')) return
     refreshing = true
     const before=revision
     try {
       const result = await send('list')
-      if (!disposed && !busy.value && before===revision) devices.value = result.devices ?? []
+      if (!disposed && !busy.value && before===revision) {devices.value = result.devices ?? [];stale.value=false}
     }
-    catch { /* Preserve the last observed state until an explicit refresh. */ }
+    catch { if (!disposed && before===revision) stale.value=true }
     finally { refreshing = false }
   }, 5000)
 })
@@ -278,13 +371,16 @@ onUnmounted(() => {
       <div class="rsh-row"><button type="submit" :disabled="busy || upgrading || fixtureMode">{{ editing ? words.save : words.pair }}</button><button v-if="editing" type="button" @click="editing = ''">{{ words.cancel }}</button><small>{{ words.order }}</small></div>
     </form>
     </details>
-    <details v-if="devices.length">
+    <details v-if="devices.length || upgrading || Object.keys(notes).length">
       <summary class="ui-disclosure-summary">{{ words.upgrade }}</summary>
       <p>{{words.batch}}</p>
+      <p>{{fleetWord(locale,'eachDeviceVerifiesTheSignature')}}</p>
+      <button type="button" :disabled="upgrading" @click="selected=eligible.filter(d=>visible.includes(d)).map(d=>d.id)">{{fleetWord(locale,'selectVisibleIdleDevices')}} · {{selected.length}}</button>
       <form autocomplete="off" @submit.prevent="upgrade">
+        <button v-if="selected.length && !upgrading" type="button" @click="selected=[]">{{words.clearSelection}}</button>
         <div class="found">
           <label v-for="d in eligible" :key="d.id" class="rsh-check">
-            <input v-model="selected" class="ui-check" type="checkbox" :value="d.id" :disabled="upgrading"/> {{ networkIP(d) }}
+            <input v-model="selected" class="ui-check" type="checkbox" :value="d.id" :disabled="upgrading"/> {{ networkIP(d) }} · {{ d.resources.firmware_epoch || d.resources.build_epoch || '—' }}
           </label>
           <small v-if="!eligible.length">{{ words.unable }}</small>
         </div>
@@ -295,23 +391,52 @@ onUnmounted(() => {
         </div>
         <div class="rsh-row">
           <button v-if="upgrading" type="button" :disabled="stopAfter" @click="stopAfter=true">{{words.cancelBatch}}</button>
-          <button v-else type="submit" :disabled="busy || !file || !eligible.some(d=>selected.includes(d.id))">{{words.check}}</button>
+          <button v-else type="submit" :disabled="busy || stale || !file || !eligible.some(d=>selected.includes(d.id))">{{words.check}}</button>
         </div>
         <p v-for="(note,id) in notes" :key="id" role="status">{{id}} · {{note}}</p>
       </form>
     </details>
     <p v-if="error" role="alert" class="rsh-error">{{ error }}</p>
     <div class="rsh-row"><h3>{{ words.devices }}</h3><button type="button" :disabled="busy || upgrading || fixtureMode" @click="run('list')"><RefreshCw :size="14"/>{{ words.refresh }}</button></div>
-    <ul class="rsh-list">
-      <li v-for="device in devices" :key="device.id">
+    <p v-if="stale" role="alert" class="rsh-error">{{ fleetWord(locale,'showingLastKnownStateRefresh') }}</p>
+    <div v-if="devices.length" class="fleet-controls">
+      <strong>{{devices.filter(d=>d.online).length}} / {{devices.length}} {{words.online}} · {{alertCount}} {{fleetWord(locale,'alerts')}}</strong>
+      <button type="button" :disabled="busy||upgrading||fixtureMode" @click="runChecks">{{fleetWord(locale,'inspect')}}</button>
+      <input v-model="query" type="search" :aria-label="fleetWord(locale,'searchDevices')" :placeholder="fleetWord(locale,'ipCarrierVersionId')"/>
+      <SelectControl v-model="filter" compact :label="fleetWord(locale,'filter')" :options="[{value:'all',label:fleetWord(locale,'all')},{value:'online',label:words.online},{value:'calls',label:words.talking},{value:'alert',label:fleetWord(locale,'alerts')}]"/>
+      <SelectControl v-model="sort" compact :label="fleetWord(locale,'sort')" :options="[{value:'state',label:fleetWord(locale,'callsFirst')},{value:'temperature',label:words.temperature+' ↓'},{value:'ip',label:'IP ↑'}]"/>
+      <button type="button" @click="compact=!compact">{{compact?(fleetWord(locale,'cards')):(fleetWord(locale,'compact'))}}</button>
+    </div>
+    <p v-if="devices.length&&!visible.length">{{fleetWord(locale,'noMatchingDevices')}}</p>
+    <ul class="rsh-list" :class="{compact}">
+      <li v-for="device in visible" :key="device.id">
         <div class="rsh-row"><h3><Activity :size="17"/>{{ networkIP(device) || device.id }} · {{device.operator || 'RustSimHub'}}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
         <small>{{device.id}} · {{ words.version }} {{ device.resources?.firmware_epoch || device.resources?.build_epoch || '—' }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
+        <p v-if="alerts(device).length" role="status" class="fleet-warn">{{issueText(device)}}</p>
         <div v-if="device.online && device.resources" class="stats">
           <span>{{ words.temperature }} <b>{{ device.resources.temperature_c == null ? '—' : +device.resources.temperature_c.toFixed(1)+' °C' }}</b></span>
           <span>CPU <b>{{ device.resources.cpu_percent == null ? '—' : Math.round(device.resources.cpu_percent)+'%' }}</b></span>
           <span>{{ words.memory }} <b>{{ usage(device.resources) }}</b></span>
           <span>{{ words.uptime }} <b>{{ age(device.resources.uptime_seconds) }}</b></span>
         </div>
+        <details v-if="device.diagnostics" class="fleet-diagnostics" :open="showChecks">
+          <summary class="ui-disclosure-summary">{{fleetWord(locale,'lineHealthTrends')}} · {{device.diagnostics.signal==null?'—':device.diagnostics.signal+'%'}} · {{fleetWord(locale,'appFree')}} {{mib(device.resources.app_storage_free_bytes)}}</summary>
+          <p v-if="device.online">{{device.resources.access_technologies?.join(' / ').toUpperCase()||'—'}} · IMS {{device.diagnostics.voice==='unknown'?(fleetWord(locale,'unverified')):device.diagnostics.voice}} · PCM {{device.diagnostics.pcm?device.diagnostics.pcm+' Hz':'—'}} · {{fleetWord(locale,'smsPending')}} {{device.diagnostics.pending}}</p>
+          <small>{{fleetWord(locale,'imsShowsARecentLine')}}</small>
+          <p>{{fleetWord(locale,'routeChanges')}} {{device.diagnostics.switches}} · {{fleetWord(locale,'restarts')}} {{device.diagnostics.restarts}} · {{fleetWord(locale,'dataFree')}} {{mib(device.resources.data_storage_free_bytes)}}</p>
+          <SelectControl :model-value="metric" compact :label="fleetWord(locale,'metric')" :options="Object.entries(metrics).map(([value,label])=>({value,label}))" @update:model-value="metric=$event as Metric"/>
+          <div class="fleet-chart"><i v-for="point in points(device)" :key="point.at" :title="point.label" :style="{height:point.height+'%'}"/></div>
+          <small>{{fleetWord(locale,'upTo120SamplesGaps')}}</small>
+        </details>
+        <details v-if="devices.length>1 && device.policy">
+          <summary class="ui-disclosure-summary">{{fleetWord(locale,'copy')}}</summary>
+          <p>{{fleetWord(locale,'copyInfo')}}</p>
+          <button v-for="src in devices.filter(other=>other.id!==device.id && other.policy)" :key="src.id" type="button" :disabled="busy||stale||upgrading||device.in_call" @click="migrate(device,src.id)">{{networkIP(src)||src.id}} · {{policyLabel(src.policy)}}</button>
+        </details>
+        <details v-if="device.backups?.length">
+          <summary class="ui-disclosure-summary">{{fleetWord(locale,'policyHistory')}} · {{device.backups.length}}</summary>
+          <div class="rsh-row" v-for="b in device.backups" :key="b.revision"><small>{{new Date(b.revision).toLocaleString()}} · {{policyLabel(b.policy)}}</small><button type="button" :disabled="busy||upgrading||device.in_call" @click="restore(device,b)">{{fleetWord(locale,'restore')}}</button></div>
+        </details>
         <div v-if="device.policy" class="options managed">
           <button v-for="o in options" :key="o.key" type="button" role="switch" :title="o.hint" :aria-checked="device.policy[o.key]" :disabled="busy || upgrading || (o.key==='forward_sms' && !device.policy.sync_sms) || (o.key==='calls' && device.in_call)" @click="run('policy',{id:device.id,policy:change(device.policy,o.key)})">{{ o.name }}<i/></button>
         </div>
@@ -369,4 +494,12 @@ onUnmounted(() => {
  .rsh-grid{grid-template-columns:1fr}
  .rsh-transport button.primary{justify-content:center;width:100%}
 }
+.fleet-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fleet-controls input{flex:1 1 180px;min-width:0}
+.rsh-list:not(.compact) li{background:var(--surface-subtle);padding:16px;margin:12px 0;border:1px solid var(--border);border-radius:16px}
+.rsh-list.compact li>:is(.stats,.options,a,button,small){display:none}
+.rsh-list summary{cursor:pointer;padding:10px 0;color:var(--accent);font-size:14px}
+.rsh-list .fleet-warn{color:var(--text);font-weight:600;border-left:3px solid #ed9e37;padding-left:10px}
+.fleet-chart{height:72px;display:flex;align-items:flex-end;gap:1px;border-bottom:1px solid var(--border);margin:10px 0}
+.fleet-chart i{flex:1;max-width:15px;background:var(--accent);border-radius:3px 3px 0 0}
 </style>

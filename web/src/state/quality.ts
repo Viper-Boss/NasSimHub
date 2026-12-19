@@ -1,3 +1,4 @@
+import { adaptiveAudio } from './linkQuality'
 import { reactive, ref } from 'vue'
 import { sessionState } from './session'
 
@@ -55,6 +56,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   loadReports()
   const user=owner, started=Date.now()
   let stopped=false,busy=false,old:Sample|undefined,last:RTCPeerConnection|undefined
+  let adapt=adaptiveAudio()
   let noRx=0,noTx=0,received=0,lost=0,worst='',delay=0,n=0,maxJitter:number|null=null
   Object.assign(quality,blank(),{active:true,muted:m.muted,recording:m.inputRunning,blocked:m.playbackBlocked,issue:'',up:[],down:[],loss:null,seconds:0,interruptions:0})
   async function sample(){
@@ -64,7 +66,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     try{
       const current=decodeStats(await pc.getStats())
       if(stopped||pc!==getPeer())return
-      if(pc!==last){if(last)quality.interruptions++;last=pc;old=undefined;noTx=noRx=0}
+      if(pc!==last){if(last)quality.interruptions++;last=pc;adapt=adaptiveAudio();old=undefined;noTx=noRx=0}
       if(current.delay!==null){delay+=current.delay;n++}
       if(current.jitter!==null)maxJitter=Math.max(maxJitter??0,current.jitter)
       const rx=current.rx,tx=current.tx
@@ -78,6 +80,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
       if(issue)worst=issue
       Object.assign(quality,current,{loss:received+lost?100*lost/(received+lost):null,issue})
       old=current
+      await adapt(pc,{delay:current.delay,jitter:current.jitter,loss:r+l?100*l/(r+l):null}).catch(()=>{})
     }catch{if(!stopped)quality.issue='浏览器暂未提供媒体统计'}finally{busy=false}
   }
   void sample()

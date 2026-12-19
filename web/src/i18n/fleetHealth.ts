@@ -1,0 +1,153 @@
+export const issues:Record<string,[string,string]>={
+  offline:['设备离线','Offline'], network:['未驻网','Not registered'], hot:['温度偏高','High temperature'],
+  space:['应用空间不足','Low app space'], data:['数据分区不足','Low data space'],
+  storage_error:['写入异常','Storage error'], sms:['短信同步重试中','Retrying SMS sync'], restart:['设备已重启','Restart detected']
+}
+const words = {
+  inspect:['一键自检','Check all'],
+  copy:['从其他设备复制策略','Copy policy from another device'],
+  copyInfo:['只复制通话和短信接管开关。不会复制配对密钥、账号、地址或短信内容。','Copies call and SMS switches only. Credentials, addresses and message content stay on the original device.'],
+  "linkEstimate": [
+    "链路估分",
+    "Link estimate"
+  ],
+  "exportAnonymousMetrics": [
+    "导出脱敏指标",
+    "Export anonymous metrics"
+  ],
+  "line": [
+    "线路",
+    "Line"
+  ],
+  "ringing": [
+    "响铃",
+    "Ringing"
+  ],
+  "busy": [
+    "占用",
+    "Busy"
+  ],
+  "signal": [
+    "信号",
+    "Signal"
+  ],
+  "freeSpace": [
+    "应用可用",
+    "Free space"
+  ],
+  "deviceAlert": [
+    "设备提醒 · ",
+    "Device alert · "
+  ],
+  "allOff": [
+    "全部关闭",
+    "All off"
+  ],
+  "restorePolicy": [
+    "恢复接管策略 · ",
+    "Restore policy · "
+  ],
+  "eachDeviceVerifiesTheSignature": [
+    "逐台验证签名，收到两次新版本在线回报后继续。应用分区预留 32 MiB，最终空间检查由设备执行。",
+    "Each device verifies the signature. Two fresh version reports are required before continuing. Devices enforce the 32 MiB reserve."
+  ],
+  "selectVisibleIdleDevices": [
+    "选择筛选后的空闲设备",
+    "Select visible idle devices"
+  ],
+  "showingLastKnownStateRefresh": [
+    "状态刷新失败，当前为上次读数。请刷新后再升级。",
+    "Showing last known state. Refresh before upgrading."
+  ],
+  "alerts": [
+    "需关注",
+    "Alerts"
+  ],
+  "searchDevices": [
+    "搜索设备",
+    "Search devices"
+  ],
+  "ipCarrierVersionId": [
+    "IP、运营商、版本、设备 ID",
+    "IP, carrier, version, ID"
+  ],
+  "filter": [
+    "筛选",
+    "Filter"
+  ],
+  "all": [
+    "全部",
+    "All"
+  ],
+  "sort": [
+    "排序",
+    "Sort"
+  ],
+  "callsFirst": [
+    "通话优先",
+    "Calls first"
+  ],
+  "cards": [
+    "展开卡片",
+    "Cards"
+  ],
+  "compact": [
+    "紧凑列表",
+    "Compact"
+  ],
+  "noMatchingDevices": [
+    "没有符合条件的设备",
+    "No matching devices"
+  ],
+  "lineHealthTrends": [
+    "线路自检与趋势",
+    "Line health & trends"
+  ],
+  "appFree": [
+    "应用可用",
+    "App free"
+  ],
+  "unverified": [
+    "未核实",
+    "unverified"
+  ],
+  "smsPending": [
+    "短信待确认",
+    "SMS pending"
+  ],
+  "imsShowsARecentLine": [
+    "IMS 为有效期内的线路检查结果。无线制式和 PCM 采样率不能证明通话承载。",
+    "IMS shows a recent line check. Radio type and PCM rate do not establish the call bearer."
+  ],
+  "routeChanges": [
+    "链路切换",
+    "Route changes"
+  ],
+  "restarts": [
+    "重启",
+    "Restarts"
+  ],
+  "dataFree": [
+    "数据可用",
+    "Data free"
+  ],
+  "metric": [
+    "历史指标",
+    "Metric"
+  ],
+  "upTo120SamplesGaps": [
+    "最近 120 次采样，空白表示无读数。换卡或 NAS 服务重启后重新采集。",
+    "Up to 120 samples. Gaps mean unknown. Resets on SIM change or service restart."
+  ],
+  "policyHistory": [
+    "接管策略历史",
+    "Policy history"
+  ],
+  "restore": [
+    "恢复策略",
+    "Restore"
+  ]
+} as const
+export function fleetWord(language:string,key:keyof typeof words){
+  return words[key][language.startsWith('zh')?0:1]
+}

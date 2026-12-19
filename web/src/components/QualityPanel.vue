@@ -1,9 +1,21 @@
 <script setup lang="ts">
+import {fleetWord} from '../i18n/fleetHealth'
 import { hubWord } from '../i18n/hubTools'
 import {onMounted, ref,computed} from 'vue'
 import {audioState} from '../state/audio'
 import {quality as q, reports, loadReports,clearReports} from '../state/quality'
 import {processing,saveProcessing} from '../state/voiceProcessing'
+import { rating, safeQuality } from '../state/linkQuality'
+import { useI18n } from 'vue-i18n'
+const {locale}=useI18n()
+function exportReport(){
+  const blob=new Blob([JSON.stringify(safeQuality(reports.value),null,2)],{type:'application/json'})
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download='call-quality.json'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
 import {Activity} from '@lucide/vue'
 const props=defineProps<{compact?:boolean}>()
 const prefs=ref(processing())
@@ -31,6 +43,7 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
         <b>{{i && q.level===null?'—':(data.at(-1)??0)+'%'}}</b>
       </div>
       <div class="quality-metrics"><span>{{hubWord('k118')}} {{ms(q.delay)}}</span><span>{{hubWord('k119')}} {{ms(q.jitter)}}</span><span>{{hubWord('k120')}} {{pct(q.loss)}}</span></div>
+      <small v-if="rating(q)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(q)}} / 100</small>
       <p v-if="q.issue" role="status">{{q.issue}}</p>
     </div>
     <template v-if="!compact">
@@ -42,10 +55,12 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
       <div class="quality-box">
         <button v-if="reports.length" @click="clearReports">{{hubWord('k124')}}</button><h3>{{hubWord('k125')}}</h3>
         <small>{{hubWord('k126')}}</small>
+        <button v-if="reports.length" type="button" @click="exportReport">{{fleetWord(locale,'exportAnonymousMetrics')}}</button>
         <div v-for="r in reports" :key="r.at" class="quality-record">
           <strong>{{new Date(r.at).toLocaleString('zh-CN')}} · {{r.seconds}} {{hubWord('k127')}}</strong>
           <small>{{r.path||hubWord('k116')}} · {{r.codec||hubWord('k117')}} {{hubWord('k128')}} {{r.interruptions}} {{hubWord('k129')}}</small>
           <div class="quality-metrics"><span>{{hubWord('k130')}} {{ms(r.delay)}}</span><span>{{hubWord('k131')}} {{ms(r.jitter)}}</span><span>{{hubWord('k132')}} {{pct(r.loss)}}</span></div>
+          <small v-if="rating(r)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(r)}} / 100</small>
           <p v-if="r.issue">{{r.issue}}</p>
         </div>
         <div v-if="!reports.length" class="quality-record">{{hubWord('k133')}}</div>

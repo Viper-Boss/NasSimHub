@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
 	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
 
@@ -34,7 +35,10 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	b, e := io.ReadAll(io.LimitReader(meta, 2049))
 	defer clear(b)
-	var req struct{ ID, Username, Password, Manifest string }
+	var req struct {
+		ID, Username, Password, Manifest string
+		Target                           rustsimbt.UpdateTarget `json:"target"`
+	}
 	if e != nil || len(b) > 2048 || json.Unmarshal(b, &req) != nil || req.ID == "" {
 		invalid()
 		return
@@ -45,7 +49,7 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pkg, e := io.ReadAll(io.LimitReader(file, rustsimlan.MaxUpdateBytes+1))
-	if e != nil || len(pkg) > rustsimlan.MaxUpdateBytes {
+	if e != nil || len(pkg) < 76 || len(pkg) > rustsimlan.MaxUpdateBytes || string(pkg[:8]) != "RSHAPP01" {
 		invalid()
 		return
 	}
@@ -55,7 +59,7 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
 	defer cancel()
-	receipt, e := api.rustTransport.SignedUpdate(ctx, req.ID, req.Username, req.Password, pkg, req.Manifest)
+	receipt, e := api.rustTransport.SignedUpdate(ctx, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
 	if e != nil {
 		writeError(w, 409, "rsh_update_failed", "Update not confirmed", "")
 		return

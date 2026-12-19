@@ -30,40 +30,44 @@ type ProfileSecrets interface {
 	Open([]byte, []byte, []byte) ([]byte, error)
 }
 type Profile struct {
-	VoiceCheck *VoiceCheck `json:"voice_check,omitempty"`
-	Policy     *Policy     `json:"policy,omitempty"`
+	Backups    []PolicyBackup `json:"backups,omitempty"`
+	VoiceCheck *VoiceCheck    `json:"voice_check,omitempty"`
+	Policy     *Policy        `json:"policy,omitempty"`
 	Credential Credential
 	Paths      Paths
 }
 type DeviceView struct {
-	Policy     Policy    `json:"policy"`
-	Resources  Resources `json:"resources"`
-	Operator   string    `json:"operator"`
-	Registered bool      `json:"registered"`
-	InCall     bool      `json:"in_call"`
-	Seen       time.Time `json:"last_seen"`
-	ID         string    `json:"id"`
-	Paths      Paths     `json:"paths"`
-	Transport  string    `json:"transport"`
-	Online     bool      `json:"online"`
-	LineEpoch  uint64    `json:"line_epoch"`
+	Diagnostics Diagnostics    `json:"diagnostics"`
+	Backups     []PolicyBackup `json:"backups,omitempty"`
+	Policy      Policy         `json:"policy"`
+	Resources   Resources      `json:"resources"`
+	Operator    string         `json:"operator"`
+	Registered  bool           `json:"registered"`
+	InCall      bool           `json:"in_call"`
+	Seen        time.Time      `json:"last_seen"`
+	ID          string         `json:"id"`
+	Paths       Paths          `json:"paths"`
+	Transport   string         `json:"transport"`
+	Online      bool           `json:"online"`
+	LineEpoch   uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
-	updating   bool
-	resources  Resources
-	device     Device
-	deviceTime time.Time
-	mu         sync.Mutex
-	profile    Profile
-	client     *Client
-	routes     *SelectedPaths
-	line       agentclient.Line
-	messages   []agentclient.Message
-	ids        map[string]string
-	call       []agentclient.Call
-	last       time.Time
-	epoch      uint64
-	online     bool
+	diagnostics Diagnostics
+	updating    bool
+	resources   Resources
+	device      Device
+	deviceTime  time.Time
+	mu          sync.Mutex
+	profile     Profile
+	client      *Client
+	routes      *SelectedPaths
+	line        agentclient.Line
+	messages    []agentclient.Message
+	ids         map[string]string
+	call        []agentclient.Call
+	last        time.Time
+	epoch       uint64
+	online      bool
 }
 type Fleet struct {
 	enrolling sync.Mutex
@@ -244,7 +248,7 @@ func (p *managedPeer) view() DeviceView {
 	return p.viewLocked()
 }
 func (p *managedPeer) viewLocked() DeviceView {
-	return DeviceView{ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
+	return DeviceView{Diagnostics: p.diagnostics.view(p), Backups: p.profile.Backups, ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
 }
 func (f *Fleet) List() []DeviceView {
 	out := []DeviceView{}
@@ -295,7 +299,8 @@ func (f *Fleet) UpdatePaths(ctx context.Context, id string, paths Paths) (Device
 	if p.updating || p.client.OwnedCall() != "" || len(p.call) > 0 {
 		return DeviceView{}, ErrDenied
 	}
-	profile := Profile{Credential: p.profile.Credential, Paths: paths, Policy: p.profile.Policy}
+	profile := p.profile
+	profile.Paths = paths
 	replacement, e := buildPeer(profile)
 	if e != nil {
 		return DeviceView{}, e
@@ -360,6 +365,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	d := p.device
 	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
 	if p.epoch != status.LineEpoch {
+		p.diagnostics = Diagnostics{}
 		p.client.ForgetCall(p.client.OwnedCall())
 		p.call = nil
 		p.messages = nil
@@ -426,10 +432,13 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	var messages []agentclient.Message
 	ids := map[string]string{}
 	if status.SMSSupported && policy.Sync {
-		incoming, e := p.client.Messages(ctx)
+		// Reserve time for the final SIM fence. An inbox failure is not loss of voice.
+		inbox, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		incoming, e := p.client.Messages(inbox)
+		cancel()
+		p.diagnostics.SMSReadFailed = e != nil
 		if e != nil {
-			p.online = false
-			return e
+			incoming = nil
 		}
 		for _, m := range incoming {
 			if m.ID == "" || m.Sender == "" || m.Content == "" {
@@ -440,6 +449,9 @@ func (p *managedPeer) poll(ctx context.Context) error {
 			}
 			hash := sha256.Sum256([]byte(p.profile.Credential.Agent + "\x00" + m.ID))
 			endpoint := messagePrefix + hex.EncodeToString(hash[:])
+			if _, seen := ids[endpoint]; seen {
+				continue
+			}
 			ids[endpoint] = m.ID
 			messages = append(messages, agentclient.Message{ID: endpoint, LineID: id, Number: m.Sender, Text: m.Content, Timestamp: m.Timestamp, Direction: "incoming", State: "received", StateCode: 3})
 		}
@@ -456,6 +468,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
 	p.online = true
 	p.last = time.Now()
+	p.diagnostics.record(p, status, p.last)
 	return nil
 }
 func (f *Fleet) RefreshEndpoint(ctx context.Context, id string) error {
@@ -583,7 +596,7 @@ func (f *Fleet) ack(ctx context.Context, p *managedPeer) {
 		}
 	}
 	if len(ids) > 0 {
-		_ = p.client.AckMessages(ctx, ids)
+		p.diagnostics.SMSAckFailed = p.client.AckMessages(ctx, ids) != nil
 	}
 }
 func (f *Fleet) reconnectAddresses(ctx context.Context) {

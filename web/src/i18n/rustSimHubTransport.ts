@@ -1,6 +1,12 @@
 const zh = {
   "upgrade": "统一升级",
-  "batch": "选择同一板型、共用管理员账号的设备，上传对应的 .rshapp 签名包。逐台验证并确认，正在通话的设备会被跳过。",
+  "clearSelection": "清空选择",
+  "badPackage": "请选择大小符合要求的 .rshapp 应用签名包。",
+  "changedTarget": "设备状态、线路、版本或连接已变化，请刷新后重新选择空闲设备。",
+  "changedAfterUpdate": "已提交后设备身份或线路变化，已停止后续升级。请先核实当前设备状态。",
+  "rollbackDetected": "设备回报的版本已变化或发生回退，后续升级已停止。",
+  "unknownUpdate": "提交结果尚未确认，已停止后续升级。请先检查设备升级记录，切勿重复提交。",
+  "batch": "选择同一板型、共用管理员账号的设备，上传对应的 .rshapp 签名包。逐台验证并确认，设备忙时会停止本批次。",
   "check": "验证签名包",
   "submit": "安装签名应用",
   "queued": "已提交，等待设备重新上线",
@@ -65,8 +71,14 @@ const zh = {
  links:{usb:'USB','wifi':'Wi-Fi',bluetooth:'蓝牙'} as Record<string,string>
 }
 const en:typeof zh={
+  "clearSelection": "Clear selection",
+  "badPackage": "Choose a signed .rshapp file within the allowed size range.",
+  "changedTarget": "Device, line, version or path changed. Refresh and reselect idle devices.",
+  "changedAfterUpdate": "Device identity or line changed after submission. Batch stopped. Check the device first.",
+  "rollbackDetected": "Unexpected version or rollback detected. Batch stopped.",
+  "unknownUpdate": "Submission unconfirmed. Batch stopped. Check update history before submitting again.",
   "upgrade": "Update devices",
-  "batch": "Select devices of one board type with the same credentials. Each signed .rshapp requires individual verification and approval. Busy devices are skipped.",
+  "batch": "Select devices of one board type with the same credentials. Each signed .rshapp requires individual verification and approval. A busy device stops the batch.",
   "check": "Verify signed package",
   "submit": "Install signed application",
   "queued": "Submitted, waiting for reconnect",
