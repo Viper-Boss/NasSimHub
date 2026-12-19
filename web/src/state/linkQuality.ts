@@ -62,3 +62,61 @@ export function adaptiveAudio(){
     limited=!limited
   }
 }
+
+// Retain only peak percentages. Double bucket width for long calls so this
+// stays bounded, including when the browser throttles background timers.
+type Level = number | null
+export const faultKeys = ['playbackBlocked','inputStopped','receiveStalled','sendStalled','receiveLoss','sendLoss','roundTrip'] as const
+type Fault = typeof faultKeys[number]
+export type LevelHistory = {
+  span:number
+  up:Level[]
+  down:Level[]
+  faults:Partial<Record<Fault,number>>
+}
+const peak=(a:Level,b:Level)=>a==null?b:b==null?a:Math.max(a,b)
+function fold(list:Level[]){
+  const merged:Level[]=[]
+  for(let i=0;i<list.length;i+=2)merged.push(peak(list[i]??null,list[i+1]??null))
+  return merged
+}
+export function levelHistory(){
+  const data:LevelHistory={span:2,up:[],down:[],faults:{}}
+  const consecutive:Partial<Record<Fault,number>>={}
+  function add(seconds:number,up:Level,down:Level){
+    if(!Number.isFinite(seconds)||seconds<0)return
+    while(seconds>=data.span*60){
+      data.span*=2
+      data.up=fold(data.up)
+      data.down=fold(data.down)
+    }
+    const slot=Math.floor(seconds/data.span)
+    for(const [values,value] of [[data.up,up],[data.down,down]] as const){
+      while(values.length<=slot)values.push(null)
+      values[slot]=peak(values[slot]??null,metric(value,100))
+    }
+  }
+  function check(name:Fault,seconds:number,condition:boolean,required=3){
+    const count=condition?(consecutive[name]??0)+1:0
+    consecutive[name]=count
+    if(count>=required && data.faults[name]==null)data.faults[name]=Math.floor(seconds)
+  }
+  function reset(){
+    for(const name of faultKeys)consecutive[name]=0
+  }
+  return {data,add,check,reset}
+}
+
+// Old reports have no history. Never trust arbitrary timeline keys or strings
+// from sessionStorage, or synthesize missing observations with zeroes.
+export function readHistory(raw:LevelHistory|undefined):LevelHistory|undefined{
+  if(!raw||!Number.isSafeInteger(raw.span)||raw.span<2||
+    !Array.isArray(raw.up)||!Array.isArray(raw.down)||raw.up.length!==raw.down.length||
+    !raw.up.length||raw.up.length>60)return
+  const faults:LevelHistory['faults']={}
+  for(const name of faultKeys){
+    const at=raw.faults?.[name]
+    if(typeof at==='number'&&Number.isSafeInteger(at)&&at>=0&&at<raw.span*raw.up.length)faults[name]=at
+  }
+  return {span:raw.span,up:raw.up.map(v=>metric(v,100)),down:raw.down.map(v=>metric(v,100)),faults}
+}

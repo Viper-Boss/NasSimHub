@@ -5,7 +5,7 @@ import {onMounted, ref,computed} from 'vue'
 import {audioState} from '../state/audio'
 import {quality as q, reports, loadReports,clearReports} from '../state/quality'
 import {processing,saveProcessing} from '../state/voiceProcessing'
-import { rating, safeQuality } from '../state/linkQuality'
+import { rating, safeQuality, faultKeys, type LevelHistory } from '../state/linkQuality'
 import { useI18n } from 'vue-i18n'
 const {locale}=useI18n()
 function exportReport(){
@@ -29,6 +29,18 @@ const modes=[['echoCancellation',hubWord('k109')],['noiseSuppression',hubWord('k
 const bad=ref(false)
 function save(){bad.value=!saveProcessing(prefs.value)}
 onMounted(()=>{if(!props.compact)loadReports()})
+function findings(history:LevelHistory){
+  return faultKeys.flatMap(name=>{
+    const at=history.faults[name]
+    return at==null?[]:[{name,at}]
+  }).sort((a,b)=>a.at-b.at)
+}
+const elapsed=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
+const level=(v?:number|null)=>v==null?'—':Math.round(v)+'%'
+const peak=(values:(number|null)[])=>{
+  const known=values.filter((v):v is number=>v!=null)
+  return known.length?level(Math.max(...known)):'—'
+}
 const ms=(v:number|null)=>v==null?'—':v+' ms'
 const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
 </script>
@@ -39,8 +51,8 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
       <small>{{hubWord('micStatus')}} {{q.muted?hubWord('muted'):q.recording?hubWord('capture'):hubWord('paused')}} · {{hubWord('speaker')}} {{output}}</small>
       <div v-for="(data,i) in [q.up,q.down]" :key="i" class="levels">
         <span>{{i?hubWord('k114'):hubWord('k115')}}</span>
-        <div aria-hidden="true"><i v-for="(v,j) in data" :key="j" :style="{height:Math.max(2,Math.sqrt(v)*10)+'%'}"/></div>
-        <b>{{i && q.level===null?'—':(data.at(-1)??0)+'%'}}</b>
+        <div aria-hidden="true"><i v-for="(v,j) in data" :key="j" :style="{height:v==null?'0':Math.max(2,Math.sqrt(v)*10)+'%'}"/></div>
+        <b>{{level(data.at(-1))}}</b>
       </div>
       <div class="quality-metrics"><span>{{hubWord('k118')}} {{ms(q.delay)}}</span><span>{{hubWord('k119')}} {{ms(q.jitter)}}</span><span>{{hubWord('k120')}} {{pct(q.loss)}}</span></div>
       <small v-if="rating(q)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(q)}} / 100</small>
@@ -57,11 +69,27 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
         <small>{{hubWord('k126')}}</small>
         <button v-if="reports.length" type="button" @click="exportReport">{{fleetWord(locale,'exportAnonymousMetrics')}}</button>
         <div v-for="r in reports" :key="r.at" class="quality-record">
-          <strong>{{new Date(r.at).toLocaleString('zh-CN')}} · {{r.seconds}} {{hubWord('k127')}}</strong>
+          <strong>{{new Date(r.at).toLocaleString(locale)}} · {{r.seconds}} {{hubWord('k127')}}</strong>
           <small>{{r.path||hubWord('k116')}} · {{r.codec||hubWord('k117')}} {{hubWord('k128')}} {{r.interruptions}} {{hubWord('k129')}}</small>
           <div class="quality-metrics"><span>{{hubWord('k130')}} {{ms(r.delay)}}</span><span>{{hubWord('k131')}} {{ms(r.jitter)}}</span><span>{{hubWord('k132')}} {{pct(r.loss)}}</span></div>
           <small v-if="rating(r)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(r)}} / 100</small>
-          <p v-if="r.issue">{{r.issue}}</p>
+          <div v-if="r.history" class="history">
+            <small>{{fleetWord(locale,'peakSpan')}} {{r.history.span}}</small>
+            <div v-for="(series,i) in [r.history.up,r.history.down]" :key="i" class="history-channel">
+              <span>{{i?hubWord('k114'):hubWord('k115')}}</span>
+              <div class="history-bars" aria-hidden="true">
+                <i v-for="(v,j) in series" :key="j"
+                  :title="elapsed(j*r.history!.span)+' · '+level(v)"
+                  :style="{height:v==null?'0':Math.max(4,v)+'%'}"/>
+              </div>
+              <b>{{peak(series)}}</b>
+            </div>
+            <small>{{fleetWord(locale,'peakHint')}}</small>
+            <p v-for="{at,name} in findings(r.history)" :key="name">
+              <time>{{elapsed(at)}}</time> {{fleetWord(locale,name)}}
+            </p>
+          </div>
+          <p v-else-if="r.issue">{{r.issue}}</p>
         </div>
         <div v-if="!reports.length" class="quality-record">{{hubWord('k133')}}</div>
       </div>
@@ -80,4 +108,11 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
 .quality h3{margin:0 0 8px}.quality small,.quality-record{color:var(--muted);line-height:1.65}.quality small{display:block}
 .quality-record{border-top:1px solid var(--border);margin-top:15px;padding-top:15px}.quality-record strong{color:var(--text)}
 .toggles{margin-top:18px;gap:16px}.toggles input{accent-color:var(--accent)}.quality p{color:#d98c21;margin:6px 0}.quality button{float:right;background:none;color:var(--accent);border:none;cursor:pointer}
+.history{margin-top:8px;min-width:0;font-variant-numeric:tabular-nums}
+.history-channel{display:grid;grid-template-columns:auto minmax(0,1fr) 4.2em;gap:8px;align-items:center;margin:5px 0;color:var(--accent)}
+.history-channel+.history-channel{color:#19bca3}
+.history-channel b{text-align:right}
+.history-bars{display:flex;gap:1px;height:34px;align-items:flex-end;border-bottom:1px solid var(--border)}
+.history-bars i{min-width:0;flex:1;background:currentColor;border-radius:2px 2px 0 0}
+.history time{font-weight:600}
 </style>

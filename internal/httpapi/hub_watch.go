@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,16 +35,17 @@ type hubSample struct {
 	Disk      *float64          `json:"disk"`
 }
 type hubJournal struct {
-	Pending    []hubNotice       `json:"pending,omitempty"`
-	Identities map[string]string `json:"identities,omitempty"`
-	Events     []hubEvent        `json:"events"`
-	Samples    []hubSample       `json:"samples"`
-	ReadAt     int64             `json:"readAt"`
-	LastBackup int64             `json:"lastBackup"`
-	LastDaily  string            `json:"lastDaily"`
-	Beat       int64             `json:"beat"`
-	Warnings   map[string]bool   `json:"warnings"`
-	Repairs    []int64           `json:"repairs"`
+	ForwardSeen map[string]bool   `json:"forward_seen,omitempty"`
+	Pending     []hubNotice       `json:"pending,omitempty"`
+	Identities  map[string]string `json:"identities,omitempty"`
+	Events      []hubEvent        `json:"events"`
+	Samples     []hubSample       `json:"samples"`
+	ReadAt      int64             `json:"readAt"`
+	LastBackup  int64             `json:"lastBackup"`
+	LastDaily   string            `json:"lastDaily"`
+	Beat        int64             `json:"beat"`
+	Warnings    map[string]bool   `json:"warnings"`
+	Repairs     []int64           `json:"repairs"`
 }
 
 func (h *hubRuntime) load() {
@@ -194,12 +194,17 @@ func (api *API) hubWatch(ctx context.Context) {
 				counts := api.rustTransport.AlertCounts()
 				for _, item := range []struct{ code, label string }{
 					{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
+					{"sim_locked", "SIM 节点卡已锁定，请检查解锁状态"}, {"sim_absent", "SIM 节点未检测到卡"},
 					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
 					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
 					{"storage_error", "SIM 节点存储写入异常"},
 				} {
 					check("rustsimhub:"+item.code, item.label, counts[item.code] > 0)
 				}
+			}
+			if desc := api.hubForwardFailures(now); desc != "" {
+				h.event("warning", desc)
+				alerts = append(alerts, desc)
 			}
 			check("agent", "主机代理离线", !sample.Agent)
 			check("no-lines", "未检测到通信线路", sample.Agent && len(lines) == 0)
@@ -225,13 +230,17 @@ func (api *API) hubWatch(ctx context.Context) {
 						continue
 					}
 					present[line.ID] = true
-					failed := strings.EqualFold(line.State, "failed")
-					check("fault:"+line.ID, fmt.Sprintf("线路 %d 模组故障", i+1), failed)
-					if line.RegistrationStateKnown {
+					reason, repairable := hubLineFault(line)
+					description := fmt.Sprintf("线路 %d SIM 或模组异常", i+1)
+					if reason != "" {
+						description = fmt.Sprintf("线路 %d %s", i+1, reason)
+					}
+					check("fault:"+line.ID, description, reason != "")
+					if reason == "" && line.RegistrationStateKnown {
 						disabled := line.RadioDesiredEnabledKnown && !line.RadioDesiredEnabled
 						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3))
 					}
-					if failed && opt.Repair > 0 && h.failures["fault:"+line.ID] >= 5 {
+					if repairable && opt.Repair > 0 && h.failures["fault:"+line.ID] >= 5 {
 						api.hubRepair(ctx, line, opt.Repair)
 					}
 				}

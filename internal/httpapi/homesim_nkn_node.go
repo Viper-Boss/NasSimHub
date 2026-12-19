@@ -941,6 +941,64 @@ func nknNodeFormatBalance(raw string) string {
 	return fmt.Sprintf("%.2f NKN", float64(value)/1e8)
 }
 
+// The child can stay up for months. Bound its stdout while it runs, not
+// just on restart. Disk failures must not close the child's stdout pipe.
+type nodeLog struct {
+	file *os.File
+	size int64
+}
+
+func openNodeLog(path string) (*nodeLog, error) {
+	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
+		return nil, errors.New("unexpected node log type")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &nodeLog{file: f, size: info.Size()}, nil
+}
+func (w *nodeLog) Close() error {
+	if w.file == nil {
+		return nil
+	}
+	return w.file.Close()
+}
+
+// os/exec serializes writes when stdout and stderr share the same writer.
+func (w *nodeLog) Write(p []byte) (int, error) {
+	n := len(p)
+	if w.file == nil {
+		return n, nil
+	}
+	if n > nknNodeLogMaxBytes {
+		p = p[n-nknNodeLogMaxBytes:]
+	}
+	if w.size > nknNodeLogMaxBytes-int64(len(p)) {
+		path := w.file.Name()
+		prev, err := w.file.Stat()
+		_ = w.file.Close()
+		w.file = nil
+		st, statErr := os.Lstat(path)
+		if err != nil || statErr != nil || !os.SameFile(st, prev) || os.Remove(path) != nil {
+			return n, nil
+		}
+		w.file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return n, nil
+		}
+		w.size = 0
+	}
+	written, _ := w.file.Write(p)
+	w.size += int64(written)
+	return n, nil
+}
+
 type nknNodeLogWriter struct {
 	manager *nknNodeManager
 }
@@ -977,14 +1035,11 @@ func (m *nknNodeManager) launch(settings nknNodeSettings) (*exec.Cmd, func(), er
 		return nil, nil, errors.New("nknd binary not found")
 	}
 	logPath := filepath.Join(m.dir, nknNodeLogFile)
-	if info, err := os.Stat(logPath); err == nil && info.Size() > nknNodeLogMaxBytes {
-		_ = os.Remove(logPath) // bounded log: restart rewrites once it grows past the cap
-	}
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, err := openNodeLog(logPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	writer := io.MultiWriter(logFile, nknNodeLogWriter{manager: m})
+	writer := io.MultiWriter(nknNodeLogWriter{manager: m}, logFile)
 	command := exec.Command(nknd, "--password-file", nknNodePasswordFile, "--sync", "light")
 	command.Dir = m.dir
 	command.Stdout = writer

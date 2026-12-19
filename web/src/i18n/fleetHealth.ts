@@ -1,9 +1,20 @@
 export const issues:Record<string,[string,string]>={
+  sim_locked:['SIM 卡已锁定','SIM locked'], sim_absent:['未检测到 SIM 卡','SIM absent'],
   offline:['设备离线','Offline'], network:['未驻网','Not registered'], hot:['温度偏高','High temperature'],
   space:['应用空间不足','Low app space'], data:['数据分区不足','Low data space'],
   storage_error:['写入异常','Storage error'], sms:['短信同步重试中','Retrying SMS sync'], restart:['设备已重启','Restart detected']
 }
 const words = {
+  peakSpan:['音量峰值 · 每格秒数','Peak level · seconds per bar'],
+  peakHint:['从接通到结束。短线表示零，空白表示静音或无读数。','From connection to end. Short bars mean zero. Gaps indicate mute or unavailable readings.'],
+  playbackBlocked:['浏览器暂停了播放，请检查自动播放权限。','Playback blocked. Check browser autoplay permission.'],
+  inputStopped:['麦克风未运行，请检查输入设备。','Microphone inactive. Check the input device.'],
+  receiveStalled:['连续未收到新音频包，远端静音或网络中断均有可能。','No new incoming packets. The sender may be silent or the link interrupted.'],
+  sendStalled:['有麦克风输入但发送包数没有增加，请检查上行。','Microphone activity without new outbound packets. Check the uplink.'],
+  receiveLoss:['接收端持续出现抖动或丢包，请检查下行网络。','Persistent jitter or packet loss on receive. Check the downlink.'],
+  sendLoss:['对端连续报告抖动或丢包，请检查上行网络。','Remote endpoint repeatedly reported jitter or loss. Check the uplink.'],
+  roundTrip:['多次往返延迟超过 300 毫秒。','Repeated round-trip delays above 300 ms.'],
+
   routeHistory:['连接配置历史','Connection history'],
   routeRestore:['恢复连接配置','Restore connections'],
   routeInfo:['验证原设备身份后恢复其连接路径。接管策略另行管理。','The original device must authenticate before restoring its transport paths. Policies are managed separately.'],

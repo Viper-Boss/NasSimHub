@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { automaticCatalogEnabled, setAutomaticCatalog, reserveCatalogCheck, probeMicrophone, type MicResult } from '../state/fleetCheck'
 import {fleetWord} from '../i18n/fleetHealth'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Radio, Activity, Smartphone, Phone, Send, MessagesSquare, ArrowUpRight, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
@@ -13,8 +14,8 @@ import { transportWords } from '../i18n/rustSimHubTransport'
 type Route = { address: string; certificate: string }
 type Paths = { usb?: Route; wifi?: Route; bluetooth?: string }
 type Policy = { calls:boolean; sync_sms:boolean; send_sms:boolean; forward_sms:boolean }
-type Metric = 'cpu'|'signal'|'temperature'|'memory'|'free'
-type Point = Record<Metric,number|null> & {at:string;uptime:number}
+type Metric = 'cpu'|'signal'|'temperature'|'memory'|'free'|'uptime'
+type Point = Record<Metric,number|null> & {at:string}
 type Diagnostics={alerts:string[];signal:number|null;voice:string;switches:number;restarts:number;pcm:number;pending:number;history:Point[]|null}
 type Health = { app_storage_total_bytes?:number;app_storage_free_bytes?:number;data_storage_free_bytes?:number;access_technologies?:string[]; firmware_epoch:number; build_epoch:number; temperature_c:number|null; cpu_percent:number|null; memory_total_bytes:number; memory_available_bytes:number|null; uptime_seconds:number }
 type Backup={revision:number;policy:Policy}
@@ -29,9 +30,15 @@ const query=ref(''), filter=ref('all'), sort=ref('state'), compact=ref(false)
 const metric=ref<Metric>('signal')
 const stale=ref(false)
 const showChecks=ref(false)
+const microphone=ref<MicResult|'micWaiting'|''>('')
 async function runChecks(){
+  if(disposed || busy.value || upgrading.value || fixtureMode || microphone.value==='micWaiting')return
+  microphone.value='micWaiting'
+  // Invoke during the user's click, before any asynchronous NAS work.
+  const probe=devices.value.some(d=>d.in_call) ? Promise.resolve('micPaused' as const) : probeMicrophone()
+  void probe.then(result=>{if(!disposed)microphone.value=result})
   await run('list')
-  showChecks.value=!error.value && !stale.value
+  if(!disposed)showChecks.value=!error.value && !stale.value
 }
 async function migrate(d:Device,source:string){
   const from=devices.value.find(item=>item.id===source)
@@ -53,14 +60,17 @@ const visible=computed(()=>devices.value.filter(d=>{
 }))
 const alertCount=computed(()=>devices.value.filter(d=>alerts(d).length).length)
 const mib=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?(v/1048576).toFixed(1)+' MiB':'—'
-const metrics=computed(()=>({signal:fleetWord(locale.value,'signal'),cpu:'CPU',memory:words.value.memory,temperature:words.value.temperature,free:fleetWord(locale.value,'freeSpace')}))
+const metrics=computed(()=>({signal:fleetWord(locale.value,'signal'),cpu:'CPU',memory:words.value.memory,temperature:words.value.temperature,free:fleetWord(locale.value,'freeSpace'),uptime:words.value.uptime}))
 function points(d:Device){
   const list=d.diagnostics?.history||[]
-  const scale=metric.value==='free'?Math.max(1,...list.map(p=>p.free??0)):100
-  return list.map(p=>{
-    const v=p[metric.value]
-    const value=v==null?'—':metric.value==='free'?mib(v):Math.round(v)+(metric.value==='temperature'?' °C':'%')
-    return {at:p.at,label:new Date(p.at).toLocaleTimeString()+' · '+value,height:v==null?0:Math.max(2,Math.min(100,v/scale*100))}
+  const key=metric.value
+  const scale=key==='free'||key==='uptime'?Math.max(1,...list.map(p=>p[key]??0)):100
+  return list.map((p,index)=>{
+    const v=p[key]
+    const value=v==null?'—':key==='free'?mib(v):key==='uptime'?age(v):Math.round(v)+(key==='temperature'?' °C':'%')
+    const reboot=p.uptime!=null && p.uptime>0 && p.uptime<(list[index-1]?.uptime??0)
+    const label=new Date(p.at).toLocaleTimeString()+' · '+value+(reboot?' · '+words.value.rebootMark:'')
+    return {at:p.at,label,reboot,height:v==null?0:Math.max(2,Math.min(100,v/scale*100))}
   })
 }
 async function restorePaths(device:Device,revision:number){
@@ -90,6 +100,22 @@ const catalogStatus=ref('')
 const catalogBusy=ref(false)
 const packageInput=ref<HTMLInputElement>()
 const catalogAbort=new AbortController()
+const autoCatalog=ref(false)
+const preferenceError=ref(false)
+function automaticCheck(){
+  if(disposed||fixtureMode||busy.value||upgrading.value||catalogBusy.value||!devices.value.length)return
+  const state=reserveCatalogCheck()
+  if(state==='ready')void checkReleases()
+  if(state==='blocked')preferenceError.value=true
+  if(state==='recent'&&!catalogStatus.value)catalogStatus.value=words.value.recentCatalog
+}
+function setAutoCheck(e:Event){
+  const input=e.target as HTMLInputElement
+  preferenceError.value=!setAutomaticCatalog(input.checked)
+  if(preferenceError.value){input.checked=autoCatalog.value;return}
+  autoCatalog.value=input.checked
+  if(input.checked)automaticCheck()
+}
 onUnmounted(()=>catalogAbort.abort())
 async function checkReleases(){
   if(fixtureMode||upgrading.value||catalogBusy.value||busy.value)return
@@ -349,6 +375,8 @@ onMounted(async () => {
   await run('list')
   if (disposed) return
   if (!fixtureMode && !error.value && !devices.value.length) void discover()
+  autoCatalog.value=!fixtureMode && automaticCatalogEnabled()
+  if(autoCatalog.value && !error.value)automaticCheck()
   // Keep the online/transport badge live without replacing the form or
   // repeatedly scanning the network while the operator has a device bound.
   refreshTimer = setInterval(async () => {
@@ -417,7 +445,10 @@ onUnmounted(() => {
     </form>
     </details>
     <details v-if="devices.length || upgrading || Object.keys(notes).length">
-      <summary class="ui-disclosure-summary">{{ words.upgrade }}</summary>
+      <summary class="ui-disclosure-summary">{{ words.upgrade }}<span v-if="catalog.length"> · {{catalog.length}} {{words.catalogPackages}}</span></summary>
+      <label class="rsh-check"><input class="ui-switch auto-catalog" type="checkbox" :checked="autoCatalog" :disabled="fixtureMode||busy||catalogBusy||upgrading" @change="setAutoCheck"/>{{words.autoCatalog}}</label>
+      <small>{{words.autoCatalogHint}}</small>
+      <p class="rsh-error" v-if="preferenceError" role="alert">{{words.preferenceFailed}}</p>
       <p>{{words.batch}}</p>
       <div class="rsh-row">
         <button class="check-releases" type="button" :disabled="fixtureMode||busy||catalogBusy||upgrading" @click="checkReleases">{{words.checkCatalog}}</button>
@@ -454,12 +485,14 @@ onUnmounted(() => {
     <p v-if="stale" role="alert" class="rsh-error">{{ fleetWord(locale,'showingLastKnownStateRefresh') }}</p>
     <div v-if="devices.length" class="fleet-controls">
       <strong>{{devices.filter(d=>d.online).length}} / {{devices.length}} {{words.online}} · {{alertCount}} {{fleetWord(locale,'alerts')}}</strong>
-      <button type="button" :disabled="busy||upgrading||fixtureMode" @click="runChecks">{{fleetWord(locale,'inspect')}}</button>
+      <button class="fleet-inspect" type="button" :disabled="busy||upgrading||fixtureMode||microphone==='micWaiting'" :title="words.checkHint" @click="runChecks">{{fleetWord(locale,'inspect')}} · {{words.microphone}}</button>
       <input v-model="query" type="search" :aria-label="fleetWord(locale,'searchDevices')" :placeholder="fleetWord(locale,'ipCarrierVersionId')"/>
       <SelectControl v-model="filter" compact :label="fleetWord(locale,'filter')" :options="[{value:'all',label:fleetWord(locale,'all')},{value:'online',label:words.online},{value:'calls',label:words.talking},{value:'alert',label:fleetWord(locale,'alerts')}]"/>
       <SelectControl v-model="sort" compact :label="fleetWord(locale,'sort')" :options="[{value:'state',label:fleetWord(locale,'callsFirst')},{value:'temperature',label:words.temperature+' ↓'},{value:'ip',label:'IP ↑'}]"/>
       <button type="button" @click="compact=!compact">{{compact?(fleetWord(locale,'cards')):(fleetWord(locale,'compact'))}}</button>
     </div>
+    <p v-if="devices.length" class="check-hint">{{words.checkHint}}</p>
+    <p v-if="microphone" role="status" class="mic-status">{{words.microphone}} · {{words[microphone]}}</p>
     <p v-if="devices.length&&!visible.length">{{fleetWord(locale,'noMatchingDevices')}}</p>
     <ul class="rsh-list" :class="{compact}">
       <li v-for="device in visible" :key="device.id">
@@ -478,7 +511,8 @@ onUnmounted(() => {
           <small>{{fleetWord(locale,'imsShowsARecentLine')}}</small>
           <p>{{fleetWord(locale,'routeChanges')}} {{device.diagnostics.switches}} · {{fleetWord(locale,'restarts')}} {{device.diagnostics.restarts}} · {{fleetWord(locale,'dataFree')}} {{mib(device.resources.data_storage_free_bytes)}}</p>
           <SelectControl :model-value="metric" compact :label="fleetWord(locale,'metric')" :options="Object.entries(metrics).map(([value,label])=>({value,label}))" @update:model-value="metric=$event as Metric"/>
-          <div class="fleet-chart"><i v-for="point in points(device)" :key="point.at" :title="point.label" :style="{height:point.height+'%'}"/></div>
+          <div class="fleet-chart"><i v-for="point in points(device)" :key="point.at" :title="point.label" :class="{'reboot-point':point.reboot}" :style="{height:point.height+'%'}"/></div>
+          <small v-if="device.diagnostics.restarts">{{words.rebootLegend}} · </small>
           <small>{{fleetWord(locale,'upTo120SamplesGaps')}}</small>
         </details>
         <details v-if="devices.length>1 && device.policy">
@@ -563,4 +597,7 @@ onUnmounted(() => {
 .rsh-list .fleet-warn{color:var(--text);font-weight:600;border-left:3px solid #ed9e37;padding-left:10px}
 .fleet-chart{height:72px;display:flex;align-items:flex-end;gap:1px;border-bottom:1px solid var(--border);margin:10px 0}
 .fleet-chart i{flex:1;max-width:15px;background:var(--accent);border-radius:3px 3px 0 0}
+.fleet-chart i.reboot-point{background:#ed9e37;min-height:8px}
+.rsh-transport .mic-status{font-weight:600;color:var(--text);padding:10px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-subtle)}
+.rsh-transport .check-hint{margin-top:10px}
 </style>

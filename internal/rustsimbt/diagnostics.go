@@ -14,6 +14,7 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
+	SIMState      string        `json:"sim_state,omitempty"`
 	History       []HealthPoint `json:"history"`
 	SMSReadFailed bool          `json:"sms_read_failed"`
 	SMSAckFailed  bool          `json:"sms_ack_failed"`
@@ -32,6 +33,17 @@ type Diagnostics struct {
 
 func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
 	r := p.resources
+	// Only the signed state from the Core is evidence of a SIM fault.
+	// Older nodes omit it and redact identifiers even for registered SIMs.
+	d.SIMState = ""
+	switch s.SIMState {
+	case "locked", "absent", "observing", "unavailable":
+		if s.CellularState != "registered" {
+			d.SIMState = s.SIMState
+		}
+	case "ready":
+		d.SIMState = s.SIMState
+	}
 	d.Signal = nil
 	if v := s.SignalPercent; v != nil && *v >= 0 && *v <= 100 && s.CellularState == "registered" {
 		d.Signal = v
@@ -84,6 +96,7 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 	d.Voice = "unknown"
 	if !p.online {
 		d.Alerts = []string{"offline"}
+		d.SIMState = ""
 		d.PCM = 0
 		d.Signal = nil
 		return d
@@ -95,14 +108,20 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 		d.Alerts = append(d.Alerts, "storage_error")
 	}
 	if p.line.State != "registered" {
-		d.Alerts = append(d.Alerts, "network")
+		switch d.SIMState {
+		case "locked", "absent":
+			d.Alerts = append(d.Alerts, "sim_"+d.SIMState)
+			d.PCM = 0
+		default:
+			d.Alerts = append(d.Alerts, "network")
+		}
 	} else if v := p.profile.VoiceCheck.forLine(p.epoch, time.Now()); v != nil {
 		d.Voice = v.Result
 	}
 	if !p.profile.settings().Calls {
 		d.PCM = 0
 	}
-	if p.profile.settings().Sync {
+	if p.profile.settings().Sync && d.SIMState != "locked" && d.SIMState != "absent" {
 		d.Pending = len(p.ids)
 		if d.SMSReadFailed || d.SMSAckFailed {
 			d.Alerts = append(d.Alerts, "sms")
