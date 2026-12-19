@@ -898,9 +898,21 @@ func nknNodeParseNodeInfo(result map[string]any) (string, uint64) {
 // amounts as hex with 8 decimals; failures are non-fatal and return "".
 func probeNKNWalletBalance(address string) string {
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	params, _ := json.Marshal(map[string]string{"address": address})
-	body := strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","method":"getbalancebyaddr","params":%s,"id":1}`, params))
-	response, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d", nknNodeRPCPort), "application/json", body)
+	bodyBytes, err := json.Marshal(struct {
+		JSONRPC string            `json:"jsonrpc"`
+		Method  string            `json:"method"`
+		Params  map[string]string `json:"params"`
+		ID      int               `json:"id"`
+	}{
+		JSONRPC: "2.0",
+		Method:  "getbalancebyaddr",
+		Params:  map[string]string{"address": address},
+		ID:      1,
+	})
+	if err != nil {
+		return ""
+	}
+	response, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d", nknNodeRPCPort), "application/json", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return ""
 	}

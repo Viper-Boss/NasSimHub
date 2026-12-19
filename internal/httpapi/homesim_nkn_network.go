@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -474,18 +475,30 @@ func fetchNKNNetworkPeers(selfAddress string) (nknNetworkPeersResponse, error) {
 }
 
 func fetchNKNNetworkPeersFrom(selfAddress string, seeds []string) (nknNetworkPeersResponse, error) {
-	params, _ := json.Marshal(map[string]any{
-		"topic":  nknNetworkTopic,
-		"offset": 0,
-		"limit":  1000,
-		"meta":   true,
-		"txPool": false,
+	requestBody, err := json.Marshal(struct {
+		JSONRPC string         `json:"jsonrpc"`
+		Method  string         `json:"method"`
+		Params  map[string]any `json:"params"`
+		ID      int            `json:"id"`
+	}{
+		JSONRPC: "2.0",
+		Method:  "getsubscribers",
+		Params: map[string]any{
+			"topic":  nknNetworkTopic,
+			"offset": 0,
+			"limit":  1000,
+			"meta":   true,
+			"txPool": false,
+		},
+		ID: 1,
 	})
-	requestBody := fmt.Sprintf(`{"jsonrpc":"2.0","method":"getsubscribers","params":%s,"id":1}`, params)
+	if err != nil {
+		return nknNetworkPeersResponse{}, err
+	}
 	client := &http.Client{Timeout: 4 * time.Second}
 	var lastErr error
 	for _, seed := range seeds {
-		response, err := client.Post(seed, "application/json", strings.NewReader(requestBody))
+		response, err := client.Post(seed, "application/json", bytes.NewReader(requestBody))
 		if err != nil {
 			lastErr = err
 			continue
@@ -538,12 +551,24 @@ func fetchNKNNetworkPeersFrom(selfAddress string, seeds []string) (nknNetworkPee
 // subscription to topic. This is the exact figure: unlike paging the subscriber
 // list it has no limit to be truncated at, and the seed nodes cache it.
 func fetchNKNSubscriberCount(topic string, seeds []string) (int, error) {
-	params, _ := json.Marshal(map[string]any{"topic": topic})
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","method":"getsubscriberscount","params":%s,"id":1}`, params)
+	body, err := json.Marshal(struct {
+		JSONRPC string         `json:"jsonrpc"`
+		Method  string         `json:"method"`
+		Params  map[string]any `json:"params"`
+		ID      int            `json:"id"`
+	}{
+		JSONRPC: "2.0",
+		Method:  "getsubscriberscount",
+		Params:  map[string]any{"topic": topic},
+		ID:      1,
+	})
+	if err != nil {
+		return 0, err
+	}
 	client := &http.Client{Timeout: 4 * time.Second}
 	var lastErr error
 	for _, seed := range seeds {
-		response, err := client.Post(seed, "application/json", strings.NewReader(body))
+		response, err := client.Post(seed, "application/json", bytes.NewReader(body))
 		if err != nil {
 			lastErr = err
 			continue

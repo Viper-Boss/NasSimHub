@@ -376,12 +376,20 @@ type recorder struct {
 func (r *recorder) WriteHeader(status int) {
 	if r.status == 0 {
 		r.status = status
+		r.ResponseWriter.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.ResponseWriter.Header().Get("Content-Type") == "" {
+			r.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
+		}
 	}
 	r.ResponseWriter.WriteHeader(status)
 }
 func (r *recorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = 200
+		r.ResponseWriter.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.ResponseWriter.Header().Get("Content-Type") == "" {
+			r.ResponseWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
+		}
 	}
 	return r.ResponseWriter.Write(b)
 }

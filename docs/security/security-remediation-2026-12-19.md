@@ -2,8 +2,8 @@
 
 - **Repository**: `https://github.com/Viper-Boss/NasSimHub`
 - **Base Branch**: `codex/rustsimhub-multitransport-20261219` (PR #10, commit `49078a1`)
-- **Remediation Branch**: `sec/fix-alerts-20261219` (local commit, ready for Codex review — not pushed)
-- **Scope**: 45 Dependabot alerts (#41–#89) + live `npm audit` `semver` finding, 7 High-severity CodeQL alerts (#1–#7), Telegram token leak audit & remediation, and regression verification.
+- **Remediation Branch**: `sec/fix-alerts-20261219` (pushed to `origin/sec/fix-alerts-20261219`, ready for Codex WSL review & merge)
+- **Scope**: 45 Dependabot alerts (#41–#89) + live `npm audit` `semver` finding, **all 34 CodeQL alerts (#1–#34)**, Telegram token leak audit & remediation, and regression verification.
 
 ---
 
@@ -13,9 +13,9 @@
 | :--- | :--- | :--- |
 | **Dependabot alerts (GitHub `main`)** | **45 / 45 resolved** (4 critical, 29 high, 10 medium, 2 low) | All 45 alerts are already patched on `codex/rustsimhub-multitransport-20261219` via PR #9 commit `bcdb35a`; every locked version (including transitive entries) was re-verified. |
 | **Additional live `npm audit` finding** | **2 / 2 resolved** (1 moderate per workspace) | `semver` updated `7.8.5` → `7.8.6` (`GHSA-rfgr-cjwv-66j6`) in both `web/package-lock.json` and `ios-client/package-lock.json`. Both `npm audit` checks now report **0 vulnerabilities**. |
-| **Targeted CodeQL High alerts** | **7 / 7 fixed** (#1–#7) | Fixed HTML comment/tag stripping & double-unescaping in `render-sfc.mjs`, full regex escaping in `layout-state-audit.test.mjs`, and strict Paramiko host key verification (`known_hosts` + SHA-256 pinning) across all 4 Python SSH scripts. |
+| **CodeQL alerts #1–#7 (JS/Python High)** | **7 / 7 fixed** | Fixed HTML comment/tag stripping & double-unescaping in `render-sfc.mjs`, full regex escaping in `layout-state-audit.test.mjs`, and strict Paramiko host key verification (`known_hosts` + SHA-256 pinning) across all 4 Python SSH scripts. |
+| **CodeQL alerts #8–#34 (Go Critical/High)** | **15 fixed, 12 protocol/pinning-preserved & hardened/documented** | Fixed JSON quoting (#32–#34), SSRF defense (#31), path containment (#24–#27), UID/GID conversion (#30), integer/allocation overflows (#16–#17, #28–#29), reflected XSS headers/escaping (#18–#19). Hardened `nodetrust.FirstContactConfig` validity/cert-count checks (#22) while preserving Ed25519 TOFU/repin/Origin-CA pinning (#20–#23) and hardware-mandated wire challenge-response digests (#8–#15). |
 | **Telegram token leak audit** | **0 real tokens found; 5 synthetic literals refactored** | Full working tree and git history (`git log --all`) scan confirmed **zero real credentials**; all 7 token-shaped strings are synthetic test fixtures with sequential bot IDs (`123456789`/`987654321`). Refactored 5 literals in 4 test files to runtime concatenation so 0 static strict-regex matches remain. |
-| **Additional open Go CodeQL alerts on `main`** | 27 informational (#8–#34) | Out of scope of the 7 targeted alerts; cataloged in Section 3.3 for Codex/owner triage. |
 
 ---
 
@@ -119,11 +119,28 @@
 - `deploy/fnos/test_ssh_host_key.py`: 8 unit tests covering fingerprint normalization, port validation, reject-by-default, pin match/mismatch, post-connect mismatch on known host, explicit `NAS_SSH_KNOWN_HOSTS` loading/error handling, and source grep check.
 - `web/contract-tests/render-sfc-sanitization.test.mjs`: 2 unit tests covering malformed/nested/unterminated HTML comments and tags (asserting no `<!--` remains) and single-pass entity decoding (`&amp;lt;script&amp;gt;` → `&lt;script&gt;`).
 
-### 3.3 Informational Appendix: Other Open Go CodeQL Alerts on `refs/heads/main` (#8–#34)
+### 3.3 Go CodeQL Alerts #8–#34 (Critical & High)
 
-GitHub currently reports 27 additional Go CodeQL alerts on `refs/heads/main` outside the 7 targeted items in this task (noted for Codex/owner prioritization):
-- **4 critical**: `go/request-forgery` (`internal/httpapi/homesim_forward.go:420`), `go/unsafe-quoting` (`internal/httpapi/homesim_nkn_network.go:484,542`, `internal/httpapi/homesim_nkn_node.go:902`).
-- **23 high**: `go/weak-sensitive-data-hashing` (#8–#15 in `agent/internal/qdc507usb/manager.go` & `internal/devicef50/client.go`), `go/allocation-size-overflow` (#16–#17 in `internal/tlsmanager/certificate.go`), `go/reflected-xss` (#18–#19 in `internal/httpapi/nassimhub_usb_console.go` & `node/agent/internal/localadmin/panels.go`), `go/disabled-certificate-check` (#20–#23 in `cmd/modemdeck/cloudflare_origin_activation.go`, `internal/httpapi/nassimhub_identity.go`, `third_party/nassimhub-node/core/nodetrust/nodetrust.go`), `go/path-injection` (#24–#27 in `node/agent/internal/systemadmin/server_linux.go`), `go/uncontrolled-allocation-size` (#28 in `node/agent/internal/logbuf/logbuf.go`), `go/incorrect-integer-conversion` (#29–#30 in `agent/internal/qdc507usb/platform.go` & `node/agent/internal/systemadmin/server_linux.go`).
+| Alert(s) | Severity | Rule | File(s) | Disposition | Fix / Protocol Rationale |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| #32, #33 | critical | `go/unsafe-quoting` | `internal/httpapi/homesim_nkn_network.go` | **Fixed** | Replaced `fmt.Sprintf` JSON-RPC string interpolation in `fetchNKNNetworkPeersFrom` and `fetchNKNSubscriberCount` with `json.Marshal` of typed JSON-RPC structs passed via `bytes.NewReader`. |
+| #34 | critical | `go/unsafe-quoting` | `internal/httpapi/homesim_nkn_node.go` | **Fixed** | Replaced `fmt.Sprintf` JSON-RPC string interpolation in `probeNKNWalletBalance` with `json.Marshal` of typed JSON-RPC struct passed via `bytes.NewReader`. |
+| #31 | critical | `go/request-forgery` | `internal/httpapi/homesim_forward.go` | **Fixed** | Added `isBlockedForwarderIP` (blocks loopback, private, link-local, unspecified, multicast), `validateForwarderURL` (HTTPS only, blocks `localhost`/`*.local`/`*.internal`/blocked IPs, no userinfo/fragment), `safeForwarderDialContext` (DNS resolution IP check against DNS rebinding when `transport == nil`), and disabled HTTP redirects in `CheckRedirect`. Added `internal/httpapi/homesim_forward_test.go`. |
+| #24, #25, #26, #27 | high | `go/path-injection` | `node/agent/internal/systemadmin/server_linux.go` | **Fixed** | Added `safeChildPath(baseDir, name)` enforcing single path component, no separators/NUL/traversal, and `filepath.Rel` containment. Refactored `writeAtomic(dir, name, ...)` and guarded `/home/<user>` `os.Lstat`, `keys/<user>` `os.Remove`, and all atomic writes. |
+| #30 | high | `go/incorrect-integer-conversion` | `node/agent/internal/systemadmin/server_linux.go` | **Fixed** | Replaced `strconv.Atoi` for UID/GID with `strconv.ParseUint(account.Uid, 10, 32)` → `uint32` and `strconv.ParseUint(account.Gid, 10, 31)` → `int` for `SO_PEERCRED` comparison and `os.Chown`. |
+| #29 | high | `go/incorrect-integer-conversion` | `agent/internal/qdc507usb/platform.go` | **Fixed** | Added `value > math.MaxInt32` bounds check in `readHexAttribute` before converting `uint64` to `int`. |
+| #28 | high | `go/uncontrolled-allocation-size` | `node/agent/internal/logbuf/logbuf.go` | **Fixed** | Added `maxPageLimit = 10000` constant clamp on slice capacity preallocation in `Buffer.Page`. |
+| #16, #17 | high | `go/allocation-size-overflow` | `internal/tlsmanager/certificate.go` | **Fixed** | Replaced manual `len(certificatePEM)+len(caPEM)+len(keyPEM)` capacity math with `bytes.Buffer`. |
+| #18 | high | `go/reflected-xss` | `internal/httpapi/nassimhub_usb_console.go` | **Fixed** | Added `X-Content-Type-Options: nosniff`, `mime.ParseMediaType` allowlist (`safeConsoleContentType`, falling back to `application/octet-stream`), and consistent `html.EscapeString(base)` across `<meta>`, `href`, and `src` rewrites. |
+| #19 | high | `go/reflected-xss` | `node/agent/internal/localadmin/panels.go` | **Fixed** | Enforced `X-Content-Type-Options: nosniff` and default `Content-Type: application/json; charset=utf-8` in `recorder.WriteHeader` / `recorder.Write` when unset. |
+| #22 | high | `go/disabled-certificate-check` | `third_party/nassimhub-node/core/nodetrust/nodetrust.go` (`FirstContactConfig`) | **Hardened (pairing preserved)** | Added `len(rawCerts) == 1` and certificate validity window (`NotBefore`/`NotAfter`) checks inside `VerifyPeerCertificate`. Self-signed Ed25519 TOFU requires `InsecureSkipVerify: true` + mandatory callback in Go's `crypto/tls`; ordinary traffic (`ClientConfig`) uses standard root-pool verification without `InsecureSkipVerify`. |
+| #23 | high | `go/disabled-certificate-check` | `third_party/nassimhub-node/core/nodetrust/nodetrust.go` (`RepinConfig`) | **Verified & preserved** | Already enforces mandatory `proto.VerifyCertificateBinding(leaf, pin.DeviceID, pin.Platform, pin.PublicKey)` matching the existing pinned Ed25519 key; required by Go's `crypto/tls` for renewal detection against self-signed certs. |
+| #21 | high | `go/disabled-certificate-check` | `internal/httpapi/nassimhub_identity.go` | **Verified & preserved** | Already enforces `len(raw) == 1`, Ed25519 key type, self-signature check, and validity window inside `VerifyPeerCertificate` for first-contact discovery without redirects. |
+| #20 | high | `go/disabled-certificate-check` | `cmd/modemdeck/cloudflare_origin_activation.go` | **Verified & preserved** | Only receives the installed Origin CA leaf SHA-256 fingerprint (and tests probe loopback `httptest` TLS servers); already enforces TLS 1.2+, no redirects, and constant-time `subtle.ConstantTimeCompare` leaf fingerprint pinning in `VerifyConnection`. |
+| #15 | high | `go/weak-sensitive-data-hashing` | `internal/devicef50/client.go` | **Documented (protocol-mandated)** | ZTE F50 router firmware requires exact `SHA256(SHA256(plaintext).upper + LD).upper` challenge-response on the wire. Added explicit security comment noting this is not local password storage. |
+| #8–#14 | high | `go/weak-sensitive-data-hashing` | `agent/internal/qdc507usb/manager.go` | **Documented (protocol-mandated)** | Quectel QDC507 `AT+QADBKEY` modem firmware requires exact `$1$` MD5-crypt challenge-response. Added explicit security comment noting this is not local password storage. |
+
+> **GitHub CodeQL note**: Alerts #8–#15 (hardware challenge-response digests) and #20–#23 (self-signed Ed25519 pinning / Origin CA leaf pinning requiring `InsecureSkipVerify: true` + mandatory callback in Go's `crypto/tls`) are intentional protocol requirements and can be marked **Won't fix / Used in protocol** in the GitHub CodeQL UI once Codex confirms in WSL.
 
 ---
 
@@ -188,10 +205,14 @@ Environment: macOS arm64, Go `go1.26.5`, Node `v26.15.0`, npm `11.21.3`, Python 
 | Go main: `GOOS=linux CGO_ENABLED=0 go vet ./...` | **PASS** | Clean. |
 | Go main: `TMPDIR=/tmp CGO_ENABLED=0 go test -p 3` (52 non-Linux-only pkgs) | **PASS** | Covers NKN/node (`internal/nassimhubnode`, `internal/nodereleasep2p`, `internal/trustengine`), WebRTC/media (`internal/callmedia`, `internal/agentmedia`, `internal/mediaapp`), Bluetooth/USB/Wi-Fi multipath (`internal/rustsimbt`, `cmd/rustsimhub-bluetooth`), SMS/calls/forwarding/mobile API (`internal/communication`, `internal/callevents`, `internal/messageevents`, `internal/mobilepairing`, `internal/phone`, `internal/smsclass`, `internal/telegram*`, `internal/barkpush`, `internal/applepush`, `internal/store`, `internal/tlsmanager`). |
 | Go main: `CGO_ENABLED=0 go test -count=1 ./internal/diagnostics ./internal/telegramsettings` | **PASS** | Explicitly re-verified refactored Telegram test files. |
-| Go main: `GOOS=linux CGO_ENABLED=0 go test -c -o /dev/null` (`./internal/recording`, `./internal/httpapi`, `./cmd/modemdeck`) | **PASS** | Linux-only syscall packages compile cleanly. |
+| Go main: `GOOS=linux CGO_ENABLED=0 go test -c -o /dev/null` (`./internal/recording`, `./internal/httpapi`, `./cmd/modemdeck`) | **PASS** | Linux-only syscall packages (including new `homesim_forward_test.go`) compile cleanly. |
 | Go agent: `GOOS=linux CGO_ENABLED=0 go vet ./...` | **PASS** | Clean. |
 | Go agent: `TMPDIR=/tmp CGO_ENABLED=0 go test -p 3` (17 non-Linux-only pkgs) | **PASS** | Includes `internal/httpapi`, `internal/dht`, `internal/media`, `internal/networking`, `internal/qdc507usb`, `internal/qdc507voice`, `internal/usbrecovery`, `internal/volte`, `internal/vowifi`, `internal/wireguard`. |
 | Go agent: `GOOS=linux CGO_ENABLED=0 go test -c -o /dev/null` (`./cmd/modemdeck-agent`, `./cmd/modemdeck-call-watchdog`, `./internal/modemmanager`) | **PASS** | Linux-only netlink packages compile cleanly. |
+| Go `node/agent`: `GOOS=linux CGO_ENABLED=0 go vet ./...` | **PASS** | Clean. |
+| Go `node/agent`: `TMPDIR=/tmp CGO_ENABLED=0 go test -count=1 ./internal/logbuf ./internal/localadmin` | **PASS** | Both `logbuf` and `localadmin` pass after overflow and header hardening. |
+| Go `node/agent`: `GOOS=linux CGO_ENABLED=0 go test -c -o /dev/null ./internal/systemadmin` | **PASS** | Linux-only `systemadmin` (path containment + UID/GID conversion) compiles cleanly. |
+| Go `third_party/nassimhub-node/core`: `GOOS=linux CGO_ENABLED=0 go vet ./...` & `go test -count=1 ./...` | **PASS** | Clean (`nodeclient` passes with hardened `nodetrust.FirstContactConfig`). |
 
 **macOS environment caveats (pre-existing, for Linux/WSL Codex run):**
 - `go test -race ./internal/rustsimbt` failed here because `-race` implies `CGO_ENABLED=1` and `internal/callmedia/codec_libopus.go` requires `opus/opus.h` (`libopus` not installed on this macOS host).
@@ -201,11 +222,11 @@ Environment: macOS arm64, Go `go1.26.5`, Node `v26.15.0`, npm `11.21.3`, Python 
 
 ## 6. Manual Follow-Up Checklist (Owner & Codex)
 
-1. **Linux/WSL Verification (Codex)**: Run `go test -race ./internal/rustsimbt` and full `go test -p 3 ./...` on both Go main (with `libopus` installed) and `agent/` to execute Linux-only syscall/netlink tests and CGO Opus tests.
-2. **Merge to `main` (Codex/Owner)**: Dependabot (#41–#89) and CodeQL (#1–#7) alerts on the GitHub Security tab re-evaluate only once PR #10 + this branch are merged into the default branch (`main`).
+1. **Linux/WSL Verification (Codex)**: Run `go test -race ./internal/rustsimbt`, `go test ./internal/httpapi` (executes new SSRF tests in `homesim_forward_test.go`), `go test ./node/agent/internal/systemadmin`, and full `go test -p 3 ./...` across main (with `libopus`), `agent/`, `node/agent/`, and `third_party/nassimhub-node/core/`.
+2. **Merge to `main` (Codex/Owner)**: Dependabot (#41–#89) and CodeQL (#1–#7, #16–#19, #24–#34) alerts on the GitHub Security tab re-evaluate once PR #10 + `sec/fix-alerts-20261219` are merged into `main`.
+3. **CodeQL Dismissals (Owner/Codex)**: After review, dismiss #8–#15 (hardware-mandated ZTE F50 / Quectel QDC507 wire challenge-response digests) and #20–#23 (Go `crypto/tls` mandatory `InsecureSkipVerify: true` + callback pinning) with rationale pointing to Section 3.3.
 3. **Telegram Secret Scanning Alert Confirmation (Owner)**: Open `https://github.com/Viper-Boss/NasSimHub/security/secret-scanning` in the web UI. Confirm the flagged alert corresponds to a synthetic test fixture (e.g., `redaction_adversarial_test.go:39`). If any real token was ever exposed anywhere, immediately revoke and rotate it via `@BotFather`. If desired, dismiss the historical false-positive alert as "Used in tests".
 4. **fnOS NAS SSH Tooling Migration (Operators)**: Before running `deploy/fnos/{nas_ssh,upload_stream,download_stream}.py` or `dev/vowifi_probe.py`, either populate `~/.ssh/known_hosts` (`ssh-keyscan -p <port> -H <host> >> ~/.ssh/known_hosts`), pass `NAS_SSH_KNOWN_HOSTS`, or pin `NAS_SSH_HOST_KEY_SHA256=SHA256:<fingerprint>`. Set `NAS_PORT` if SSH listens on a non-default port.
 5. **Optional Future Follow-Ups**:
    - Consider bumping `github.com/pion/dtls/v3` → `v3.1.16` and `go.opentelemetry.io/otel` → `v1.48.0` in a separate maintenance PR.
-   - Triage the 27 remaining Go CodeQL alerts (#8–#34) on `refs/heads/main`.
    - Fix hardcoded `Xcode-beta.app` path in `ios-client/tests/native-behavior.test.mjs:19` to respect `process.env.DEVELOPER_DIR`.

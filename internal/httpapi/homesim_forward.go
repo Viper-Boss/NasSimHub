@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -139,12 +141,71 @@ func validHomeSIMForwarderConfig(kind string, config homeSIMForwarderConfig) boo
 	return false
 }
 
-func httpsOriginOnly(raw string) bool {
-	endpoint, err := url.Parse(raw)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.Fragment != "" {
-		return false
+func isBlockedForwarderIP(ip net.IP) bool {
+	if ip == nil {
+		return true
 	}
-	return len(raw) <= 1024
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() ||
+		ip.IsMulticast()
+}
+
+func validateForwarderURL(raw string) (*url.URL, error) {
+	if len(raw) == 0 || len(raw) > 1024 {
+		return nil, errors.New("forwarder URL length is invalid")
+	}
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
+		return nil, errors.New("forwarder URL must be a valid HTTPS URL without credentials or fragments")
+	}
+	host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+	if host == "localhost" ||
+		strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".internal") {
+		return nil, errors.New("forwarder target host is not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && isBlockedForwarderIP(ip) {
+		return nil, errors.New("forwarder target IP is not allowed")
+	}
+	return endpoint, nil
+}
+
+func httpsOriginOnly(raw string) bool {
+	_, err := validateForwarderURL(raw)
+	return err == nil
+}
+
+func safeForwarderDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	host = strings.TrimSuffix(host, ".")
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedForwarderIP(ip) {
+			return nil, errors.New("forwarder target IP is not allowed")
+		}
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("forwarder host did not resolve")
+	}
+	for _, resolved := range addrs {
+		if isBlockedForwarderIP(resolved.IP) {
+			return nil, errors.New("forwarder host resolved to a disallowed IP")
+		}
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
 }
 
 func (api *API) homeSIMForwarderPath() (string, bool) {
@@ -404,6 +465,10 @@ func (api *API) deliverForwarderMessage(ctx context.Context, transport http.Roun
 }
 
 func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target string, contentType string, payload map[string]any) error {
+	endpoint, err := validateForwarderURL(target)
+	if err != nil {
+		return err
+	}
 	if contentType == "" {
 		contentType = "application/json; charset=utf-8"
 	}
@@ -411,12 +476,26 @@ func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target 
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(encoded))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(encoded))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", contentType)
-	client := &http.Client{Timeout: forwarderRequestTimeout, Transport: transport}
+	if transport == nil {
+		transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         safeForwarderDialContext,
+			TLSHandshakeTimeout: 5 * time.Second,
+			DisableKeepAlives:   true,
+		}
+	}
+	client := &http.Client{
+		Timeout:   forwarderRequestTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("forwarder redirects are not allowed")
+		},
+	}
 	forwarderResponse, err := client.Do(request)
 	if err != nil {
 		return err

@@ -131,12 +131,16 @@ func FirstContactConfig(observed *Observation) *tls.Config {
 		// this configuration is never reused for an already-pinned Node.
 		InsecureSkipVerify: true, //nolint:gosec // replaced by the mandatory binding check below
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return errors.New("node presented no certificate")
+			if len(rawCerts) != 1 {
+				return errors.New("node must present exactly one certificate")
 			}
 			leaf, err := x509.ParseCertificate(rawCerts[0])
 			if err != nil {
 				return fmt.Errorf("node certificate is unreadable: %w", err)
+			}
+			now := time.Now()
+			if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+				return errors.New("node certificate is outside its validity period")
 			}
 			key, err := proto.CertificatePublicKey(leaf)
 			if err != nil {
