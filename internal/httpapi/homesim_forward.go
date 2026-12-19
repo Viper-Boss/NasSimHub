@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/human-agent65535/modemdeck/internal/diagnostics"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
+	"golang.org/x/net/proxy"
 )
 
 // HomeSIM SMS forwarding channels. Settings follow the NasSimHub integration
@@ -141,16 +143,12 @@ func validHomeSIMForwarderConfig(kind string, config homeSIMForwarderConfig) boo
 	return false
 }
 
+var forwarderSharedAddressRange = netip.MustParsePrefix("100.64.0.0/10")
+
 func isBlockedForwarderIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	return ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() ||
-		ip.IsMulticast()
+	addr, ok := netip.AddrFromSlice(ip)
+	addr = addr.Unmap()
+	return !ok || !addr.IsGlobalUnicast() || addr.IsPrivate() || forwarderSharedAddressRange.Contains(addr)
 }
 
 func validateForwarderURL(raw string) (*url.URL, error) {
@@ -179,7 +177,7 @@ func httpsOriginOnly(raw string) bool {
 	return err == nil
 }
 
-func safeForwarderDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialForwarderDestination(ctx context.Context, dial proxy.ContextDialer, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -189,8 +187,7 @@ func safeForwarderDialContext(ctx context.Context, network, addr string) (net.Co
 		if isBlockedForwarderIP(ip) {
 			return nil, errors.New("forwarder target IP is not allowed")
 		}
-		dialer := &net.Dialer{Timeout: 5 * time.Second}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		return dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(addrs) == 0 {
@@ -204,8 +201,42 @@ func safeForwarderDialContext(ctx context.Context, network, addr string) (net.Co
 			return nil, errors.New("forwarder host resolved to a disallowed IP")
 		}
 	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+	var lastErr error
+	for _, resolved := range addrs {
+		conn, err := dial.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func newForwarderTransport(proxyAddress string) (*http.Transport, error) {
+	direct := &net.Dialer{Timeout: 5 * time.Second}
+	var dial proxy.ContextDialer = direct
+	if proxyAddress != "" {
+		endpoint, err := url.Parse(proxyAddress)
+		if err != nil || endpoint.Scheme != "socks5" || endpoint.Hostname() == "" || endpoint.Port() == "" {
+			return nil, errors.New("invalid cellular forwarding proxy")
+		}
+		socks, err := proxy.SOCKS5("tcp", endpoint.Host, nil, direct)
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		dial, ok = socks.(proxy.ContextDialer)
+		if !ok {
+			return nil, errors.New("cellular forwarding proxy cannot enforce request deadlines")
+		}
+	}
+	return &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialForwarderDestination(ctx, dial, network, address)
+		},
+		TLSHandshakeTimeout: 5 * time.Second,
+		DisableKeepAlives:   true,
+	}, nil
 }
 
 func (api *API) homeSIMForwarderPath() (string, bool) {
@@ -336,7 +367,7 @@ func (api *API) homeSIMForwarderTest(response http.ResponseWriter, request *http
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
-	if err := api.deliverForwarderMessage(ctx, api.homeSIMOutboundTransport(request), payload, "NAS猫窝测试推送", "短信转发通道工作正常。"); err != nil {
+	if err := api.deliverForwarderMessage(ctx, payload, "NAS猫窝测试推送", "短信转发通道工作正常。"); err != nil {
 		// The transport error quotes the request URL, and for several
 		// channels the URL carries the credential -- including one the
 		// operator never typed here, resolved from a server environment
@@ -388,8 +419,7 @@ func (api *API) dispatchForwarderEvent(event messageevents.IncomingSMS) {
 			}
 			// Empty request: Context() falls back to context.Background() so the
 			// cellular-line outbound proxy still applies outside HTTP handlers.
-			transport := api.homeSIMOutboundTransport(new(http.Request))
-			if err := api.deliverForwarderMessage(ctx, transport, forwarder, title, body); err != nil {
+			if err := api.deliverForwarderMessage(ctx, forwarder, title, body); err != nil {
 				api.logger.Warn("SMS forward failed", "channel", forwarder.Type, "id", forwarder.ID, "error", err)
 			}
 		}()
@@ -405,11 +435,16 @@ func forwarderSubscribesSMS(forwarder homeSIMForwarder) bool {
 	return false
 }
 
-func (api *API) deliverForwarderMessage(ctx context.Context, transport http.RoundTripper, forwarder homeSIMForwarder, title, body string) error {
+func (api *API) deliverForwarderMessage(ctx context.Context, forwarder homeSIMForwarder, title, body string) error {
+	if forwarder.Type == "nkn" {
+		return api.deliverForwarderNKN(forwarder, title, body)
+	}
+	transport, err := newForwarderTransport(api.homeSIMOutboundProxyURL(ctx))
+	if err != nil {
+		return err
+	}
 	content := strings.TrimSpace(title + "\n" + body)
 	switch forwarder.Type {
-	case "nkn":
-		return api.deliverForwarderNKN(forwarder, title, body)
 	case "webhook":
 		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
 			"title": title, "text": body, "body": body,
@@ -482,11 +517,9 @@ func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target 
 	}
 	request.Header.Set("Content-Type", contentType)
 	if transport == nil {
-		transport = &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
-			DialContext:         safeForwarderDialContext,
-			TLSHandshakeTimeout: 5 * time.Second,
-			DisableKeepAlives:   true,
+		transport, err = newForwarderTransport("")
+		if err != nil {
+			return err
 		}
 	}
 	client := &http.Client{

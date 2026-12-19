@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ func TestValidateForwarderURLBlocksSSRFTargets(t *testing.T) {
 		"https://10.0.0.1/hook",
 		"https://172.16.0.1/hook",
 		"https://192.168.1.1/hook",
+		"https://100.64.0.1/hook",
 		"https://[::1]/hook",
 		"https://[fe80::1]/hook",
 		"https://localhost/hook",
@@ -53,6 +55,25 @@ func TestValidateForwarderURLBlocksSSRFTargets(t *testing.T) {
 	for _, target := range allowed {
 		if _, err := validateForwarderURL(target); err != nil {
 			t.Errorf("validateForwarderURL(%q) failed: %v", target, err)
+		}
+	}
+}
+
+type forwarderTestDial func(context.Context, string, string) (net.Conn, error)
+
+func (f forwarderTestDial) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return f(ctx, network, address)
+}
+
+func TestDialForwarderRejectsNonPublicDestinationBeforeCallingTransport(t *testing.T) {
+	t.Parallel()
+	dial := forwarderTestDial(func(context.Context, string, string) (net.Conn, error) {
+		t.Error("transport received an internal destination")
+		return nil, nil
+	})
+	for _, address := range []string{"127.0.0.1:443", "100.64.0.1:443", "[fc00::1]:443"} {
+		if _, err := dialForwarderDestination(t.Context(), dial, "tcp", address); err == nil {
+			t.Errorf("expected destination to be rejected: %s", address)
 		}
 	}
 }
