@@ -66,7 +66,8 @@ import {
   type DashboardDevice
 } from '../state/dashboardDevices'
 import { acquireNodeFleet, nodeFleetState, releaseNodeFleet } from '../state/nodeFleet'
-import { fixtureMode } from '../api/client'
+import { fixtureMode, writeJSON } from '../api/client'
+import { moduleRows, readModuleRoutes } from '../state/moduleContacts'
 import { sessionState } from '../state/session'
 import {
   acquireSystemMetrics,
@@ -774,7 +775,44 @@ function retryActivities(): void {
   if (threadsResource.status === 'error') void loadThreads(true)
 }
 
+const moduleRoutes = ref(readModuleRoutes(null))
+const moduleCards = computed(() =>
+  moduleRows(presentModules.value, devicesResource.data, moduleRoutes.value, isAdmin.value)
+)
+const routeScope = computed(() => {
+  if (!showLanding.value || !isAdmin.value || fixtureMode) return ''
+  return presentModules.value.filter(line => line.iccid.startsWith('rsh:'))
+    .map(line => line.iccid).sort().join(',')
+})
+
+let routesRequest: AbortController | undefined
+async function refreshModuleRoutes() {
+  if (!routeScope.value || document.hidden || routesRequest) return
+  const request = new AbortController()
+  routesRequest = request
+  try {
+    const payload = await writeJSON('/api/v1/nodes/rustsimhub-transport', 'POST',
+      { action: 'list' }, 200, request.signal)
+    if (!request.signal.aborted) moduleRoutes.value = readModuleRoutes(payload)
+  } catch {
+    if (!request.signal.aborted) moduleRoutes.value = readModuleRoutes(null)
+  } finally {
+    if (routesRequest === request) routesRequest = undefined
+  }
+}
+
+watch(routeScope, (scope, _previous, onCleanup) => {
+  if (!scope) return
+  onCleanup(() => {
+    routesRequest?.abort()
+    routesRequest = undefined
+    moduleRoutes.value = readModuleRoutes(null)
+  })
+  void refreshModuleRoutes()
+}, { immediate: true })
+
 function refreshUsage() {
+  void refreshModuleRoutes()
   if (!document.hidden && showLanding.value) void loadNetwork(true, true)
 }
 let usageTimer: number | undefined
@@ -882,12 +920,22 @@ onBeforeUnmount(() => {
             <RouterLink to="/devices">{{ t('dashboard.manageDevices') }}<ChevronRight :size="16" /></RouterLink>
           </header>
           <div v-if="presentModules.length" class="home-lines">
-            <RouterLink v-for="line in presentModules" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
+            <RouterLink v-for="{ line, number, ip, usb } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
               <span class="sim-symbol" :class="{ registered: isRegisteredNetwork(line) }"><Smartphone :size="21" /></span>
-              <span><strong>{{ line.line_label || line.model || line.device_name || t('lines.line') }}</strong>
-              <small>{{ [line.model !== line.line_label && line.line_label ? line.model : '', line.serving_operator_name || line.operator, line.firmware].filter(Boolean).join(' · ') || '—' }}</small></span>
-              <span class="signal"><b>{{ isRegisteredNetwork(line) ? accessTechnologyLabel(line.serving_radio?.access_technology) || '—' : '—' }}</b>
-                <small>{{ line.signal_quality == null ? '—' : line.signal_quality+'%' }}</small></span>
+              <span class="home-line__identity">
+                <strong :title="[line.model, line.serving_operator_name || line.operator, line.firmware].filter(Boolean).join(' · ')">
+                  {{ line.line_label || line.model || line.device_name || t('lines.line') }}
+                </strong>
+                <small class="home-line__contact">
+                  <span><Phone :size="13" aria-hidden="true" /><bdi dir="ltr">{{ number || t('calls.unknownNumber') }}</bdi></span>
+                  <span v-if="isAdmin && (ip || line.iccid.startsWith('rsh:'))"><b>{{ usb ? 'USB' : 'IP' }}</b><bdi dir="ltr">{{ ip || '—' }}</bdi></span>
+                </small>
+              </span>
+              <span class="signal">
+                <b v-if="isRegisteredNetwork(line)">{{ accessTechnologyLabel(line.serving_radio?.access_technology) || line.serving_operator_name || line.operator }}</b>
+                <small v-if="line.signal_quality != null">{{ line.signal_quality }}%</small>
+                <small v-else-if="line.firmware">{{ line.firmware }}</small>
+              </span>
             </RouterLink>
           </div>
           <p v-else class="home-panel__state"><RadioTower :size="32" />
@@ -1541,7 +1589,19 @@ onBeforeUnmount(() => {
 .home-panel :is(small,time) {margin-top:4px;color:var(--muted);font-size:12px}
 .home-message time {align-self:start}
 .new-dot {display:inline-block;background:var(--danger);border-radius:50%;width:7px;height:7px;vertical-align:2px;margin-right:7px}
-.home-lines {max-height:204px;overflow:auto}
+.home-lines {max-height:320px;overflow:auto}
+.home-line__identity {min-width:0}
+.home-line__identity strong,.home-line__identity .home-line__contact {white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.home-line__identity .home-line__contact {display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted-strong)}
+.home-line__contact span {display:inline-flex;align-items:center;gap:5px;min-width:0}
+.home-line__contact :is(svg,b) {color:var(--accent-strong);flex:none}
+.home-line__contact b {font-size:11px;font-weight:650}
+.home-line .signal {max-width:7em;overflow-wrap:anywhere}
+@container dashboard (max-width: 480px) {
+  .home-lines {max-height:none}
+  .home-line {gap:8px}
+  .home-line .signal {max-width:5em}
+}
 .sim-symbol {--tone:var(--muted);display:grid;place-items:center}
 .sim-symbol.registered {--tone:var(--success)}
 .signal {text-align:right;font-size:13px}
