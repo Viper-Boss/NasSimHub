@@ -1195,6 +1195,10 @@ export async function unlockCallGuard(): Promise<void> {
   await writeJSON('/api/v1/calls/guard', 'POST', { action: 'unlock' }, 200)
 }
 
+export function submitStickPackage(body: FormData) {
+  return request('/api/v1/nodes/rustsimhub-transport', {method:'POST', body}, 200, 30000)
+}
+
 export function writeJSON(
   path: string,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -2815,6 +2819,19 @@ export interface SystemMetricsCellular {
 }
 
 export interface SystemMetricsSnapshot {
+  host?: {
+    cpu_usage_percent: number | null
+    cores: number
+    cpu_current_mhz?: number
+    cpu_temp_celsius: number | null
+    memory_total_bytes: number
+    memory_available_bytes: number
+    memory_used_percent: number | null
+    flash_total_bytes: number
+    flash_free_bytes: number
+    flash_used_percent: number | null
+    host_uptime_seconds: number
+  }
   observed_at: string
   load_raw_1: number
   load_raw_5: number
@@ -2901,6 +2918,7 @@ export async function getSystemMetrics(): Promise<SystemMetricsSnapshot> {
   if (!result || !Array.isArray(result.interfaces)) throw new Error('系统指标响应无效。')
   return {
     observed_at: typeof result.observed_at === 'string' ? result.observed_at : '',
+    host: result.host,
     load_raw_1: Number(result.load_raw_1 ?? 0),
     load_raw_5: Number(result.load_raw_5 ?? 0),
     load_raw_15: Number(result.load_raw_15 ?? 0),

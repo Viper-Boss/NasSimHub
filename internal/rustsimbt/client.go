@@ -289,6 +289,7 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
+	Resources
 	CellularState  string `json:"cellular_state"`
 	LineEpoch      uint64 `json:"line_epoch"`
 	SMSSupported   bool   `json:"sms_supported"`

@@ -60,6 +60,7 @@ onBeforeUnmount(() => {
 })
 
 const metrics = computed(() => systemMetricsState.available ? systemMetricsState.metrics : null)
+const host = computed(() => systemMetricsState.metrics?.host ?? metrics.value)
 const sample = computed(() => metrics.value && systemMetricsState.history.at(-1))
 function bytes(n: number | undefined | null) {
   if (n == null || !Number.isFinite(n)) return '—'
@@ -68,21 +69,21 @@ function bytes(n: number | undefined | null) {
 }
 const rate = (n: number | null | undefined) => n == null ? '—' : bytes(n)+'/s'
 const meters = computed(() => {
-  const m = metrics.value
+  const m = host.value
   const usage = (total: number, free: number) => {
     const used = bytes(total-free)
     const capacity = bytes(total)
     return (used.split(' ')[1] === capacity.split(' ')[1] ? used.split(' ')[0] : used)+' / '+capacity
   }
   return [
-    { label:'CPU', icon: Cpu, value:m?.cpu_usage_percent, hue:'var(--accent)', detail:m?.cores ? [m.cores+' '+t('dashboard.metricsCoresUnit'),m.cpu_current_mhz ? m.cpu_current_mhz+' MHz' : ''].filter(Boolean).join(' · ') : '—' },
-    { label:t('runtimeStatus.memory'), icon:MemoryStick, value:m?.memory_used_percent, hue:'var(--success)', detail:m?.memory_total_bytes ? usage(m.memory_total_bytes,m.memory_available_bytes) : '—' },
-    { label:t('runtimeStatus.storage'), icon: HardDrive, value:m?.flash_used_percent, hue:'var(--purple)', detail:m?.flash_total_bytes ? usage(m.flash_total_bytes,m.flash_free_bytes) : '—' }
+    { label:'CPU', icon: Cpu, value:m?.cores ? m.cpu_usage_percent : null, hue:'var(--accent)', detail:m?.cores ? [m.cores+' '+t('dashboard.metricsCoresUnit'),m.cpu_current_mhz ? m.cpu_current_mhz+' MHz' : ''].filter(Boolean).join(' · ') : '—' },
+    { label:t('runtimeStatus.memory'), icon:MemoryStick, value:m?.memory_total_bytes ? m.memory_used_percent : null, hue:'var(--success)', detail:m?.memory_total_bytes ? usage(m.memory_total_bytes,m.memory_available_bytes) : '—' },
+    { label:t('runtimeStatus.storage'), icon: HardDrive, value:m?.flash_total_bytes ? m.flash_used_percent : null, hue:'var(--purple)', detail:m?.flash_total_bytes ? usage(m.flash_total_bytes,m.flash_free_bytes) : '—' }
   ]
 })
 const uptime = computed(() => {
-  const sec = metrics.value?.host_uptime_seconds
-  if (sec == null) return '—'
+  const sec = host.value?.host_uptime_seconds
+  if (!sec) return '—'
   const days = Math.floor(sec/86400)
   return (days ? days+t('runtimeStatus.dayUnit')+' ' : '') +
     Math.floor(sec/3600%24)+t('runtimeStatus.hourUnit')+' '+Math.floor(sec/60%60)+t('runtimeStatus.minuteUnit')
@@ -120,7 +121,7 @@ const uptime = computed(() => {
     <section class="host-card">
       <header>
         <Server :size="17"/><h2>{{ t('runtimeStatus.title') }}</h2>
-        <small v-if="metrics?.cpu_temp_celsius != null"><Thermometer :size="15"/>{{ metrics.cpu_temp_celsius }} °C</small>
+        <small v-if="host?.cpu_temp_celsius != null"><Thermometer :size="15"/>{{ +host.cpu_temp_celsius.toFixed(1) }} °C</small>
         <RouterLink to="/?item=overview" :title="t('dashboard.overview')" :aria-label="t('dashboard.overview')"><ArrowUpRight :size="18"/></RouterLink>
       </header>
       <div class="meters">
@@ -131,9 +132,9 @@ const uptime = computed(() => {
           <small>{{ meter.detail }}</small>
         </article>
       </div>
-      <footer v-if="metrics">
+      <footer v-if="host">
         <span>{{ t('runtimeStatus.uptime') }} {{ uptime }}</span>
-        <span class="throughput" :title="modemInterface(metrics)?.name"><i>↓</i> {{ rate(sample?.rxRate) }} <i>↑</i> {{ rate(sample?.txRate) }}</span>
+        <span v-if="metrics" class="throughput" :title="modemInterface(metrics)?.name"><i>↓</i> {{ rate(sample?.rxRate) }} <i>↑</i> {{ rate(sample?.txRate) }}</span>
       </footer>
       <footer v-else role="status">{{ systemMetricsState.available ? t('common.loading') : t('dashboard.metricsUnavailable') }}</footer>
     </section>

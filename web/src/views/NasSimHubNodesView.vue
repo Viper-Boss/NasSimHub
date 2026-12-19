@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 
 import { useI18n } from 'vue-i18n'
 import { NodeApiError, readNodeSecurity, resetNodePQPin } from '../api/nodeSecurity'
 import NodeSecurityBlock from '../components/NodeSecurityBlock.vue'
+import { transportWords } from '../i18n/rustSimHubTransport'
 import RustSimHubTransport from '../components/RustSimHubTransport.vue'
 import RustSimHubLAN from '../components/RustSimHubLAN.vue'
 import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
@@ -448,12 +449,15 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="node-inventory-page">
-    <header class="node-inventory-page__header"><h1>{{ copy.title }}</h1></header>
+    <h1 class="sr-only">{{ copy.title }}</h1>
     <div class="node-inventory-page__scroll">
     <div v-if="!admin" class="node-inventory">
       <p class="node-inventory__notice" role="status">{{ securityCopy.updates.forbidden }}</p>
     </div>
     <div v-else class="node-inventory">
+    <RustSimHubTransport v-if="admin" />
+    <details class="legacy" :open="nodes.length > 0">
+    <summary class="ui-disclosure-summary">{{ transportWords(String(locale)).legacy }} ({{ nodes.length }})</summary>
     <div class="node-inventory__heading">
       <div>
         <p>{{ copy.subtitle }}</p>
@@ -463,7 +467,7 @@ onBeforeUnmount(() => {
     <p class="node-inventory__notice">{{ fixtureMode ? usbCopy.demo : copy.notice }}</p>
     <p v-if="notice" class="node-inventory__success" role="status">{{ notice }}</p>
 
-    <RustSimHubTransport v-if="admin" />
+
     <section class="node-inventory__discovery" aria-labelledby="rustsimhub-usb-title">
       <div class="node-inventory__heading">
         <div>
@@ -639,17 +643,18 @@ onBeforeUnmount(() => {
         </div>
       </article>
     </div>
+    </details>
     </div>
     </div>
   </main>
 </template>
 
 <style scoped>
+.legacy{margin:20px 0}.legacy summary{cursor:pointer;color:var(--muted);padding:12px 0}
 .node-inventory-page { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; flex-direction: column; background: var(--background); }
-.node-inventory-page__header { display: flex; min-height: 64px; flex: 0 0 64px; align-items: center; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
-.node-inventory-page__header h1 { margin: 0; font-size: 21px; }
+.sr-only {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .node-inventory-page__scroll { min-height: 0; flex: 1; overflow-y: auto; }
-.node-inventory { width: min(1400px, 100%); margin: 0 auto; padding: 22px 24px 34px; box-sizing: border-box; }
+.node-inventory { width: min(1198px, 100%); margin: 0 auto; padding: 22px 24px 34px; box-sizing: border-box; }
 .node-inventory__heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
 h1 { margin: 0 0 8px; font-size: 28px; }
 h2 { margin: 0; font-size: 18px; }

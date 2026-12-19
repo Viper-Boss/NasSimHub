@@ -241,6 +241,7 @@ func run(
 		_ = db.Close()
 		return fmt.Errorf("open RustSimHub transport profiles: %w", err)
 	}
+	communications.SetNodeForwardPolicy(rustFleet.AllowForward)
 	combined := &combinedNodes{rust: rustFleet}
 	if nodes != nil {
 		combined.original = nodes.fleet

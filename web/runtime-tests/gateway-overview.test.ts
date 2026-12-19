@@ -83,3 +83,20 @@ it('does not request administrator-only NKN information as a member',async()=>{
   expect(wrapper.find('.counts').exists()).toBe(false)
   wrapper.unmount()
 })
+
+it('uses host counters with absent modem readings and distinguishes idle from unknown', async()=>{
+  fetchPeers.mockResolvedValue({})
+  host.available=false
+  const sample={cpu_usage_percent:0,cores:4,memory_total_bytes:1024,memory_available_bytes:512,memory_used_percent:50,flash_total_bytes:4096,flash_free_bytes:1024,flash_used_percent:75,host_uptime_seconds:7200}
+  Object.assign(host.metrics,{host:sample})
+  try {
+    const view=panel()
+    await flushPromises()
+    expect(view.findAll('.meters b').map(x=>x.text())).toEqual(['0%','50%','75%'])
+    view.unmount()
+    Object.assign(sample,{cpu_usage_percent:null,flash_total_bytes:0,flash_used_percent:0})
+    const missing=panel()
+    expect(missing.findAll('.meters b').map(x=>x.text())).toEqual(['—','50%','—'])
+    missing.unmount()
+  } finally { Reflect.deleteProperty(host.metrics,'host') }
+})

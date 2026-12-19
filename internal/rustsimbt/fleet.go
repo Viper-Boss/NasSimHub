@@ -30,36 +30,48 @@ type ProfileSecrets interface {
 	Open([]byte, []byte, []byte) ([]byte, error)
 }
 type Profile struct {
+	Policy     *Policy `json:"policy,omitempty"`
 	Credential Credential
 	Paths      Paths
 }
 type DeviceView struct {
-	ID        string `json:"id"`
-	Paths     Paths  `json:"paths"`
-	Transport string `json:"transport"`
-	Online    bool   `json:"online"`
-	LineEpoch uint64 `json:"line_epoch"`
+	Policy     Policy    `json:"policy"`
+	Resources  Resources `json:"resources"`
+	Operator   string    `json:"operator"`
+	Registered bool      `json:"registered"`
+	InCall     bool      `json:"in_call"`
+	Seen       time.Time `json:"last_seen"`
+	ID         string    `json:"id"`
+	Paths      Paths     `json:"paths"`
+	Transport  string    `json:"transport"`
+	Online     bool      `json:"online"`
+	LineEpoch  uint64    `json:"line_epoch"`
 }
 type managedPeer struct {
-	mu       sync.Mutex
-	profile  Profile
-	client   *Client
-	routes   *SelectedPaths
-	line     agentclient.Line
-	messages []agentclient.Message
-	ids      map[string]string
-	call     []agentclient.Call
-	last     time.Time
-	epoch    uint64
-	online   bool
+	updating   bool
+	resources  Resources
+	device     Device
+	deviceTime time.Time
+	mu         sync.Mutex
+	profile    Profile
+	client     *Client
+	routes     *SelectedPaths
+	line       agentclient.Line
+	messages   []agentclient.Message
+	ids        map[string]string
+	call       []agentclient.Call
+	last       time.Time
+	epoch      uint64
+	online     bool
 }
 type Fleet struct {
-	mu      sync.RWMutex
-	edit    sync.Mutex
-	peers   map[string]*managedPeer
-	path    string
-	secrets ProfileSecrets
-	db      *sql.DB
+	enrolling sync.Mutex
+	mu        sync.RWMutex
+	edit      sync.Mutex
+	peers     map[string]*managedPeer
+	path      string
+	secrets   ProfileSecrets
+	db        *sql.DB
 }
 
 func NewFleet(path string, secrets ProfileSecrets, db *sql.DB) (*Fleet, error) {
@@ -161,6 +173,12 @@ func (f *Fleet) profiles(except string) []Profile {
 	return out
 }
 func (f *Fleet) Add(ctx context.Context, paths Paths, code string, existing *Credential) (DeviceView, error) {
+	return f.AddWithPolicy(ctx, paths, code, existing, DefaultPolicy())
+}
+func (f *Fleet) AddWithPolicy(ctx context.Context, paths Paths, code string, existing *Credential, policy Policy) (DeviceView, error) {
+	if !policy.valid() {
+		return DeviceView{}, ErrInvalid
+	}
 	f.edit.Lock()
 	defer f.edit.Unlock()
 	if len(f.all()) >= 16 {
@@ -187,7 +205,7 @@ func (f *Fleet) Add(ctx context.Context, paths Paths, code string, existing *Cre
 			return DeviceView{}, err
 		}
 	}
-	p := Profile{credential, paths}
+	p := Profile{Credential: credential, Paths: paths, Policy: &policy}
 	peer, err := buildPeer(p)
 	if err != nil {
 		return DeviceView{}, err
@@ -222,7 +240,10 @@ func (f *Fleet) Add(ctx context.Context, paths Paths, code string, existing *Cre
 func (p *managedPeer) view() DeviceView {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return DeviceView{p.profile.Credential.Agent, p.profile.Paths, p.routes.Current(), p.online, p.epoch}
+	return p.viewLocked()
+}
+func (p *managedPeer) viewLocked() DeviceView {
+	return DeviceView{ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
 }
 func (f *Fleet) List() []DeviceView {
 	out := []DeviceView{}
@@ -248,7 +269,7 @@ func (f *Fleet) Remove(id string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.call) > 0 || p.client.OwnedCall() != "" {
+	if p.updating || len(p.call) > 0 || p.client.OwnedCall() != "" {
 		return ErrDenied
 	}
 	if err := f.save(f.profiles(id)); err != nil {
@@ -270,10 +291,10 @@ func (f *Fleet) UpdatePaths(ctx context.Context, id string, paths Paths) (Device
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.client.OwnedCall() != "" || len(p.call) > 0 {
+	if p.updating || p.client.OwnedCall() != "" || len(p.call) > 0 {
 		return DeviceView{}, ErrDenied
 	}
-	profile := Profile{Credential: p.profile.Credential, Paths: paths}
+	profile := Profile{Credential: p.profile.Credential, Paths: paths, Policy: p.profile.Policy}
 	replacement, e := buildPeer(profile)
 	if e != nil {
 		return DeviceView{}, e
@@ -308,16 +329,21 @@ func (f *Fleet) owning(id string) (*managedPeer, error) {
 func (p *managedPeer) poll(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	d, err := p.client.Device(ctx)
-	if err != nil {
-		p.online = false
-		return err
-	}
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
 		p.online = false
 		return errors.Join(ErrInvalid, err)
 	}
+	if !p.online || p.epoch != status.LineEpoch || time.Since(p.deviceTime) > time.Minute {
+		d, err := p.client.Device(ctx)
+		if err != nil {
+			p.online = false
+			return err
+		}
+		p.device = d
+		p.deviceTime = time.Now()
+	}
+	d := p.device
 	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
 	if p.epoch != status.LineEpoch {
 		p.client.ForgetCall(p.client.OwnedCall())
@@ -326,13 +352,15 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		p.ids = nil
 	}
 	p.epoch = status.LineEpoch
+	policy := p.profile.settings()
+	status.CallsSupported = status.CallsSupported && policy.Calls
 	ready := status.CellularState == "registered"
 	media := status.CallsSupported && (status.PCMRate == 8000 || status.PCMRate == 16000)
 	// The Rust controller exports an opaque line epoch rather than ICCID.
 	// Keep identity namespaced to this device and epoch, never a fake phone number.
 	caps := agentclient.LineCapabilities{ModemInterface: true, SIMInterface: ready, VoiceInterface: status.CallsSupported, MessagingInterface: status.SMSSupported,
 		Dial: ready && media, AnswerCall: ready && media, HangupCall: status.CallsSupported, RejectCall: status.CallsSupported,
-		SendDTMF: status.CallsSupported, SendMessage: ready && status.SMSSupported, Media: ready && media}
+		SendDTMF: status.CallsSupported, SendMessage: policy.Send && ready && status.SMSSupported, Media: ready && media}
 	line := agentclient.Line{ID: id, Manufacturer: d.Manufacturer, Model: d.Model, Revision: status.Firmware,
 		DeviceIdentifier: p.profile.Credential.Agent, EquipmentIdentifier: p.profile.Credential.Agent, IdentityPersistent: true, IdentitySource: "rustsimhub",
 		SIMPresent: ready, SIMIdentifier: fmt.Sprintf("rsh:%s:%d", p.profile.Credential.Agent, status.LineEpoch),
@@ -387,7 +415,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	}
 	var messages []agentclient.Message
 	ids := map[string]string{}
-	if status.SMSSupported {
+	if status.SMSSupported && policy.Sync {
 		incoming, e := p.client.Messages(ctx)
 		if e != nil {
 			p.online = false
@@ -412,6 +440,8 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		p.online = false
 		return errors.Join(ErrUnknown, e)
 	}
+	status.Resources.measure(p.resources)
+	p.resources = status.Resources
 	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
 	p.online = true
 	p.last = time.Now()
@@ -448,7 +478,11 @@ func (f *Fleet) NodeSnapshot() ([]agentclient.Line, []agentclient.Message, []age
 	digest := sha256.Sum256(raw)
 	return lines, messages, calls, hex.EncodeToString(digest[:12]), len(peers)
 }
-func (p *managedPeer) guard(ctx context.Context, id string, needRegistration bool) error {
+func (p *managedPeer) guard(ctx context.Context, id string, needRegistration bool, sms bool) error {
+	policy := p.profile.settings()
+	if p.updating || (sms && !policy.Send) || (!sms && !policy.Calls) {
+		return ErrDenied
+	}
 	status, e := p.client.Status(ctx)
 	if e != nil {
 		return e
@@ -466,7 +500,7 @@ func (f *Fleet) SendMessage(ctx context.Context, r agentclient.SendMessageReques
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e = p.guard(ctx, r.LineID, true); e != nil {
+	if e = p.guard(ctx, r.LineID, true, true); e != nil {
 		return agentclient.CommandReceipt{}, e
 	}
 	if e = p.client.SendSMS(ctx, r.Number, r.Text, r.RequestID); e != nil {
@@ -481,7 +515,7 @@ func (f *Fleet) StartCall(ctx context.Context, r agentclient.StartCallRequest) (
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e = p.guard(ctx, r.LineID, true); e != nil {
+	if e = p.guard(ctx, r.LineID, true, false); e != nil {
 		return agentclient.CommandReceipt{}, e
 	}
 	c, e := p.client.Dial(ctx, r.Number, r.RequestID)
@@ -494,7 +528,7 @@ func (f *Fleet) CallAction(ctx context.Context, line, id, action string, r agent
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e = p.guard(ctx, line, action != "hangup" && action != "reject"); e != nil {
+	if e = p.guard(ctx, line, action != "hangup" && action != "reject", false); e != nil {
 		return agentclient.CommandReceipt{}, e
 	}
 	e = p.client.Action(ctx, id, action, "")
@@ -507,7 +541,7 @@ func (f *Fleet) SendDTMF(ctx context.Context, line, id string, r agentclient.DTM
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e = p.guard(ctx, line, true); e != nil {
+	if e = p.guard(ctx, line, true, false); e != nil {
 		return agentclient.CommandReceipt{}, e
 	}
 	for _, digit := range r.Digits {
@@ -593,7 +627,10 @@ func (f *Fleet) reconnectAddresses(ctx context.Context) {
 }
 
 func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
-	tick := time.NewTicker(2 * time.Second)
+	// A paired listener admits 120 connections per minute. Four snapshot
+	// requests every four seconds leave headroom for identity probes, ACKs,
+	// live call renewal and user actions, even during an active call.
+	tick := time.NewTicker(4 * time.Second)
 	defer tick.Stop()
 	var previous string
 	searchDone := make(chan struct{})
@@ -618,7 +655,7 @@ func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				limit, cancel := context.WithTimeout(ctx, 12*time.Second)
+				limit, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
 				defer cancel()
 				_ = p.poll(limit)
 			}()
@@ -635,10 +672,15 @@ func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
 		// ACK is independently safe to retry: the SQL check proves the message
 		// reached the NAS database, even if the previous acknowledgement failed.
 		for _, p := range peers {
-			limit, cancel := context.WithTimeout(ctx, 4*time.Second)
-			f.ack(limit, p)
-			cancel()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				limit, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+				defer cancel()
+				f.ack(limit, p)
+			}()
 		}
+		wg.Wait()
 		select {
 		case <-ctx.Done():
 			return
@@ -654,7 +696,7 @@ func (f *Fleet) OpenDirectMedia(ctx context.Context, line, id string, format cal
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.online || len(p.call) != 1 || p.call[0].ID != id || p.call[0].State != "active" || p.client.OwnedCall() != id {
+	if !p.profile.settings().Calls || !p.online || len(p.call) != 1 || p.call[0].ID != id || p.call[0].State != "active" || p.client.OwnedCall() != id {
 		return nil, callmedia.ErrEndpointUnavailable
 	}
 	if e = format.Validate(); e != nil {

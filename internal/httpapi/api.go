@@ -364,6 +364,7 @@ type Options struct {
 type API struct {
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
+	updateBusy                 sync.Mutex
 	rustSimHubUSB              *rustsimusb.Service
 	rustSIMLANLock             sync.Mutex
 	contactBackupMu            sync.Mutex
