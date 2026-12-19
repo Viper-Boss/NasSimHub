@@ -52,10 +52,12 @@ func (g *Gateway) ConfigureLines(enabled bool, ids []string) error {
 	if enabled && len(lines) == 0 {
 		return ErrNoLine
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if err = g.store.setLines(enabled, lines); err != nil {
 		return err
 	}
-	g.CancelPairing()
+	g.window = nil
 	return nil
 }
 func (g *Gateway) selectedIdentity(base Identity, index int) (Identity, error) {
@@ -171,13 +173,20 @@ func (b scopedBackend) target(ctx context.Context, base Identity, callID string)
 	if err != nil {
 		return Identity{}, err
 	}
+	index := -1
 	for _, call := range active {
 		if call.ID == callID && liveCall(call) {
-			index := slices.Index(base.LineIDs, call.LineID)
-			return b.gateway.selectedIdentity(base, index)
+			if index >= 0 {
+				// A line-local ID is ambiguous across active SIMs.
+				return Identity{}, ErrForbidden
+			}
+			index = slices.Index(base.LineIDs, call.LineID)
 		}
 	}
-	return Identity{}, ErrNotFound
+	if index < 0 {
+		return Identity{}, ErrNotFound
+	}
+	return b.gateway.selectedIdentity(base, index)
 }
 func (b scopedBackend) Dial(ctx context.Context, id Identity, number, requestID string) (Call, error) {
 	if err := b.Authorize(ctx, id); err != nil {

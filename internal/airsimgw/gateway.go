@@ -331,7 +331,11 @@ func (g *Gateway) StartPairing(userID string) (WindowStatus, error) {
 		return WindowStatus{}, err
 	}
 	g.mu.Lock()
-	_, lineIDs := g.store.settingsLines()
+	enabled, lineIDs := g.store.settingsLines()
+	if !enabled || len(lineIDs) == 0 {
+		g.mu.Unlock()
+		return WindowStatus{}, ErrDisabled
+	}
 	g.window = &pairingWindow{session: session, userID: userID, lineIDs: lineIDs}
 	g.lastPaired = nil
 	g.mu.Unlock()

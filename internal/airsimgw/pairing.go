@@ -139,6 +139,14 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		}
 	}
 
+	// Authorization can block. Serialize the final window check and write
+	// with configuration changes, cancellation and other claims.
+	g.mu.Lock()
+	if g.openWindowLocked() != window {
+		g.mu.Unlock()
+		writeFixedJSON(response, http.StatusGone, map[string]string{"error": "pairing_expired"})
+		return
+	}
 	pairing, err := g.store.add(Pairing{
 		UserID:     window.userID,
 		LineIDs:    window.lineIDs,
@@ -147,6 +155,12 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		LastSeenAt: g.now().UTC(),
 		LastPeer:   remoteHost(request.RemoteAddr),
 	}, secret)
+	if err == nil {
+		g.window = nil
+		paired := pairing
+		g.lastPaired = &paired
+	}
+	g.mu.Unlock()
 	if errors.Is(err, ErrTooManyPairings) {
 		writeFixedJSON(response, http.StatusConflict, map[string]string{"error": "too_many_paired_devices"})
 		return
@@ -156,13 +170,6 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		writeFixedJSON(response, http.StatusInternalServerError, map[string]string{"error": "pairing_store_failed"})
 		return
 	}
-	g.mu.Lock()
-	if g.window == window {
-		g.window = nil
-	}
-	paired := pairing
-	g.lastPaired = &paired
-	g.mu.Unlock()
 	agentID := g.store.agentID()
 	g.logger.Info("AirSIM iPhone paired", "component", "airsim", "pairing_id", pairing.ID)
 	writeFixedJSON(response, http.StatusOK, pairingResult{

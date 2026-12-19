@@ -225,3 +225,21 @@ func TestMultilineLimitsWindowCancellationAndPCMTarget(t *testing.T) {
 		t.Fatal("PCM used wrong line", b.pcmLines)
 	}
 }
+
+type duplicateCallBackend struct{ *routedBackend }
+
+func (b duplicateCallBackend) Calls(context.Context, Identity, int) ([]Call, []Call, error) {
+	return []Call{{ID: "duplicate", Phase: "active"}}, nil, nil
+}
+
+func TestRefuseAmbiguousCallAcrossTwoLines(t *testing.T) {
+	h, b, _ := multiHarness(t)
+	id, err := h.gateway.identity(h.gateway.store.list()[0], "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := scopedBackend{Backend: duplicateCallBackend{b}, gateway: h.gateway}
+	if _, err := backend.target(context.Background(), id, "duplicate"); err != ErrForbidden {
+		t.Fatalf("ambiguous call must not be routed: %v", err)
+	}
+}
