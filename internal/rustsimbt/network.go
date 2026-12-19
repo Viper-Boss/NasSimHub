@@ -4,11 +4,11 @@ package rustsimbt
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/human-agent65535/modemdeck/internal/devicetls"
 	"io"
 	"net"
 	"net/netip"
@@ -43,38 +43,26 @@ func tlsRoute(ctx context.Context, ip string, pin []byte) (*tls.Conn, string, er
 }
 
 func tlsAddress(ctx context.Context, address string, pin []byte) (*tls.Conn, string, error) {
-	raw, err := (&net.Dialer{Timeout: 750 * time.Millisecond}).DialContext(ctx, "tcp", address)
+	handshake, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	dial := (&net.Dialer{Timeout: 750 * time.Millisecond}).DialContext
+	conn, err := devicetls.Dial(handshake, dial, address, pin)
+	if errors.Is(err, devicetls.ErrIdentity) {
+		return nil, "", ErrDenied
+	}
 	if err != nil {
 		return nil, "", err
 	}
-	var digest [32]byte
-	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true,
-		VerifyConnection: func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 {
-				return ErrDenied
-			}
-			cert := state.PeerCertificates[0]
-			digest = sha256.Sum256(cert.Raw)
-			now := time.Now()
-			if len(pin) > 0 && (subtle.ConstantTimeCompare(pin, digest[:]) != 1 || now.Before(cert.NotBefore) || now.After(cert.NotAfter)) {
-				return ErrDenied
-			}
-			return nil
-		}}
-	conn := tls.Client(raw, config)
-	handshake, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-	if err = conn.HandshakeContext(handshake); err != nil {
-		raw.Close()
-		return nil, "", err
-	}
-	return conn, hex.EncodeToString(digest[:]), nil
+	return conn, hex.EncodeToString(pin), nil
 }
 
 // Unauthenticated probes return only address and certificate fingerprint.
 // A fingerprint discovered on the network is a hint for manual verification.
 func probe(ctx context.Context, ip string) (NetworkRoute, error) {
-	conn, fingerprint, err := tlsRoute(ctx, ip, nil)
+	handshake, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	conn, digest, err := devicetls.Discover(handshake, (&net.Dialer{Timeout: 750 * time.Millisecond}).DialContext, net.JoinHostPort(ip, NetworkPort))
+	fingerprint := hex.EncodeToString(digest[:])
 	if err != nil {
 		return NetworkRoute{}, err
 	}
