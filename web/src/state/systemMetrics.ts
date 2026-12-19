@@ -88,6 +88,7 @@ async function poll(): Promise<void> {
   try {
     const snapshot = await getSystemMetrics()
     if (!snapshot.available) {
+      systemMetricsState.metrics = snapshot
       previous = null
       systemMetricsState.available = false
       systemMetricsState.error = snapshot.error || ''

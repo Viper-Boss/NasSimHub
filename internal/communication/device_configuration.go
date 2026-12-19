@@ -19,6 +19,9 @@ func (s *Service) DeviceConfiguration(
 	if err != nil {
 		return agentclient.DeviceConfiguration{}, fmt.Errorf("%s: %w", operation, err)
 	}
+	if s.nodeOwnsEndpoint(line.EndpointID) {
+		return s.nodeConfiguration(line)
+	}
 	readContext, cancel := context.WithTimeout(
 		normalizeContext(ctx),
 		snapshotTimeout,
@@ -40,6 +43,40 @@ func (s *Service) DeviceConfiguration(
 	return configuration, nil
 }
 
+// Node endpoints exist in the merged snapshot only. A host modem command
+// cannot address them. Keep policy changes on the NAS separate from hardware.
+func (s *Service) nodeConfiguration(line store.LineSummary) (agentclient.DeviceConfiguration, error) {
+	const backend = "nassimhub-node"
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, node := range s.lastSnapshot.Lines {
+		if node.ID != line.EndpointID {
+			continue
+		}
+		remote := agentclient.FeatureCapability{Backend: backend}
+		voice := remote
+		voice.Supported = node.Capabilities.VoiceInterface
+		voice.Readable, voice.Implemented = voice.Supported, voice.Supported
+		return agentclient.DeviceConfiguration{
+			NodeVoice: node.NodeVoice,
+			LineID:    line.ID, Revision: stableInstanceID("node", node.ID, node.Revision),
+			ObservedAt: s.lastSnapshot.ObservedAt.UTC(),
+			Identity: agentclient.DeviceIdentity{
+				Manufacturer: node.Manufacturer, Model: node.Model, Firmware: node.Revision,
+				EquipmentIdentifier: firstNonEmpty(node.EquipmentIdentifier, node.DeviceIdentifier),
+			},
+			Details:         agentclient.DeviceHardwareDetails{HardwareRevision: node.HardwareRevision, PrimaryPort: node.PrimaryPort, Ports: append([]agentclient.ModemPort(nil), node.Ports...), AccessTechnologies: knownAccessTechnologies(node), ServingRadio: node.ServingRadio, SNR: line.SignalSNR},
+			DataConnections: []agentclient.DataConnection{},
+			VoLTE:           agentclient.VoLTEConfiguration{Provisioning: agentclient.VoLTEProvisioning{Backend: backend}},
+			Capabilities: agentclient.DeviceConfigurationCapabilities{
+				Voice: voice, Radio: remote, FlightMode: remote, DataConnection: remote, VoWiFi: remote,
+				VoLTE: remote, ESIM: remote, ATTerminal: remote, USSD: remote, ConnectionProfile: remote, USBReset: remote,
+			},
+		}, nil
+	}
+	return agentclient.DeviceConfiguration{}, operationError(CodeUnavailable, "read device configuration", "node is no longer attached", nil)
+}
+
 func (s *Service) ApplyDeviceConfiguration(
 	ctx context.Context,
 	lineSelector string,
@@ -49,6 +86,9 @@ func (s *Service) ApplyDeviceConfiguration(
 	line, err := s.resolveAttachedLine(ctx, lineSelector)
 	if err != nil {
 		return agentclient.DeviceConfiguration{}, fmt.Errorf("%s: %w", operation, err)
+	}
+	if s.nodeOwnsEndpoint(line.EndpointID) {
+		return agentclient.DeviceConfiguration{}, operationError(CodeNotSupported, operation, "node hardware is managed on the device", nil)
 	}
 	requestID, err := s.requestID(request.RequestID)
 	if err != nil {

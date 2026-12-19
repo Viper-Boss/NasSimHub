@@ -119,7 +119,14 @@ type DeviceConfigurationCapabilities struct {
 	USBReset          FeatureCapability `json:"usb_reset"`
 }
 
+// NodeVoiceCheck is a dated observation, never a call bearer or an IMS policy.
+type NodeVoiceCheck struct {
+	CheckedAt time.Time `json:"checked_at"`
+	Result    string    `json:"result"`
+}
+
 type DeviceConfiguration struct {
+	NodeVoice         *NodeVoiceCheck                 `json:"node_voice,omitempty"`
 	LineID            string                          `json:"line_id"`
 	Revision          string                          `json:"revision"`
 	ObservedAt        time.Time                       `json:"observed_at"`

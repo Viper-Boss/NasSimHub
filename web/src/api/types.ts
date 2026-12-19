@@ -1184,6 +1184,7 @@ export type DeviceConfigurationCapabilities = {
 }
 
 export type DeviceHardwareConfiguration = {
+  node_voice?: { checked_at: string; result: 'volte' | 'vowifi' | 'unregistered' | 'unknown' }
   line_id: string
   revision: string
   observed_at: string

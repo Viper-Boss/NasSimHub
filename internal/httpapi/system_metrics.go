@@ -5,15 +5,28 @@ import (
 	"time"
 )
 
+type hostSample struct {
+	CPU       *float64 `json:"cpu_usage_percent"`
+	Cores     int      `json:"cores"`
+	Temp      *float64 `json:"cpu_temp_celsius"`
+	RAM       *float64 `json:"memory_used_percent"`
+	Total     uint64   `json:"memory_total_bytes"`
+	Free      uint64   `json:"memory_available_bytes"`
+	Disk      *float64 `json:"flash_used_percent"`
+	Capacity  uint64   `json:"flash_total_bytes"`
+	Available uint64   `json:"flash_free_bytes"`
+	Uptime    int64    `json:"host_uptime_seconds"`
+}
 type systemMetricsResponse struct {
-	ObservedAt string  `json:"observed_at"`
-	LoadRaw1   float64 `json:"load_raw_1"`
-	LoadRaw5   float64 `json:"load_raw_5"`
-	LoadRaw15  float64 `json:"load_raw_15"`
-	LoadPct1   float64 `json:"load_percent_1"`
-	LoadPct5   float64 `json:"load_percent_5"`
-	LoadPct15  float64 `json:"load_percent_15"`
-	Cores      int     `json:"cores"`
+	Host       *hostSample `json:"host,omitempty"`
+	ObservedAt string      `json:"observed_at"`
+	LoadRaw1   float64     `json:"load_raw_1"`
+	LoadRaw5   float64     `json:"load_raw_5"`
+	LoadRaw15  float64     `json:"load_raw_15"`
+	LoadPct1   float64     `json:"load_percent_1"`
+	LoadPct5   float64     `json:"load_percent_5"`
+	LoadPct15  float64     `json:"load_percent_15"`
+	Cores      int         `json:"cores"`
 
 	MemoryTotalBytes   uint64   `json:"memory_total_bytes"`
 	MemoryAvailBytes   uint64   `json:"memory_available_bytes"`
@@ -77,7 +90,8 @@ type systemMetricsInterface struct {
 }
 
 func (api *API) systemMetrics(response http.ResponseWriter, request *http.Request) {
-	result := systemMetricsResponse{
+	dir, _ := api.homeSIMDataDirectory()
+	result := systemMetricsResponse{Host: readHostSample(dir),
 		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Interfaces: []systemMetricsInterface{},
 	}

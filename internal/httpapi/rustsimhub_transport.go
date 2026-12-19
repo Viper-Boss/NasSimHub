@@ -10,18 +10,40 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
 )
 
+func secureManagementRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !strings.HasPrefix(r.RemoteAddr, "127.0.0.1:") && !strings.HasPrefix(r.RemoteAddr, "[::1]:") {
+		return false
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	return (proto == "" || proto == "https") && !strings.HasPrefix(r.Header.Get("Origin"), "http://")
+}
 func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if api.rustTransport == nil {
 		writeError(w, 503, "rsh_unavailable", "RustSimHub transport is unavailable", "")
 		return
 	}
+	if !rustSimHubBluetoothAdmin(w, r) {
+		return
+	}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;") {
+		api.rustSignedUpdate(w, r)
+		return
+	}
 	var in struct {
-		Action          string          `json:"action"`
-		ID              string          `json:"id"`
-		Code            string          `json:"code"`
-		Paths           rustsimbt.Paths `json:"paths"`
-		ImportBluetooth bool            `json:"import_bluetooth"`
+		Address         string                `json:"address"`
+		Username        string                `json:"username"`
+		Password        string                `json:"password"`
+		Policy          *rustsimbt.Policy     `json:"policy"`
+		Action          string                `json:"action"`
+		ID              string                `json:"id"`
+		Code            string                `json:"code"`
+		Paths           rustsimbt.Paths       `json:"paths"`
+		ImportBluetooth bool                  `json:"import_bluetooth"`
+		VoiceCheck      *rustsimbt.VoiceCheck `json:"voice_check"`
 	}
 	if !decodeJSONBodyWithLimit(w, r, &in, 4096) {
 		return
@@ -29,10 +51,51 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "voice_check":
+		if !secureManagementRequest(r) || in.VoiceCheck == nil || api.rustTransport.RecordVoiceCheck(in.ID, *in.VoiceCheck) != nil {
+			writeError(w, 409, "rsh_voice_check", "Voice sample not accepted", "")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"saved": true})
 	case "list":
 		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List()})
 	case "discover":
 		writeJSON(w, 200, map[string]any{"routes": rustsimbt.DiscoverNetwork(ctx)})
+	case "owner_pair", "policy":
+		var d rustsimbt.DeviceView
+		var e error
+		if in.Policy == nil {
+			writeError(w, 400, "rsh_policy", "Missing device policy", "")
+			return
+		}
+		if in.Action == "policy" {
+			d, e = api.rustTransport.UpdatePolicy(in.ID, *in.Policy)
+		} else {
+			if !secureManagementRequest(r) {
+				writeError(w, 403, "rsh_https", "HTTPS required", "")
+				return
+			}
+			d, e = api.rustTransport.PairOwner(ctx, in.Address, in.Username, in.Password, *in.Policy)
+			in.Password = ""
+		}
+		if e != nil {
+			code := "rsh_pair_failed"
+			switch {
+			case errors.Is(e, rustsimbt.ErrInvalid):
+				code = "rsh_invalid"
+			case errors.Is(e, rustsimbt.ErrAlreadyPaired):
+				code = "rsh_duplicate"
+			case errors.Is(e, rustsimbt.ErrDenied):
+				code = "rsh_denied"
+			case errors.Is(e, rustsimbt.ErrEnrollmentBusy):
+				code = "rsh_busy"
+			case errors.Is(e, rustsimbt.ErrUnknown):
+				code = "rsh_unknown"
+			}
+			writeError(w, 409, code, "RustSimHub request not confirmed", "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
 	case "pair":
 		var credential *rustsimbt.Credential
 		if in.ImportBluetooth {
@@ -55,7 +118,11 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		d, e := api.rustTransport.Add(ctx, in.Paths, in.Code, credential)
+		if in.Policy == nil {
+			p := rustsimbt.DefaultPolicy()
+			in.Policy = &p
+		}
+		d, e := api.rustTransport.AddWithPolicy(ctx, in.Paths, in.Code, credential, *in.Policy)
 		if e != nil {
 			code := "rsh_pair_failed"
 			if errors.Is(e, rustsimbt.ErrUnknown) {

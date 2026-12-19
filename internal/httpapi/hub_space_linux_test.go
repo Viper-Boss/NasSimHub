@@ -4,8 +4,23 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
+func TestHostCPUWindow(t *testing.T) {
+	var w cpuWindow
+	now := time.Now()
+	if w.measure("cpu 10 0 10 80 0 0 0 0 8", now) != nil {
+		t.Fatal("first sample must be unknown")
+	}
+	p := w.measure("cpu 20 0 20 160 0 0 0 0 17", now.Add(time.Second))
+	if p == nil || *p < 19.99 || *p > 20.01 {
+		t.Fatal("invalid CPU delta")
+	}
+	if w.measure("cpu 1 0 0 0", now.Add(2*time.Second)) != nil {
+		t.Fatal("counter reset")
+	}
+}
 func TestHubHostIndependentOfModem(t *testing.T) {
 	root := t.TempDir()
 	if hubHostTemperature(root) != nil || hubHostMemory("MemTotal: 6 kB") != nil || hubHostMemory("MemTotal: 6 kB\nMemAvailable: 7 kB") != nil {

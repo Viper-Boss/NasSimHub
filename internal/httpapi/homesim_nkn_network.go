@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -550,7 +551,7 @@ func fetchNKNNetworkPeersFrom(selfAddress string, seeds []string) (nknNetworkPee
 // fetchNKNSubscriberCount asks the chain how many identities currently hold a
 // subscription to topic. This is the exact figure: unlike paging the subscriber
 // list it has no limit to be truncated at, and the seed nodes cache it.
-func fetchNKNSubscriberCount(topic string, seeds []string) (int, error) {
+func fetchNKNSubscriberCount(ctx context.Context, topic string, seeds []string) (int, error) {
 	body, err := json.Marshal(struct {
 		JSONRPC string         `json:"jsonrpc"`
 		Method  string         `json:"method"`
@@ -565,10 +566,22 @@ func fetchNKNSubscriberCount(topic string, seeds []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	client := &http.Client{Timeout: 4 * time.Second}
+	client := &http.Client{
+		Timeout:       1300 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	var lastErr error
 	for _, seed := range seeds {
-		response, err := client.Post(seed, "application/json", bytes.NewReader(body))
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, seed, bytes.NewReader(body))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		response, err := client.Do(req)
 		if err != nil {
 			lastErr = err
 			continue
@@ -589,7 +602,7 @@ func fetchNKNSubscriberCount(topic string, seeds []string) (int, error) {
 			lastErr = fmt.Errorf("seed %s: %s", seed, payload.Err.Message)
 			continue
 		}
-		if payload.Result == nil {
+		if response.StatusCode != http.StatusOK || payload.Result == nil || *payload.Result < 0 {
 			lastErr = fmt.Errorf("seed %s returned no count", seed)
 			continue
 		}
@@ -601,50 +614,59 @@ func fetchNKNSubscriberCount(topic string, seeds []string) (int, error) {
 	return 0, lastErr
 }
 
-// nknWindowCounts is a short-lived cache of the per-window figures. Several
+// nknCountCache is a short-lived cache of the per-window figures. Several
 // browser tabs polling the dashboard must not turn into several chain queries
 // each; the windows move on the scale of hours, so a minute of staleness costs
 // nothing and being a polite client costs the seeds nothing either.
-var (
-	nknWindowCountsMu   sync.Mutex
-	nknWindowCountsAt   time.Time
-	nknWindowCountsData map[string]int
-)
+type nknCountCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	data map[string]int
+}
 
-const nknWindowCountsTTL = time.Minute
+var nknCounts nknCountCache
 
-// fillNKNWindowCounts asks each window's topic for its subscriber count.
+// fill asks each window's topic for its subscriber count.
 //
 // A window whose query fails is left nil rather than zero. Zero is a real
 // answer that means "nobody is out there", and reporting it for "the seed did
 // not respond" would be a lie the reader has no way to detect.
-func fillNKNWindowCounts(result *nknNetworkPeersResponse) {
-	nknWindowCountsMu.Lock()
-	fresh := time.Since(nknWindowCountsAt) < nknWindowCountsTTL && nknWindowCountsData != nil
-	counts := nknWindowCountsData
-	nknWindowCountsMu.Unlock()
-
-	if !fresh {
-		counts = nknWindowCountsFrom(nknSeedRPCList())
-		nknWindowCountsMu.Lock()
-		nknWindowCountsData = counts
-		nknWindowCountsAt = time.Now()
-		nknWindowCountsMu.Unlock()
+func (c *nknCountCache) fill(result *nknNetworkPeersResponse, seeds []string) {
+	// Share a bounded refresh across simultaneous dashboard and settings requests.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ttl := time.Minute
+	if len(c.data) < len(nknNetworkWindows) {
+		ttl = 5 * time.Second
 	}
-	applyNKNWindowCounts(result, counts)
+	if c.data == nil || time.Since(c.at) >= ttl {
+		c.data = nknWindowCountsFrom(seeds)
+		c.at = time.Now()
+	}
+	if result.FetchedAt.IsZero() {
+		result.FetchedAt = c.at
+	}
+	applyNKNWindowCounts(result, c.data)
 }
 
 // nknWindowCountsFrom queries each window once. A window whose query fails is
 // absent from the map rather than present as zero.
 func nknWindowCountsFrom(seeds []string) map[string]int {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
 	counts := make(map[string]int, len(nknNetworkWindows))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
 	for _, window := range nknNetworkWindows {
-		count, err := fetchNKNSubscriberCount(window.Topic, seeds)
-		if err != nil {
-			continue
-		}
-		counts[window.Key] = count
+		wg.Go(func() {
+			if count, err := fetchNKNSubscriberCount(ctx, window.Topic, seeds); err == nil {
+				mu.Lock()
+				counts[window.Key] = count
+				mu.Unlock()
+			}
+		})
 	}
+	wg.Wait()
 	return counts
 }
 
@@ -686,13 +708,23 @@ func (api *API) nknNetworkSettings(response http.ResponseWriter, request *http.R
 }
 
 func (api *API) nknNetworkPeers(response http.ResponseWriter, request *http.Request) {
-	runtime := api.nknNetwork.status().Runtime
-	peers, err := fetchNKNNetworkPeers(runtime.MyAddress)
-	if err != nil {
-		writeError(response, http.StatusBadGateway, "nkn_network", fmt.Sprintf("could not reach any NKN seed: %v", err), "")
+	// Dashboard counts do not need subscriber identities, metadata or a local identity.
+	// Use official RPCs directly for statistics, independently of SDK connection seeds.
+	peers := nknNetworkPeersResponse{Topic: nknNetworkTopic, Window: "24h", Peers: []nknNetworkPeer{}}
+	summary := request.URL.Query().Get("summary") == "1"
+	if !summary {
+		var err error
+		peers, err = fetchNKNNetworkPeers(api.nknNetwork.status().Runtime.MyAddress)
+		if err != nil {
+			writeError(response, http.StatusBadGateway, "nkn_network", "could not reach any NKN seed", "")
+			return
+		}
+	}
+	nknCounts.fill(&peers, nknOfficialSeedRPC)
+	if summary && peers.Active24h == nil && peers.ActiveMonth == nil && peers.Active90d == nil {
+		writeError(response, http.StatusBadGateway, "nkn_network", "no NKN statistics available", "")
 		return
 	}
-	fillNKNWindowCounts(&peers)
 	peers.CoverageStartedAt = api.nknNetwork.windowStart()
 	writeJSON(response, http.StatusOK, peers)
 }

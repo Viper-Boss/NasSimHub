@@ -175,6 +175,9 @@ func octets(value []byte) []int {
 }
 
 func (c *client) prove(ctx context.Context, private ed25519.PrivateKey, purpose string, ask map[string]any, answer string, result any) error {
+	return c.provePrincipal(ctx, private, purpose, ask, answer, result, false)
+}
+func (c *client) provePrincipal(ctx context.Context, private ed25519.PrivateKey, purpose string, ask map[string]any, answer string, result any, owner bool) error {
 	if len(private) != ed25519.PrivateKeySize {
 		return ErrInvalid
 	}
@@ -209,7 +212,8 @@ func (c *client) prove(ctx context.Context, private ed25519.PrivateKey, purpose 
 	if json.Unmarshal(challenge.Transcript, &transcript) != nil ||
 		transcript.Domain != "RustSimHub.Auth.v1" || transcript.Purpose != purpose ||
 		!validHex(transcript.Instance, 32) || transcript.ChallengeID != challenge.ID ||
-		transcript.Kind != "nas" || transcript.Scopes != 1 || transcript.Generation == nil ||
+		(!owner && (transcript.Kind != "nas" || transcript.Scopes != 1)) ||
+		(owner && (transcript.Kind != "owner" || purpose != "login" || transcript.Scopes <= 0)) || transcript.Generation == nil ||
 		purpose == "login" && *transcript.Generation == 0 ||
 		!bytes.Equal(transcript.Device, device) || !bytes.Equal(transcript.Client, public) {
 		return ErrTrust

@@ -66,7 +66,7 @@ async function load(): Promise<void> {
     nknState.value = 'unknown'
   }
   try {
-    peers.value = await getNKNNetworkPeers()
+    peers.value = await getNKNNetworkPeers('summary')
   } catch {
     peers.value = null
   }

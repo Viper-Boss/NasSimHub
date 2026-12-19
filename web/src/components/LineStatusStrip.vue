@@ -115,7 +115,7 @@ async function loadNknDetails(): Promise<void> {
   nknDetailError.value = ''
   nknPeers.value = null
   nknNodes.value = null
-  const [peers, nodes] = await Promise.allSettled([getNKNNetworkPeers(), getNKNNetworkNodes()])
+  const [peers, nodes] = await Promise.allSettled([getNKNNetworkPeers('summary'), getNKNNetworkNodes()])
   if (peers.status === 'fulfilled') nknPeers.value = peers.value
   if (nodes.status === 'fulfilled') nknNodes.value = nodes.value
   if (peers.status === 'rejected' && nodes.status === 'rejected') {

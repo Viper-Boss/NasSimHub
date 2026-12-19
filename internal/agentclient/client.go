@@ -94,6 +94,7 @@ type ServingRadio struct {
 }
 
 type Line struct {
+	NodeVoice                *NodeVoiceCheck           `json:"node_voice,omitempty"`
 	ID                       string                    `json:"id"`
 	Manufacturer             string                    `json:"manufacturer"`
 	Model                    string                    `json:"model"`

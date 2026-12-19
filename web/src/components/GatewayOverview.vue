@@ -19,26 +19,48 @@ const windows = computed(() => [
   {label:t('homesim.nknBadge.monthly'),value: peers.value?.active_month},
   {label:t('homesim.nknBadge.registered'),value: peers.value?.active_90d}
 ])
-async function refresh() {
+let retry: number | undefined
+let disposed = false
+async function refresh(allowRetry = true) {
   if (!admin.value || pending.value || document.hidden) return
+  window.clearTimeout(retry)
   pending.value = true
   failed.value = false
-  try { peers.value = await getNKNNetworkPeers() }
-  catch { failed.value = true; peers.value = null }
-  finally { pending.value = false }
+  try {
+    const next = await getNKNNetworkPeers('summary')
+    if (disposed) return
+    const previous = peers.value
+    for (const key of ['active_24h','active_month','active_90d'] as const) {
+      if (next[key] == null) failed.value = true
+    }
+    peers.value = {
+      ...next,
+      active_24h: next.active_24h ?? previous?.active_24h ?? null,
+      active_month: next.active_month ?? previous?.active_month ?? null,
+      active_90d: next.active_90d ?? previous?.active_90d ?? null,
+    }
+  } catch { failed.value = true }
+  finally {
+    pending.value = false
+    if (!disposed && failed.value && allowRetry) retry = window.setTimeout(() => refresh(false), 10000)
+  }
 }
+function requestRefresh() { void refresh() }
 let timer: number | undefined
 onMounted(() => {
   void refresh()
   timer = window.setInterval(refresh, 120000)
-  document.addEventListener('visibilitychange', refresh)
+  document.addEventListener('visibilitychange', requestRefresh)
 })
 onBeforeUnmount(() => {
+  disposed = true
+  window.clearTimeout(retry)
   window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', refresh)
+  document.removeEventListener('visibilitychange', requestRefresh)
 })
 
 const metrics = computed(() => systemMetricsState.available ? systemMetricsState.metrics : null)
+const host = computed(() => systemMetricsState.metrics?.host ?? metrics.value)
 const sample = computed(() => metrics.value && systemMetricsState.history.at(-1))
 function bytes(n: number | undefined | null) {
   if (n == null || !Number.isFinite(n)) return '—'
@@ -47,21 +69,21 @@ function bytes(n: number | undefined | null) {
 }
 const rate = (n: number | null | undefined) => n == null ? '—' : bytes(n)+'/s'
 const meters = computed(() => {
-  const m = metrics.value
+  const m = host.value
   const usage = (total: number, free: number) => {
     const used = bytes(total-free)
     const capacity = bytes(total)
     return (used.split(' ')[1] === capacity.split(' ')[1] ? used.split(' ')[0] : used)+' / '+capacity
   }
   return [
-    { label:'CPU', icon: Cpu, value:m?.cpu_usage_percent, hue:'var(--accent)', detail:m?.cores ? [m.cores+' '+t('dashboard.metricsCoresUnit'),m.cpu_current_mhz ? m.cpu_current_mhz+' MHz' : ''].filter(Boolean).join(' · ') : '—' },
-    { label:t('runtimeStatus.memory'), icon:MemoryStick, value:m?.memory_used_percent, hue:'var(--success)', detail:m?.memory_total_bytes ? usage(m.memory_total_bytes,m.memory_available_bytes) : '—' },
-    { label:t('runtimeStatus.storage'), icon: HardDrive, value:m?.flash_used_percent, hue:'var(--purple)', detail:m?.flash_total_bytes ? usage(m.flash_total_bytes,m.flash_free_bytes) : '—' }
+    { label:'CPU', icon: Cpu, value:m?.cores ? m.cpu_usage_percent : null, hue:'var(--accent)', detail:m?.cores ? [m.cores+' '+t('dashboard.metricsCoresUnit'),m.cpu_current_mhz ? m.cpu_current_mhz+' MHz' : ''].filter(Boolean).join(' · ') : '—' },
+    { label:t('runtimeStatus.memory'), icon:MemoryStick, value:m?.memory_total_bytes ? m.memory_used_percent : null, hue:'var(--success)', detail:m?.memory_total_bytes ? usage(m.memory_total_bytes,m.memory_available_bytes) : '—' },
+    { label:t('runtimeStatus.storage'), icon: HardDrive, value:m?.flash_total_bytes ? m.flash_used_percent : null, hue:'var(--purple)', detail:m?.flash_total_bytes ? usage(m.flash_total_bytes,m.flash_free_bytes) : '—' }
   ]
 })
 const uptime = computed(() => {
-  const sec = metrics.value?.host_uptime_seconds
-  if (sec == null) return '—'
+  const sec = host.value?.host_uptime_seconds
+  if (!sec) return '—'
   const days = Math.floor(sec/86400)
   return (days ? days+t('runtimeStatus.dayUnit')+' ' : '') +
     Math.floor(sec/3600%24)+t('runtimeStatus.hourUnit')+' '+Math.floor(sec/60%60)+t('runtimeStatus.minuteUnit')
@@ -86,9 +108,9 @@ const uptime = computed(() => {
         </div>
         <footer>
           <span v-if="failed">{{ t('homesim.nknNetwork.fetchFailed') }}</span>
-          <span v-else-if="pending">{{ t('common.loading') }}</span>
+          <span v-else-if="pending && !peers">{{ t('common.loading') }}</span>
           <span v-else>{{ t(peers?.statistics_scope === 'onchain_topic_subscribers' ? 'homesim.nknNetwork.onChain' : 'homesim.nknNetwork.directoryTitle') }}</span>
-          <button type="button" :disabled="pending" :aria-label="t('homesim.nknNetwork.refresh')" :title="t('homesim.nknNetwork.refresh')" @click="refresh"><RefreshCw :size="14" /></button>
+          <button type="button" :disabled="pending" :aria-label="t('homesim.nknNetwork.refresh')" :title="t('homesim.nknNetwork.refresh')" @click="requestRefresh"><RefreshCw :size="14" /></button>
         </footer>
       </template>
       <template v-else>
@@ -99,7 +121,7 @@ const uptime = computed(() => {
     <section class="host-card">
       <header>
         <Server :size="17"/><h2>{{ t('runtimeStatus.title') }}</h2>
-        <small v-if="metrics?.cpu_temp_celsius != null"><Thermometer :size="15"/>{{ metrics.cpu_temp_celsius }} °C</small>
+        <small v-if="host?.cpu_temp_celsius != null"><Thermometer :size="15"/>{{ +host.cpu_temp_celsius.toFixed(1) }} °C</small>
         <RouterLink to="/?item=overview" :title="t('dashboard.overview')" :aria-label="t('dashboard.overview')"><ArrowUpRight :size="18"/></RouterLink>
       </header>
       <div class="meters">
@@ -110,9 +132,9 @@ const uptime = computed(() => {
           <small>{{ meter.detail }}</small>
         </article>
       </div>
-      <footer v-if="metrics">
+      <footer v-if="host">
         <span>{{ t('runtimeStatus.uptime') }} {{ uptime }}</span>
-        <span class="throughput" :title="modemInterface(metrics)?.name"><i>↓</i> {{ rate(sample?.rxRate) }} <i>↑</i> {{ rate(sample?.txRate) }}</span>
+        <span v-if="metrics" class="throughput" :title="modemInterface(metrics)?.name"><i>↓</i> {{ rate(sample?.rxRate) }} <i>↑</i> {{ rate(sample?.txRate) }}</span>
       </footer>
       <footer v-else role="status">{{ systemMetricsState.available ? t('common.loading') : t('dashboard.metricsUnavailable') }}</footer>
     </section>

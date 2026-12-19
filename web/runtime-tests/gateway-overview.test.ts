@@ -32,6 +32,23 @@ beforeEach(()=>{
 })
 afterEach(()=>{vi.useRealTimers()})
 
+it('requests just the summary and keeps known counts through an outage until a retry succeeds',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']})
+  fetchPeers.mockResolvedValueOnce({active_24h:2,active_month:5,active_90d:8})
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce({active_24h:0,active_month:6,active_90d:9})
+  const wrapper=panel()
+  await flushPromises()
+  expect(fetchPeers).toHaveBeenCalledWith('summary')
+  const counts=()=>wrapper.findAll('.counts b').map(e=>e.text())
+  await wrapper.get('.orbit-card button').trigger('click')
+  await flushPromises()
+  expect(counts()).toEqual(['2','5','8'])
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(counts()).toEqual(['0','6','9'])
+  wrapper.unmount()
+})
+
 it('distinguishes missing windows and zero, shows used and total capacity, and stops polling when closed',async()=>{
   vi.useFakeTimers({toFake:['setInterval','clearInterval']})
   fetchPeers.mockResolvedValue({active_24h:0,active_month:null,active_90d:70})
@@ -65,4 +82,21 @@ it('does not request administrator-only NKN information as a member',async()=>{
   expect(fetchPeers).not.toHaveBeenCalled()
   expect(wrapper.find('.counts').exists()).toBe(false)
   wrapper.unmount()
+})
+
+it('uses host counters with absent modem readings and distinguishes idle from unknown', async()=>{
+  fetchPeers.mockResolvedValue({})
+  host.available=false
+  const sample={cpu_usage_percent:0,cores:4,memory_total_bytes:1024,memory_available_bytes:512,memory_used_percent:50,flash_total_bytes:4096,flash_free_bytes:1024,flash_used_percent:75,host_uptime_seconds:7200}
+  Object.assign(host.metrics,{host:sample})
+  try {
+    const view=panel()
+    await flushPromises()
+    expect(view.findAll('.meters b').map(x=>x.text())).toEqual(['0%','50%','75%'])
+    view.unmount()
+    Object.assign(sample,{cpu_usage_percent:null,flash_total_bytes:0,flash_used_percent:0})
+    const missing=panel()
+    expect(missing.findAll('.meters b').map(x=>x.text())).toEqual(['—','50%','—'])
+    missing.unmount()
+  } finally { Reflect.deleteProperty(host.metrics,'host') }
 })

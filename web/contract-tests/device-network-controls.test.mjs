@@ -142,14 +142,14 @@ test('VoWiFi is status-only while VoLTE uses the shared binary switch', () => {
   assert.match(voiceSection, /<small>\{\{ selectedVoiceModeLabel \}\}<\/small>/)
   assert.match(
     voiceSection,
-    /:class="\{ 'is-available': selectedLineVoLTEAvailable \}"/
+    /:class="\{ 'is-available': voiceConfirmed, 'is-pending': !voiceConfirmed \}"/
   )
   assert.match(
     source,
     /const selectedLineVoLTEAvailable = computed\(\s*\(\) =>\s*selectedLineVoLTEEnabled\.value &&\s*hardware\.value\?\.volte\.modem_capability_enabled === true\s*\)/
   )
   const voiceModeStatusStart = voiceSection.indexOf(
-    `:class="{ 'is-available': selectedLineVoLTEAvailable }"`
+    `:class="{ 'is-available': voiceConfirmed, 'is-pending': !voiceConfirmed }"`
   )
   const voiceModeStatusEnd = voiceSection.indexOf('</div>', voiceModeStatusStart)
   assert.ok(voiceModeStatusStart >= 0 && voiceModeStatusEnd > voiceModeStatusStart)

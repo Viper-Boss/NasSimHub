@@ -81,11 +81,17 @@ func probe(ctx context.Context, ip string) (NetworkRoute, error) {
 // Search bounded /24 neighborhoods of private IPv4 interfaces (at most four).
 // The USB Ethernet subnet is also included when it is actually configured.
 func DiscoverNetwork(ctx context.Context) []NetworkRoute {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
 	ifaces, _ := net.Interfaces()
 	addresses := map[netip.Addr]bool{}
-	networks := map[netip.Prefix]bool{}
+	seen := map[netip.Prefix]bool{}
+	var networks []netip.Prefix
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if strings.HasPrefix(iface.Name, "docker") || strings.HasPrefix(iface.Name, "veth") || strings.HasPrefix(iface.Name, "br-") {
 			continue
 		}
 		addrs, _ := iface.Addrs()
@@ -97,8 +103,9 @@ func DiscoverNetwork(ctx context.Context) []NetworkRoute {
 			addresses[prefix.Addr()] = true
 			bits := max(24, prefix.Bits())
 			neighborhood := netip.PrefixFrom(prefix.Addr(), bits).Masked()
-			if len(networks) < 4 {
-				networks[neighborhood] = true
+			if len(networks) < 4 && !seen[neighborhood] {
+				seen[neighborhood] = true
+				networks = append(networks, neighborhood)
 			}
 		}
 	}
@@ -126,7 +133,7 @@ func DiscoverNetwork(ctx context.Context) []NetworkRoute {
 	}
 	go func() {
 		defer close(jobs)
-		for prefix := range networks {
+		for _, prefix := range networks {
 			ip := prefix.Addr()
 			for next := ip.Next(); prefix.Contains(next.Next()); next = next.Next() {
 				if addresses[next] {

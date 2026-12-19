@@ -249,6 +249,7 @@ type runtimeProjection struct {
 }
 
 type Service struct {
+	allowNodeForward        func(string) bool
 	agent                   Agent
 	repository              Repository
 	events                  messageevents.Publisher
@@ -885,6 +886,7 @@ func runtimeCallEnded(previous, current []string) bool {
 
 // SetBarkNotifier attaches the optional Bark push notifier for incoming
 // SMS (nil disables push).
+func (s *Service) SetNodeForwardPolicy(fn func(string) bool) { s.allowNodeForward = fn }
 func (s *Service) SetBarkNotifier(notifier *barkpush.Notifier) {
 	s.bark = notifier
 }
@@ -894,7 +896,7 @@ func (s *Service) publishIncomingMessages(messages []store.Message, observedAt t
 		return
 	}
 	for _, message := range messages {
-		if !s.allowOTPForward(message) {
+		if (s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID)) || !s.allowOTPForward(message) {
 			continue
 		}
 		messageID := strconv.FormatInt(message.ID, 10)
