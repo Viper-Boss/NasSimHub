@@ -117,7 +117,11 @@ const toneStyle = computed<Record<string, string> | undefined>(() => {
   white-space: nowrap;
 }
 
+.line-identity--control .line-identity__name-row strong,
+.line-identity--control .line-identity__copy small > span,
+.line-identity--option .line-identity__copy small > span,
 .line-identity.is-all .line-identity__copy small > span {
+  overflow-wrap: anywhere;
   overflow: visible;
   line-height: 1.3;
   text-overflow: clip;

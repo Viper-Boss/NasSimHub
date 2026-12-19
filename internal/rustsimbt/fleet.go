@@ -30,7 +30,8 @@ type ProfileSecrets interface {
 	Open([]byte, []byte, []byte) ([]byte, error)
 }
 type Profile struct {
-	Policy     *Policy `json:"policy,omitempty"`
+	VoiceCheck *VoiceCheck `json:"voice_check,omitempty"`
+	Policy     *Policy     `json:"policy,omitempty"`
 	Credential Credential
 	Paths      Paths
 }
@@ -442,6 +443,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	}
 	status.Resources.measure(p.resources)
 	p.resources = status.Resources
+	line.NodeVoice = p.profile.VoiceCheck.forLine(p.epoch, time.Now())
 	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
 	p.online = true
 	p.last = time.Now()

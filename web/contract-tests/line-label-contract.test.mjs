@@ -162,7 +162,7 @@ test('settings edit the stable line identity from preset colors', () => {
   assert.match(devicePanelSource, /maxlength="16"/)
   assert.match(
     devicePanelSource,
-    /\.line-label-form__name > label\s*\{[^}]*width: min\(100%, 240px\)/s
+    /\.line-label-form__name\s*\{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 270px\), 1fr\)\)/s
   )
   assert.match(devicePanelSource, /class="line-label-form__name"/)
   assert.match(
@@ -180,16 +180,16 @@ test('settings edit the stable line identity from preset colors', () => {
   assert.match(devicePanelSource, /v-for="preset in lineTonePresets"/)
   assert.match(
     devicePanelSource,
-    /\.line-color-picker__options\s*\{[^}]*grid-template-columns: repeat\(8, 30px\)/s
+    /\.line-color-picker__options\s*\{[^}]*grid-template-columns: repeat\(auto-fit, 30px\)/s
   )
   assert.match(devicePanelSource, /\.line-label-form__controls\s*\{[^}]*flex-wrap: wrap/s)
   assert.match(devicePanelSource, /\.line-label-form__actions\s*\{[^}]*margin-left: auto/s)
   assert.match(
     devicePanelSource,
-    /\.line-label-form__name > :deep\(\.line-tag\)\s*\{[^}]*height: 34px/s
+    /\.line-label-form__preview > :deep\(\.line-tag\)[^{]*\{[^}]*height: auto;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere/s
   )
   assert.doesNotMatch(devicePanelSource, /repeat\(4, 30px\)/)
-  assert.match(devicePanelSource, /t\('device\.suggested', \{ label: selectedLineFallback \}\)/)
+  assert.match(devicePanelSource, /:placeholder="nodeLabels.labelHint"[\s\S]*:fallback="selectedLineFallback"/)
   assert.match(workspaceSource, /gateway\.updateLineLabel\(lineID, input\)/)
   assert.match(workspaceSource, /if \(saved\.line_id !== normalizedLineID\)/)
   assert.match(workspaceSource, /line\.line_label = saved\.line_label/)

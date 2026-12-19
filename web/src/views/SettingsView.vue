@@ -873,7 +873,7 @@ async function logout(): Promise<void> {
 .settings-detail-pane :deep(.module-name-editor button) { background: var(--surface-hover); }
 .settings-detail-pane :deep(.device-detail .device-tabs) {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 84px), 1fr));
   gap: 5px;
   padding-block: 8px;
 }

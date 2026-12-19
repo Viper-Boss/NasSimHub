@@ -1833,6 +1833,14 @@ function parseServingRadio(value: unknown, path: string): ServingRadio | undefin
 
 function parseDeviceHardwareConfiguration(value: unknown): DeviceHardwareConfiguration {
   const source = objectValue(value, 'hardware')
+  let nodeVoice: DeviceHardwareConfiguration['node_voice']
+  if (source.node_voice != null) {
+    const check = objectValue(source.node_voice, 'hardware.node_voice')
+    const result = check.result
+    if (result === 'volte' || result === 'vowifi' || result === 'unknown' || result === 'unregistered') {
+      nodeVoice = { result, checked_at: requiredTimestamp(check, 'hardware.node_voice', 'checked_at') }
+    }
+  }
   const identity = objectValue(source.identity, 'hardware.identity')
   const details =
     source.details === undefined
@@ -1927,6 +1935,7 @@ function parseDeviceHardwareConfiguration(value: unknown): DeviceHardwareConfigu
   return {
     line_id: requiredString(source, 'hardware', 'line_id'),
     revision: requiredString(source, 'hardware', 'revision'),
+    ...(nodeVoice ? { node_voice: nodeVoice } : {}),
     observed_at: requiredTimestamp(source, 'hardware', 'observed_at'),
     identity: {
       manufacturer: requiredString(identity, 'hardware.identity', 'manufacturer', true),

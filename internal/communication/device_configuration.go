@@ -58,7 +58,8 @@ func (s *Service) nodeConfiguration(line store.LineSummary) (agentclient.DeviceC
 		voice.Supported = node.Capabilities.VoiceInterface
 		voice.Readable, voice.Implemented = voice.Supported, voice.Supported
 		return agentclient.DeviceConfiguration{
-			LineID: line.ID, Revision: stableInstanceID("node", node.ID, node.Revision),
+			NodeVoice: node.NodeVoice,
+			LineID:    line.ID, Revision: stableInstanceID("node", node.ID, node.Revision),
 			ObservedAt: s.lastSnapshot.ObservedAt.UTC(),
 			Identity: agentclient.DeviceIdentity{
 				Manufacturer: node.Manufacturer, Model: node.Model, Firmware: node.Revision,

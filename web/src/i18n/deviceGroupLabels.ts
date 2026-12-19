@@ -29,6 +29,13 @@ export type DeviceGroupLabels = {
   deviceId: string
   remoteHardwareHint: string
   nodePairing: string
+  labelHint: string
+  labelPreview: string
+  imsUnknown: string
+  imsOffline: string
+  imsCheck: string
+  imsSource: string
+  voWifiUnknown: string
   // Card-level reasons
   metricsFrozen: string
   netHostInterface: string
@@ -86,6 +93,13 @@ const english: DeviceGroupLabels = {
   deviceId: 'Device ID',
   remoteHardwareHint: 'Manage network, SIM security and USSD on the device. Adjust messaging and call permissions in SIM node pairing.',
   nodePairing: 'SIM node pairing',
+  labelHint: 'Leave blank for the default',
+  labelPreview: 'Preview',
+  imsUnknown: 'VoLTE unverified',
+  imsOffline: 'IMS not registered',
+  imsCheck: 'Last IMS check',
+  imsSource: 'Device diagnosis, not the current call bearer',
+  voWifiUnknown: 'No VoWiFi registration reported',
   metricsFrozen: 'This device cannot be read right now; these are the last figures received.',
   netHostInterface: 'NAS USB',
   noDataInterface: 'The device reported no cellular data interface.',
@@ -147,6 +161,13 @@ const chinese: DeviceGroupLabels = {
   deviceId: '设备 ID',
   remoteHardwareHint: '网络、SIM 卡安全和 USSD 请在棒子管理页设置。短信与通话权限可在「SIM 节点配对」中调整。',
   nodePairing: 'SIM 节点配对',
+  labelHint: '留空使用默认名称',
+  labelPreview: '标签预览',
+  imsUnknown: 'VoLTE 未确认',
+  imsOffline: 'IMS 未注册',
+  imsCheck: '上次 IMS 检测',
+  imsSource: '设备检测结果，仅供参考，通话时以实际承载为准',
+  voWifiUnknown: '未上报 Wi-Fi 通话注册状态',
   metricsFrozen: '暂时读不到本设备的数据，下面是最后一次收到的数据。',
   netHostInterface: 'NAS USB',
   noDataInterface: '设备没有上报蜂窝数据网卡。',

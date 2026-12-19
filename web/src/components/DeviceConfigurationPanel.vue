@@ -535,13 +535,26 @@ const selectedLineVoLTEAvailable = computed(
     selectedLineVoLTEEnabled.value &&
     hardware.value?.volte.modem_capability_enabled === true
 )
-const selectedVoiceModeTitle = computed(() =>
-  selectedCallBearer.value ? t('device.currentCallBearer') : t('device.voiceMode')
-)
+const nodeCheck = computed(() => isRemoteNode.value ? hardware.value?.node_voice : undefined)
+const selectedVoiceModeTitle = computed(() => {
+  if (selectedLineCall.value) return t('device.currentCallBearer')
+  return nodeCheck.value ? nodeLabels.value.imsCheck : t('device.voiceMode')
+})
 const selectedVoiceModeLabel = computed(() => {
   if (selectedCallBearer.value) return selectedCallBearer.value
-  return selectedLineVoLTEEnabled.value ? t('device.voltePreferred') : 'GSM'
+  if (selectedLineCall.value) return t('device.notReported')
+  if (nodeCheck.value?.result === 'volte') return 'VoLTE'
+  if (nodeCheck.value?.result === 'vowifi') return 'VoWiFi'
+  if (nodeCheck.value?.result === 'unregistered') return nodeLabels.value.imsOffline
+  if (isRemoteNode.value) return nodeLabels.value.imsUnknown
+  return selectedLineVoLTEEnabled.value ? t('device.voltePreferred') : t('device.notReported')
 })
+const voiceConfirmed = computed(() => selectedLineCall.value
+  ? Boolean(selectedCallBearer.value)
+  : selectedLineVoLTEAvailable.value || ['volte', 'vowifi'].includes(nodeCheck.value?.result ?? ''))
+const wifiConfirmed = computed(() => selectedLineCall.value
+  ? selectedCallBearer.value === 'VoWiFi'
+  : nodeCheck.value?.result === 'vowifi')
 
 function networkRuntime(line: LineSummary) {
   return networkSnapshot.value?.lines.find(runtime => runtime.line_id === lineKey(line))
@@ -1726,20 +1739,22 @@ const channelBandwidthLabel = computed(() => {
                     v-model="lineLabelDraft"
                     maxlength="16"
                     autocomplete="off"
-                    :placeholder="t('device.suggested', { label: selectedLineFallback })"
+                    :placeholder="nodeLabels.labelHint"
                     :disabled="lineLabelPending || !selectedLine || !lineKey(selectedLine)"
                     aria-describedby="line-label-status"
                   />
                 </label>
-                <LineTag
-                  v-if="selectedLine"
-                  :line="{
-                    ...selectedLine,
-                    line_label: lineLabelDraft.trim(),
-                    line_color: lineColorDraft
-                  }"
-                  :fallback="selectedLineFallback"
-                />
+                <div v-if="selectedLine" class="line-label-form__preview">
+                  <span>{{ nodeLabels.labelPreview }}</span>
+                  <LineTag
+                    :line="{
+                      ...selectedLine,
+                      line_label: lineLabelDraft.trim(),
+                      line_color: lineColorDraft
+                    }"
+                    :fallback="selectedLineFallback"
+                  />
+                </div>
               </div>
               <div class="line-label-form__controls">
                 <fieldset
@@ -2442,20 +2457,6 @@ const channelBandwidthLabel = computed(() => {
             </LoadingSkeletonBoundary>
           </section>
 
-          <section v-if="sessionState.role === 'admin' && selectedLine?.iccid" class="configuration-section">
-            <header><Phone :size="18" /><h4>{{ numberCopy.title }}</h4></header>
-            <p class="homesim-sim-notice">{{ numberCopy.hint }}</p>
-            <form class="sim-form" @submit.prevent="applyOwnNumber">
-              <label class="field"><span>{{ numberCopy.title }}</span>
-                <input v-model="ownNumberDraft" type="tel" maxlength="64" autocomplete="tel" :disabled="ownNumberSaving" />
-              </label>
-              <p v-if="ownNumberError" class="inline-error sim-form__operation" role="alert">{{ ownNumberError }}</p>
-              <div class="line-label-form__actions sim-form__apply">
-                <button type="submit" class="primary-action" :disabled="ownNumberSaving"><Save :size="16" />{{ numberCopy.save }}</button>
-                <button type="button" class="secondary-action" :disabled="ownNumberSaving" @click="ownNumberDraft = ''">{{ numberCopy.clear }}</button>
-              </div>
-            </form>
-          </section>
           <section class="configuration-section">
             <header><ShieldAlert :size="18" /><h4>PIN</h4></header>
             <p class="homesim-sim-notice">{{ t('homesim.simNotice') }}</p>
@@ -2599,22 +2600,26 @@ const channelBandwidthLabel = computed(() => {
               </div>
               <div
                 class="voice-status"
-                :class="{ 'is-available': selectedLineVoLTEAvailable }"
+                :class="{ 'is-available': voiceConfirmed, 'is-pending': !voiceConfirmed }"
               >
                 <RadioTower :size="18" />
                 <span>
                   <strong>{{ selectedVoiceModeTitle }}</strong>
                   <small>{{ selectedVoiceModeLabel }}</small>
+                  <small v-if="nodeCheck && !selectedLineCall" :title="nodeLabels.imsSource">
+                    {{ new Date(nodeCheck.checked_at).toLocaleString(locale) }}
+                  </small>
                 </span>
               </div>
               <div
                 class="voice-status"
-                :class="{ 'is-available': hardware.capabilities.vowifi.readable }"
+                :class="{ 'is-available': wifiConfirmed, 'is-pending': !wifiConfirmed }"
               >
                 <Network :size="18" />
                 <span>
                   <strong>VoWiFi</strong>
-                  <small>{{ capabilityStatus(hardware.capabilities.vowifi, 'vowifi') }}</small>
+                  <small>{{ wifiConfirmed ? (selectedLineCall ? t('device.currentCallBearer') : nodeLabels.imsCheck)
+                    : isRemoteNode ? nodeLabels.voWifiUnknown : capabilityStatus(hardware.capabilities.vowifi, 'vowifi') }}</small>
                 </span>
               </div>
             </div>
@@ -2798,6 +2803,20 @@ const channelBandwidthLabel = computed(() => {
             <pre v-if="ussdResult">{{ ussdResult }}</pre>
           </section>
         </template>
+          <section v-if="activeTab === 'sim' && sessionState.role === 'admin' && selectedLine?.iccid" class="configuration-section">
+            <header><Phone :size="18" /><h4>{{ numberCopy.title }}</h4></header>
+            <p class="homesim-sim-notice">{{ numberCopy.hint }}</p>
+            <form class="sim-form" @submit.prevent="applyOwnNumber">
+              <label class="field"><span>{{ numberCopy.title }}</span>
+                <input v-model="ownNumberDraft" type="tel" maxlength="64" autocomplete="tel" :disabled="ownNumberSaving" />
+              </label>
+              <p v-if="ownNumberError" class="inline-error sim-form__operation" role="alert">{{ ownNumberError }}</p>
+              <div class="line-label-form__actions sim-form__apply">
+                <button type="submit" class="primary-action" :disabled="ownNumberSaving"><Save :size="16" />{{ numberCopy.save }}</button>
+                <button type="button" class="secondary-action" :disabled="ownNumberSaving" @click="ownNumberDraft = ''">{{ numberCopy.clear }}</button>
+              </div>
+            </form>
+          </section>
         </div>
       </LoadingSkeletonBoundary>
       </template>
@@ -2995,6 +3014,7 @@ const channelBandwidthLabel = computed(() => {
 
 .selected-module-context__name {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 8px;
@@ -3002,10 +3022,10 @@ const channelBandwidthLabel = computed(() => {
 
 .selected-module-context__name > strong {
   min-width: 0;
-  overflow: hidden;
+  max-width: calc(100% - 38px);
   font-size: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .selected-module-context__default {
@@ -3133,19 +3153,22 @@ const channelBandwidthLabel = computed(() => {
 }
 
 .line-label-form__name {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   min-width: 0;
-  align-items: flex-end;
-  gap: 10px;
-  flex-wrap: wrap;
+  align-items: start;
+  gap: 14px;
 }
 
-.line-label-form__name > label {
+.line-label-form__name > label,
+.line-label-form__preview {
   display: grid;
-  width: min(100%, 240px);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 
+.line-label-form__preview > span:first-child,
 .line-label-form__name > label > span,
 .line-color-picker legend {
   color: var(--muted);
@@ -3166,6 +3189,7 @@ const channelBandwidthLabel = computed(() => {
 }
 
 .line-color-picker {
+  width: min(282px, 100%);
   min-width: 0;
   padding: 0;
   margin: 0;
@@ -3179,7 +3203,8 @@ const channelBandwidthLabel = computed(() => {
 
 .line-color-picker__options {
   display: grid;
-  grid-template-columns: repeat(8, 30px);
+  grid-template-columns: repeat(auto-fit, 30px);
+  width: min(282px, 100%);
   gap: 7px 6px;
 }
 
@@ -3240,12 +3265,17 @@ const channelBandwidthLabel = computed(() => {
   width: auto;
 }
 
-.line-label-form__name > :deep(.line-tag) {
-  height: 34px;
-  max-width: 160px;
-  padding: 0 10px;
+.line-label-form__preview > :deep(.line-tag),
+.selected-module-context__name > :deep(.line-tag) {
+  display: block;
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 7px 10px;
   font-size: 13px;
-  line-height: 32px;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-sm);
 }
 
@@ -4175,7 +4205,10 @@ const channelBandwidthLabel = computed(() => {
 
 .voice-status {
   justify-content: flex-start;
-  padding: 0 12px;
+  padding: 8px 12px;
+  min-width: 0;
+  height: auto;
+  overflow-wrap: anywhere;
   color: var(--danger);
   background: var(--surface-subtle);
   border: 1px solid var(--border);

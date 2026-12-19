@@ -712,9 +712,8 @@ onBeforeUnmount(() => {
 
 .line-selector__option-copy strong,
 .line-selector__option-copy small > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .line-selector__option-copy strong {

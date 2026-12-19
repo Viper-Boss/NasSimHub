@@ -34,15 +34,16 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Address         string            `json:"address"`
-		Username        string            `json:"username"`
-		Password        string            `json:"password"`
-		Policy          *rustsimbt.Policy `json:"policy"`
-		Action          string            `json:"action"`
-		ID              string            `json:"id"`
-		Code            string            `json:"code"`
-		Paths           rustsimbt.Paths   `json:"paths"`
-		ImportBluetooth bool              `json:"import_bluetooth"`
+		Address         string                `json:"address"`
+		Username        string                `json:"username"`
+		Password        string                `json:"password"`
+		Policy          *rustsimbt.Policy     `json:"policy"`
+		Action          string                `json:"action"`
+		ID              string                `json:"id"`
+		Code            string                `json:"code"`
+		Paths           rustsimbt.Paths       `json:"paths"`
+		ImportBluetooth bool                  `json:"import_bluetooth"`
+		VoiceCheck      *rustsimbt.VoiceCheck `json:"voice_check"`
 	}
 	if !decodeJSONBodyWithLimit(w, r, &in, 4096) {
 		return
@@ -50,6 +51,12 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "voice_check":
+		if !secureManagementRequest(r) || in.VoiceCheck == nil || api.rustTransport.RecordVoiceCheck(in.ID, *in.VoiceCheck) != nil {
+			writeError(w, 409, "rsh_voice_check", "Voice sample not accepted", "")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"saved": true})
 	case "list":
 		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List()})
 	case "discover":

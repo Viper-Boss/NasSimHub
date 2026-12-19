@@ -7,7 +7,22 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestVoiceCheckRequiresMatchingSIMAndRecentObservation(t *testing.T) {
+	now := time.Now()
+	v := &VoiceCheck{Epoch: 3}
+	v.CheckedAt = now
+	v.Result = "volte"
+	if v.forLine(3, now) == nil || v.forLine(4, now) != nil || v.forLine(3, now.Add(-time.Second)) != nil || v.forLine(3, now.Add(25*time.Hour)) != nil {
+		t.Fatal("voice check leaked across time or SIM change")
+	}
+	v.Result = "LTE"
+	if v.forLine(3, now) != nil {
+		t.Fatal("LTE alone cannot confirm voice")
+	}
+}
 
 func TestIndependentNodePolicy(t *testing.T) {
 	f := &Fleet{peers: make(map[string]*managedPeer)}

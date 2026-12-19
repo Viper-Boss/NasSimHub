@@ -30,7 +30,7 @@ test('module voice settings separate the user policy from an observed bearer', a
   )
   assert.match(
     source,
-    /return selectedLineVoLTEEnabled\.value \? t\('device\.voltePreferred'\) : 'GSM'/
+    /return selectedLineVoLTEEnabled\.value \? t\('device\.voltePreferred'\) : t\('device\.notReported'\)/
   )
   assert.match(
     source,
@@ -38,10 +38,13 @@ test('module voice settings separate the user policy from an observed bearer', a
   )
   assert.match(
     source,
-    /:class="\{ 'is-available': selectedLineVoLTEAvailable \}"/
+    /:class="\{ 'is-available': voiceConfirmed, 'is-pending': !voiceConfirmed \}"/
   )
   const voiceModeStart = source.indexOf('const selectedVoiceModeLabel = computed')
   const voiceModeEnd = source.indexOf('\n})', voiceModeStart)
+  assert.match(source, /if \(selectedLineCall.value\) return t\('device.notReported'\)/)
+  assert.match(source, /nodeCheck.value\?\.result === 'volte'/)
+  assert.doesNotMatch(source, /: 'GSM'/)
   assert.ok(voiceModeStart >= 0 && voiceModeEnd > voiceModeStart)
   assert.doesNotMatch(source.slice(voiceModeStart, voiceModeEnd), /policy_known/)
   const policyStart = source.indexOf('const selectedLineVoLTEEnabled = computed')
