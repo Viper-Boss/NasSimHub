@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useCommunicationLabels } from '../components/workspace/communicationLabels'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  CalendarClock,
   LoaderCircle,
   Mail,
   MailOpen,
@@ -38,6 +40,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import ConversationSkeleton from '../components/skeletons/ConversationSkeleton.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
+import CommunicationStart from '../components/workspace/CommunicationStart.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -45,6 +48,7 @@ import WorkspaceDetailHeader from '../components/workspace/WorkspaceDetailHeader
 import WorkspaceDetailPane from '../components/workspace/WorkspaceDetailPane.vue'
 import WorkspaceListHeader from '../components/workspace/WorkspaceListHeader.vue'
 import WorkspaceMasterDetail from '../components/workspace/WorkspaceMasterDetail.vue'
+import LineTag from '../components/LineTag.vue'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { useDurablePageRefresh } from '../composables/useDurablePageRefresh'
 import { useListArrivals } from '../composables/useListArrivals'
@@ -55,9 +59,15 @@ import {
   messageThreadKeyFromReference,
   messageThreadRoute
 } from '../router/messageRoute'
+import SmsScheduleDialog from '../components/workspace/SmsScheduleDialog.vue'
+import type { ScheduledSMSDraft } from '../api/scheduledSMS'
+import { homeTime } from '../components/workspace/communicationTime'
+import { sessionReplies, composeDestinations } from './messages/sessionDrafts'
+import { useReplyDrafts } from './messages/replyDrafts'
+import { showError, showSuccess } from '../state/feedback'
 import { requestConfirmation } from '../state/confirmation'
 import { openDialer } from '../state/ui'
-import { phoneDestination } from '../utils/format'
+import { formatRelativeDate, phoneDestination } from '../utils/format'
 import {
   isContactPhoneCandidate,
   isOneWayMessageSender
@@ -82,6 +92,7 @@ import {
   markThreadRead,
   markThreadsRead,
   markThreadsUnread,
+  messageResources,
   messagesFor,
   messagePaginationFor,
   recentIncomingMessageIDs,
@@ -114,6 +125,7 @@ import {
 
 type MessageReadFilter = 'all' | 'unread' | 'read'
 
+const copy = useCommunicationLabels()
 const props = withDefaults(
   defineProps<{
     embeddedCompose?: boolean
@@ -140,8 +152,11 @@ const router = useRouter()
 const i18n = useI18n()
 const { t } = i18n
 const search = ref('')
+const lineFilterKey = ref('all')
 const signatureFilter = ref('')
-const senderGroups = computed(() => signatureGroups(threadsResource.data))
+const senderGroups = computed(() => signatureGroups(
+  threadsResource.data.filter(thread => lineFilterKey.value === 'all' || thread.line_id === lineFilterKey.value)
+))
 const messageFilter = ref<MessageReadFilter>(
   props.embeddedThreadKey || props.embeddedCompose
     ? 'all'
@@ -158,8 +173,7 @@ const newRecipientName = ref(props.initialRecipientName)
 const selectedLineKey = ref('')
 const selectedRecipientPreferredLineID = ref('')
 const composeContextLineKey = ref(props.contextLineKey)
-const lineFilterKey = ref('all')
-const draft = ref('')
+const restoredLine = ref('')
 const sending = ref(false)
 // The guard's copy loads with this view rather than with the app, and is
 // flushed synchronously so the first render has it rather than briefly
@@ -216,6 +230,14 @@ const selectedKey = computed(() =>
   props.embeddedThreadKey ||
   messageThreadKeyFromReference(route.params.threadRef)
 )
+const composeSlot = computed(() => 'compose:' + String(route.query.compose || ''))
+const { draft, discard, snapshot, replies } = useReplyDrafts(
+  selectedKey, composingNew, embedded.value ? undefined : sessionReplies,
+  embedded.value ? undefined : composeSlot
+)
+const scheduler = ref<{ message?: ScheduledSMSDraft; booked?: () => void } | null>(null)
+let disposed = false
+let composerGeneration = 0
 const selectedThread = computed(() =>
   threadsResource.data.find(thread => thread.key === selectedKey.value)
 )
@@ -225,6 +247,24 @@ const currentMessages = computed(() =>
 const currentMessagePagination = computed(() =>
   selectedThread.value ? messagePaginationFor(selectedThread.value.key) : null
 )
+const focusID = computed(() => !embedded.value && typeof route.query.focus === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(route.query.focus) ? route.query.focus : '')
+const locating = ref(false)
+const focusMissing = ref(false)
+// LoadingSkeletonBoundary may keep the conversation off the DOM after the
+// request finishes. Center the target when its actual row is mounted.
+const vSearchTarget = {
+  mounted(row: HTMLElement) {
+    if (!row.classList.contains('is-search-match')) return
+    void nextTick(() => {
+      const viewport = messagesViewport.value
+      if (!viewport?.contains(row) || !row.classList.contains('is-search-match')) return
+      focusMissing.value = false
+      viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top -
+        (viewport.clientHeight - row.offsetHeight) / 2
+      updateMessageViewportPosition()
+    })
+  }
+}
 const selectedReadError = computed(() =>
   selectedThread.value ? threadReadErrors[selectedThread.value.key] || '' : ''
 )
@@ -259,6 +299,15 @@ const messageFilters = computed<Array<{ value: MessageReadFilter; label: string 
   { value: 'unread', label: t('messages.unread') },
   { value: 'read', label: t('messages.read') }
 ])
+const signatureKeys = computed(() => {
+  const group = senderGroups.value.find(item => item.source === signatureFilter.value)
+  return group ? new Set(group.keys) : undefined
+})
+watch(senderGroups, groups => {
+  if (threadsResource.status === 'ready' && !groups.some(item => item.source === signatureFilter.value)) {
+    signatureFilter.value = ''
+  }
+})
 const filteredThreads = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   const digits = query.replace(/\D/g, '')
@@ -267,7 +316,7 @@ const filteredThreads = computed(() => {
       ? undefined
       : lines.value.find(line => lineKey(line) === lineFilterKey.value)
   return threadsResource.data.filter(thread => {
-    if (signatureFilter.value && !senderGroups.value.find(group => group.source === signatureFilter.value)?.keys.includes(thread.key)) return false
+    if (signatureKeys.value && !signatureKeys.value.has(thread.key)) return false
     if (filteredLine && !threadUsesLine(thread, filteredLine)) return false
     if (favoriteOnly.value && !thread.favorite) return false
     if (
@@ -278,9 +327,12 @@ const filteredThreads = computed(() => {
     if (messageFilter.value === 'read' && threadIsUnread(thread)) return false
     if (!query) return true
     return (
-      (thread.contact_name || '').toLocaleLowerCase().includes(query) ||
+      displayNameForThread(thread).toLocaleLowerCase().includes(query) ||
+      thread.peer.toLocaleLowerCase().includes(query) ||
       (digits.length > 0 && thread.peer.replace(/\D/g, '').includes(digits)) ||
-      (thread.last_content || '').toLocaleLowerCase().includes(query)
+      (thread.last_content || '').toLocaleLowerCase().includes(query) ||
+      (replies.get(thread.key) || '').toLocaleLowerCase().includes(query) ||
+      messageResources[thread.key]?.data.some(message => message.content.toLocaleLowerCase().includes(query))
     )
   })
 })
@@ -298,7 +350,7 @@ const activeRecipientIsContactable = computed(() =>
   isContactPhoneCandidate(activeRecipient.value)
 )
 const selectedThreadIsOneWay = computed(() =>
-  Boolean(selectedThread.value && isOneWayMessageSender(selectedThread.value.peer))
+  Boolean(!composingNew.value && selectedThread.value && isOneWayMessageSender(selectedThread.value.peer))
 )
 const activeContact = computed(() =>
   activeRecipientIsContactable.value ? contactForNumber(activeRecipient.value) : undefined
@@ -312,6 +364,7 @@ const offlineSendingLine = computed(() =>
 )
 const sendDisabledReason = computed(() => {
   if (messageWriteUnavailable.value) return messageWriteUnavailable.value
+  if (composingNew.value && restoredLine.value && selectedLineKey.value !== restoredLine.value) return copy.value.otherLine
   if (selectedThreadIsOneWay.value) return t('messages.senderDoesNotAcceptReplies')
   if (!activeRecipient.value) return t('messages.selectRecipient')
   if (offlineSendingLine.value) return t('lines.deviceOfflineNoSwitch')
@@ -320,6 +373,7 @@ const sendDisabledReason = computed(() => {
     return t('messages.lineUnsupported')
   }
   if (!draft.value.trim()) return t('messages.enterMessage')
+  if ([...draft.value.trim()].length > 1600) return copy.value.limit
   return ''
 })
 
@@ -394,6 +448,8 @@ function displayNameForThread(thread: MessageThread): string {
 }
 
 function threadDisplayNumber(thread: MessageThread): string {
+  // Chinese service senders such as 106… are not Beijing landlines.
+  if (/^106\d{3,}$/.test(thread.peer) && lineForThread(thread)?.home_country_iso === 'CN') return thread.peer
   return displayPhoneNumber(thread.peer, thread.line_id)
 }
 
@@ -445,9 +501,16 @@ watch(
 )
 
 watch(
-  () => [route.params.threadRef, route.query.compose] as const,
+  [() => route.params.threadRef, () => route.query.compose],
   ([, compose]) => {
     if (embedded.value) return
+    // Filter changes also replace route.query but must leave the recipient intact.
+    composerGeneration++
+    scheduler.value = null
+    locating.value = false
+    focusMissing.value = false
+    sendError.value = ''
+    smsGuardBlocked.value = false
     const hasCompose = Object.prototype.hasOwnProperty.call(
       route.query,
       'compose'
@@ -457,14 +520,14 @@ watch(
       : undefined
     if (context) {
       composingNew.value = true
-      newRecipient.value = context.recipient
-      newRecipientName.value = context.name
+      const saved = replies.has(composeSlot.value) ? composeDestinations.get(composeSlot.value) : undefined
+      newRecipient.value = saved?.recipient ?? context.recipient
+      newRecipientName.value = newRecipient.value === context.recipient ? context.name : ''
       selectedRecipientPreferredLineID.value = ''
-      composeContextLineKey.value = context.lineKey
+      restoredLine.value = saved?.line || ''
+      composeContextLineKey.value = restoredLine.value || context.lineKey
       lineSelectionOverridden = false
       syncComposeLine(true)
-      sendError.value = ''
-  smsGuardBlocked.value = false
       return
     }
     composingNew.value = false
@@ -493,23 +556,18 @@ watch([messageFilter, favoriteOnly], () => {
   selection.clear()
 })
 
-watch([search, lineFilterKey], () => selection.clear())
+watch([search, lineFilterKey, signatureFilter], () => selection.clear())
 
 watch(filteredThreads, threads => selection.reconcile(threads))
 
 watch(
-  () =>
-    [
-      selectedKey.value,
-      selectedThread.value?.key || '',
-      composingNew.value
-    ] as const,
+  [selectedKey, () => selectedThread.value?.key || '', composingNew],
   () => {
     if (composingNew.value || !selectedKey.value) return
     const thread = selectedThread.value
     if (thread) {
       void openThread(thread)
-    } else if (threadsPagination.hasMore && !threadsPagination.loadingMore) {
+    } else if (threadsPagination.hasMore && !threadsPagination.loadingMore && !threadsPagination.error) {
       void loadMoreThreads()
     }
   },
@@ -524,6 +582,7 @@ watch(
       !selectedKey.value ||
       selectedThread.value ||
       !threadsPagination.hasMore ||
+      threadsPagination.error ||
       threadsPagination.loadingMore
     ) return
     void loadMoreThreads()
@@ -536,7 +595,7 @@ watch(
   (messages, previousMessages) => {
     if (!messages || messages === previousMessages) return
     const followLatest =
-      viewportAtBottom.value && messageDocumentIsReadable()
+      !locating.value && viewportAtBottom.value && messageDocumentIsReadable()
     void reconcileRenderedMessages(followLatest)
   }
 )
@@ -581,9 +640,29 @@ async function openThread(thread: MessageThread): Promise<void> {
   // A cached conversation is only a rendering optimization. Reopening a
   // thread always reads the database so hidden caches never need invalidation
   // state of their own.
+  const requested = focusID.value
+  locating.value = Boolean(requested)
+  focusMissing.value = false
   const messages = await loadMessages(thread, true)
-  if (!messages || composingNew.value || selectedKey.value !== thread.key) return
-
+  if (disposed || composingNew.value || selectedKey.value !== thread.key) return
+  if (!messages) { locating.value = false; return }
+  if (requested) {
+    const cursors = new Set<string>()
+    const page = messagePaginationFor(thread.key)
+    while (!currentMessages.value?.data.some(message => message.id === requested) &&
+      page.hasMore && !page.error && !page.loadingMore && page.nextCursor &&
+      !cursors.has(page.nextCursor) && cursors.size < 200) {
+      cursors.add(page.nextCursor)
+      if (!await loadMoreMessages(thread)) break
+      if (disposed || selectedKey.value !== thread.key || requested !== focusID.value) return
+    }
+    await nextTick()
+    if (disposed || selectedKey.value !== thread.key || requested !== focusID.value) return
+    focusMissing.value = !currentMessages.value?.data.some(message => message.id === requested)
+    locating.value = false
+    updateMessageViewportPosition()
+    return
+  }
   await nextTick()
   scrollMessageViewportToEnd()
   updateMessageViewportPosition()
@@ -593,7 +672,7 @@ async function openThread(thread: MessageThread): Promise<void> {
 async function acknowledgeSelectedThreadRead(retry = false): Promise<void> {
   const current = selectedThread.value
   if (
-    !current ||
+    !current || locating.value || focusMissing.value ||
     (!retry && Boolean(threadReadErrors[current.key])) ||
     !canAcknowledgeMessageThread({
       selected: selectedKey.value === current.key,
@@ -615,6 +694,7 @@ function onMessagesScroll(): void {
 }
 
 async function loadOlderMessages(): Promise<void> {
+  if (locating.value) return
   const thread = selectedThread.value
   const viewport = messagesViewport.value
   if (!thread || !viewport) return
@@ -670,12 +750,21 @@ function retryThreadRead(): void {
 
 function chooseThread(key: string): void {
   manuallyUnreadThreadKeys.value.delete(key)
-  composingNew.value = false
   composeReturnThreadKey = ''
-  draft.value = ''
-  sendError.value = ''
-  smsGuardBlocked.value = false
+  if (!composingNew.value && selectedKey.value === key) {
+    void acknowledgeSelectedThreadRead(true)
+    return
+  }
   void router.push(messageThreadRoute(key, messageFilterQuery()))
+}
+
+async function refreshAfterCodeDeletion(threadKeys: string[]): Promise<void> {
+  if (!threadKeys.length) return
+  for (const key of threadKeys) delete messageResources[key]
+  await loadThreads(true)
+  if (composingNew.value || !threadKeys.includes(selectedKey.value)) return
+  if (selectedThread.value) await loadMessages(selectedThread.value, true)
+  else await router.replace({ name: 'messages', query: messageFilterQuery() })
 }
 
 async function removeThread(thread: MessageThread): Promise<void> {
@@ -692,6 +781,7 @@ async function removeThread(thread: MessageThread): Promise<void> {
   threadDeleteError.value = ''
   try {
     await deleteMessageThread(thread)
+    discard(thread.key)
     if (selectedKey.value === thread.key) {
       if (embedded.value) emit('close')
       else await router.replace({ name: 'messages', query: messageFilterQuery() })
@@ -778,6 +868,7 @@ async function batchDelete(): Promise<void> {
   try {
     const deletedKeys = new Set(threads.map(thread => thread.key))
     await deleteMessageThreads(threads)
+    deletedKeys.forEach(discard)
     if (deletedKeys.has(selectedKey.value)) {
       await router.replace({ name: 'messages', query: messageFilterQuery() })
     }
@@ -799,18 +890,8 @@ function onSelectionKeydown(event: KeyboardEvent): void {
 }
 
 function startMessage(): void {
-  if (messageWriteUnavailable.value) return
+  if (messageWriteUnavailable.value || composingNew.value) return
   composeReturnThreadKey = selectedThread.value?.key || ''
-  composingNew.value = true
-  newRecipient.value = ''
-  newRecipientName.value = ''
-  selectedRecipientPreferredLineID.value = ''
-  composeContextLineKey.value = ''
-  lineSelectionOverridden = false
-  syncComposeLine(true)
-  draft.value = ''
-  sendError.value = ''
-  smsGuardBlocked.value = false
   void router.push(
     messageComposeRoute(
       { recipient: '', name: '', lineKey: '' },
@@ -839,11 +920,10 @@ function backToList(): void {
   if (embedded.value) {
     draft.value = ''
     sendError.value = ''
-  smsGuardBlocked.value = false
+    smsGuardBlocked.value = false
     emit('close')
     return
   }
-  composingNew.value = false
   const destination = messageReturnRoute(composeReturnThreadKey)
   composeReturnThreadKey = ''
   void router.push({ ...destination, query: messageFilterQuery() })
@@ -858,13 +938,35 @@ function changeSendingLine(): void {
   if (composingNew.value) lineSelectionOverridden = true
   // Choosing a sending line chooses THE line: the top bar and the dialer read
   // the same selection.
-  if (composingNew.value) selectLine(selectedLineKey.value)
+  if (composingNew.value) {
+    restoredLine.value = ''
+    composeContextLineKey.value = selectedLineKey.value
+    selectLine(selectedLineKey.value)
+  }
   sendError.value = ''
   smsGuardBlocked.value = false
 }
 
+function openSchedule(): void {
+  if (sendDisabledReason.value || sending.value) return
+  const outgoing = snapshot()
+  const message = { to: activeRecipient.value, line_id: activeLineID.value, content: draft.value.trim() }
+  scheduler.value = {
+    message,
+    booked: () => {
+      if (outgoing.unchanged() && message.to === activeRecipient.value && message.line_id === activeLineID.value) draft.value = ''
+    }
+  }
+}
+
 async function submit(): Promise<void> {
   if (sendDisabledReason.value || sending.value) return
+  const outgoing = snapshot()
+  const generation = composerGeneration
+  const recipient = activeRecipient.value
+  const lineID = activeLineID.value
+  const ownsDraft = () => !disposed && generation === composerGeneration &&
+    activeRecipient.value === recipient && activeLineID.value === lineID && outgoing.unchanged()
   sending.value = true
   sendError.value = ''
   smsGuardBlocked.value = false
@@ -876,21 +978,32 @@ async function submit(): Promise<void> {
       to: activeRecipient.value,
       content: draft.value.trim()
     })
+    // Late responses must not wipe new text or navigate out of another thread.
+    const current = ownsDraft()
+    outgoing.clearReply()
+    if (!current) {
+      if (!disposed) showSuccess(t('messages.sent'))
+      return
+    }
     draft.value = ''
     const sentThread = result.thread
     if (props.embeddedCompose) {
       emit('sent', sentThread?.key)
       return
     }
+    if (!sentThread && composingNew.value) showSuccess(t('messages.sent'))
     if (sentThread && (composingNew.value || sentThread.key !== replyKey)) {
-      composingNew.value = false
       await router.replace(
         messageThreadRoute(sentThread.key, messageFilterQuery())
       )
-      await loadMessages(sentThread)
+      if (disposed || selectedKey.value !== sentThread.key) return
     }
     scrollToEnd()
   } catch (error) {
+    if (!ownsDraft()) {
+      if (!disposed) showError(t('messages.sendFailed'))
+      return
+    }
     if (error instanceof ApiError && error.code === 'fraud_guard') {
       // The notice replaces the raw error rather than joining it: the server
       // answers in English for logs and other clients, and showing both would
@@ -972,8 +1085,17 @@ onMounted(() => {
 watch(draft, () => {
   void nextTick(resizeComposer)
 })
+watch([draft, newRecipient, selectedLineKey, composingNew], ([text, recipient, line, composing]) => {
+  if (!composing || embedded.value) return
+  if (text) composeDestinations.set(composeSlot.value, { recipient, line: restoredLine.value || line })
+  else {
+    restoredLine.value = ''
+    composeDestinations.delete(composeSlot.value)
+  }
+})
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('keydown', onSelectionKeydown)
   window.removeEventListener('focus', onMessageWindowFocus)
   document.removeEventListener(
@@ -990,18 +1112,31 @@ onBeforeUnmount(() => {
     :embedded="embedded"
     :batch-selecting="selecting"
   >
+    <template #before-list>
+      <div v-show="!selecting" class="message-codes-pane">
+        <SmsCodeShelf
+          v-if="threadsResource.status === 'ready'"
+          :threads="threadsResource.data"
+          :line-filter="lineFilterKey"
+          :selected-key="composingNew ? '' : selectedKey"
+          @select="chooseThread"
+          @deleted="refreshAfterCodeDeletion"
+        >
+          <template #actions><SimOverviewButton /></template>
+        </SmsCodeShelf>
+      </div>
+    </template>
     <template #list>
       <WorkspaceListHeader
         :title="t('shell.messages')"
         compact-mode="floating-action"
         :count="
           !initialLoading && threadsResource.status === 'ready'
-            ? threadsResource.data.length
+            ? filteredThreads.length
             : undefined
         "
       >
         <template #actions>
-          <SimOverviewButton />
           <button
             class="pane-create-button mobile-list-fab"
             type="button"
@@ -1040,6 +1175,11 @@ onBeforeUnmount(() => {
             :all-description="t('messages.allLinesDescription')"
           />
         </template>
+        <template #primaryTrailing>
+          <button type="button" class="icon-button schedule-control" :title="copy.list" :aria-label="copy.list" @click="scheduler = {}">
+            <CalendarClock :size="17" />
+          </button>
+        </template>
         <template #filters>
           <div class="segmented-control" :aria-label="t('messages.filter')">
             <button
@@ -1047,6 +1187,7 @@ onBeforeUnmount(() => {
               :key="item.value"
               type="button"
               :class="{ 'is-active': messageFilter === item.value }"
+              :aria-pressed="messageFilter === item.value"
               @click="setMessageFilter(item.value)"
             >
               {{ item.label }}
@@ -1059,12 +1200,6 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
-      <SmsCodeShelf
-        v-if="threadsResource.status === 'ready' && !selecting"
-        :threads="threadsResource.data"
-        :line-filter="lineFilterKey"
-        @select="key => router.push(messageThreadRoute(key))"
-      />
       <div v-if="senderGroups.length && !selecting" class="homesim-signature-filter">
         <label><span>{{ t('homesim.signatureGroup') }}</span>
           <SelectControl v-model="signatureFilter" :label="t('homesim.signatureGroup')" :options="[{ value: '', label: t('common.all') }, ...senderGroups.map(group => ({ value: group.source, label: `${group.source} · ${group.keys.length} ${t('homesim.senderNumbers')}${group.unread ? ' · ●' : ''}` }))]" />
@@ -1114,7 +1249,7 @@ onBeforeUnmount(() => {
           <StatePanel
             state="empty"
             :title="
-              search || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
+              search || signatureFilter || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
                 ? t('messages.noMatches')
                 : t('messages.empty')
             "
@@ -1161,6 +1296,7 @@ onBeforeUnmount(() => {
             >
               <MessageThreadListItem
                 :thread="thread"
+                :has-draft="Boolean(replies.get(thread.key)?.trim())"
                 :name="displayNameForThread(thread)"
                 :peer="threadDisplayNumber(thread)"
                 :avatar="avatarForNumber(thread.peer)"
@@ -1247,6 +1383,12 @@ onBeforeUnmount(() => {
     </template>
 
     <template #detail>
+      <SmsScheduleDialog
+        v-if="scheduler"
+        :message="scheduler.message"
+        @close="scheduler = null"
+        @booked="scheduler?.booked?.()"
+      />
       <WorkspaceDetailPane
         class="conversation-pane"
         :content-key="
@@ -1359,6 +1501,7 @@ onBeforeUnmount(() => {
           class="messages-scroll"
           @scroll="onMessagesScroll"
         >
+          <p v-if="locating || focusMissing" class="focus-status" role="status">{{ locating ? copy.locating : copy.missing }}</p>
           <p v-if="selectedReadError" class="message-read-error" role="alert">
             <span>{{ selectedReadError }}</span>
             <button class="text-button" type="button" @click="retryThreadRead">
@@ -1407,10 +1550,11 @@ onBeforeUnmount(() => {
             <div
               v-for="message in currentMessages?.data || []"
               :key="message.id"
+              v-search-target
               class="message-row"
               :class="[
                 `message-row--${message.direction}`,
-                { 'is-arriving': recentIncomingMessageIDs[message.id] }
+                { 'is-arriving': recentIncomingMessageIDs[message.id], 'is-search-match': focusID === message.id }
               ]"
             >
               <div class="message-bubble">
@@ -1421,6 +1565,7 @@ onBeforeUnmount(() => {
                 </div>
                 <span>
                   {{ groupedPhone(message.peer) }} · <time :datetime="message.timestamp">{{ messageTime(message.timestamp) }}</time>
+                  <template v-if="homeTime(message.timestamp, copy.beijing)"> · {{ homeTime(message.timestamp, copy.beijing) }}</template>
                   <template
                     v-if="
                       message.direction === 'outgoing' &&
@@ -1455,21 +1600,31 @@ onBeforeUnmount(() => {
               ref="composerInput"
               v-model="draft"
               rows="1"
+              :aria-label="t('messages.enterMessage')"
               :placeholder="t('messages.enterMessage')"
               :disabled="Boolean(messageWriteUnavailable)"
               @input="resizeComposer"
               @keydown="handleComposerKeydown"
             />
+            <button type="button" class="icon-button schedule-control" :disabled="Boolean(sendDisabledReason) || sending"
+              :title="sendDisabledReason || copy.schedule" :aria-label="copy.schedule" @click="openSchedule">
+              <CalendarClock :size="19" />
+            </button>
             <button
               class="send-button"
               type="button"
               :disabled="Boolean(sendDisabledReason) || sending"
+              :aria-label="t('messages.send')"
               :title="sendDisabledReason || t('messages.send')"
               @click="submit"
             >
               <LoaderCircle v-if="sending" class="spin" :size="19" />
               <Send v-else :size="19" />
             </button>
+          </div>
+          <div v-if="draft.trim() && !embedded" class="draft-status">
+            <span>{{ copy.draftHint }} · {{ [...draft.trim()].length }} / 1600</span>
+            <button class="text-button" type="button" :disabled="sending" @click="draft = ''">{{ copy.clearDraft }}</button>
           </div>
           <p v-if="messageWriteUnavailable" class="unavailable-note">
             {{ messageWriteUnavailable }}
@@ -1483,7 +1638,8 @@ onBeforeUnmount(() => {
               {{ t('homesim.fraudGuard.ack') }}
             </button>
           </div>
-          <p v-else-if="sendError" class="field-error">{{ sendError }}</p>
+          <p v-else-if="sendError" class="field-error" role="alert">{{ sendError }}</p>
+          <p v-else-if="sendDisabledReason && (offlineSendingLine || draft.trim())" class="unavailable-note" role="status">{{ sendDisabledReason }}</p>
         </footer>
         <footer v-else class="message-composer message-composer--readonly">
           <p class="unavailable-note">{{ t('messages.senderDoesNotAcceptReplies') }}</p>
@@ -1494,19 +1650,129 @@ onBeforeUnmount(() => {
             <template #skeleton>
               <ConversationSkeleton :label="t('messages.loading')" framed />
             </template>
-            <StatePanel
-              state="empty"
-              :title="t('messages.selectConversation')"
-              :detail="t('messages.detailPlaceholder')"
-            />
+            <CommunicationStart :title="t('messages.selectConversation')"
+              :stats="threadsResource.status === 'ready' && !threadsPagination.hasMore ? [
+                { label: t('shell.messages'), value: filteredThreads.length },
+                { label: t('messages.unread'), value: filteredThreads.filter(thread => threadIsUnread(thread)).length },
+                { label: t('common.favorite'), value: filteredThreads.filter(thread => thread.favorite).length }
+              ] : undefined">
+              <template #icon><MessageSquarePlus :size="29" /></template>
+              <button type="button" class="primary-button" :title="messageWriteUnavailable || t('dashboard.newMessage')" :disabled="Boolean(messageWriteUnavailable)" @click="startMessage">
+                <MessageSquarePlus :size="17" />{{ t('dashboard.newMessage') }}
+              </button>
+              <RouterLink to="/communication/forwarding" class="secondary-button">
+                <Send :size="16" />{{ t('homesim.forwarder.title') }}
+              </RouterLink>
+            </CommunicationStart>
           </LoadingSkeletonBoundary>
         </template>
       </WorkspaceDetailPane>
+      <aside
+        v-if="!embedded && selectedThread && !composingNew"
+        class="thread-context"
+        aria-labelledby="thread-context-title"
+      >
+        <h2 id="thread-context-title">{{ t('workspaceRedesign.conversationInfo') }}</h2>
+        <dl v-if="selectedThread && !composingNew">
+          <div><dt>{{ t('shell.contacts') }}</dt><dd>{{ displayNameForThread(selectedThread) }}</dd></div>
+          <div>
+            <dt>{{ t('lines.line') }}</dt>
+            <dd><LineTag :line="lineTagLine(lineForThread(selectedThread), selectedThread.line_id)" :fallback="threadLineFallback(selectedThread)" /></dd>
+          </div>
+          <div>
+            <dt>{{ t('workspaceRedesign.lastMessage') }}</dt>
+            <dd><time :datetime="selectedThread.last_timestamp">{{ formatRelativeDate(selectedThread.last_timestamp) }}</time></dd>
+          </div>
+        </dl>
+        <RouterLink v-if="selectedThread && !composingNew && activeContact" class="secondary-button" :to="{ name: 'contacts', params: { contactId: activeContact.id } }">
+          {{ t('shell.contacts') }}
+        </RouterLink>
+      </aside>
     </template>
   </WorkspaceMasterDetail>
 </template>
 
 <style scoped>
+.message-row.is-search-match .message-bubble { outline: 2px solid var(--accent); outline-offset: 3px; }
+.focus-status { text-align: center; color: var(--muted); font-size: .82rem; }
+.schedule-control { flex: 0 0 36px; width: 36px; height: 36px; border-radius: var(--radius-control); }
+.composer-row .schedule-control { align-self: center; color: var(--accent-strong); background: var(--accent-soft); }
+.composer-row textarea { min-width: 0; }
+.draft-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: .76rem; color: var(--muted); }
+.draft-status .text-button { font-size: inherit; padding: 3px 0; }
+@media (max-width: 560px) {
+  .messages-workspace .message-composer { padding: 10px; }
+  .messages-workspace .composer-row { gap: 6px; }
+}
+:global(.route-view:has(> .messages-workspace)) {
+  container: messages / inline-size;
+}
+
+.messages-workspace:not(.is-embedded) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.message-codes-pane {
+  display: flex;
+  grid-area: 1 / 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.message-codes-pane:empty { display: none; }
+.messages-workspace > :deep(.list-pane) { grid-area: 2 / 1; }
+.messages-workspace:not(.is-embedded) > .conversation-pane { grid-area: 1 / 2 / span 2; }
+.homesim-signature-filter { padding: 6px 12px; }
+.homesim-signature-filter label > span { flex-shrink: 0; font-size: .8rem; color: var(--muted); }
+.message-row--outgoing .message-bubble > span { color: inherit; opacity: .92; }
+
+.homesim-signature-filter label > :deep(.select-control) { min-width: 0; }
+.thread-context { display: none; }
+
+
+@container messages (width >= 1110px) {
+  .messages-workspace:not(.is-embedded):has(> .thread-context) {
+    grid-template-columns: var(--inbox-width) minmax(0, 1fr) clamp(194px, 18%, 260px);
+  }
+  .thread-context { grid-area: 1 / 3 / span 2; }
+  .conversation-pane :deep(.messages-scroll) { padding-inline: clamp(16px, 3vw, 40px); }
+  .conversation-pane .message-bubble { max-width: min(86%, 620px); }
+  .thread-context {
+    display: block;
+    min-width: 0;
+    overflow-y: auto;
+    border-inline-start: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .thread-context h2 {
+    display: flex;
+    align-items: center;
+    min-height: 60px;
+    padding-inline: 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 1rem;
+  }
+  .thread-context dl { display: grid; gap: 14px; margin: 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); }
+  .thread-context dt { color: var(--muted); font-size: .75rem; }
+  .thread-context dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+  .thread-context .secondary-button { margin-inline: 16px; }
+}
+
+@container (width < 540px) {
+  .conversation-pane :deep(.contact-number-actions.is-compact .secondary-button) {
+    width: var(--detail-action-size);
+    min-width: var(--detail-action-size);
+    padding: 0;
+  }
+  .conversation-pane :deep(.contact-number-actions.is-compact .contact-number-action__label) { display: none; }
+}
+
+@media (max-width: 860px) {
+  .messages-workspace:not(.is-embedded) > .conversation-pane { grid-area: 1 / 1 / span 2; }
+  .messages-workspace.has-selection:not(.is-batch-selecting) .message-codes-pane { display: none; }
+}
 .messages-workspace.is-embedded {
   grid-template-columns: minmax(0, 1fr);
 }

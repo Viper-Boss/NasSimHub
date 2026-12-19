@@ -1,0 +1,384 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/human-agent65535/modemdeck/internal/agentclient"
+	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/store"
+)
+
+type hubEvent struct {
+	At    int64  `json:"at"`
+	Level string `json:"level"`
+	Text  string `json:"text"`
+}
+type hubSample struct {
+	At        int64             `json:"at"`
+	Agent     bool              `json:"agent"`
+	NKN       string            `json:"nkn"`
+	DHT       string            `json:"dht"`
+	Peers     int               `json:"peers"`
+	Bluetooth string            `json:"bluetooth"`
+	Lines     int               `json:"lines"`
+	Signals   map[string]uint32 `json:"signals"`
+	Temp      *float64          `json:"temp"`
+	RAM       *float64          `json:"ram"`
+	Disk      *float64          `json:"disk"`
+}
+type hubJournal struct {
+	Pending    []hubNotice       `json:"pending,omitempty"`
+	Identities map[string]string `json:"identities,omitempty"`
+	Events     []hubEvent        `json:"events"`
+	Samples    []hubSample       `json:"samples"`
+	ReadAt     int64             `json:"readAt"`
+	LastBackup int64             `json:"lastBackup"`
+	LastDaily  string            `json:"lastDaily"`
+	Beat       int64             `json:"beat"`
+	Warnings   map[string]bool   `json:"warnings"`
+	Repairs    []int64           `json:"repairs"`
+}
+
+func (h *hubRuntime) load() {
+	var j hubJournal
+	if data, e := os.ReadFile(filepath.Join(h.dir, "hub-events.json")); e == nil && json.Unmarshal(data, &j) == nil {
+		h.journal = j
+	}
+	if h.journal.Warnings == nil {
+		h.journal.Warnings = map[string]bool{}
+	}
+}
+func (h *hubRuntime) persist() {
+	h.save.Lock()
+	defer h.save.Unlock()
+	h.mu.Lock()
+	b, e := json.Marshal(h.journal)
+	dir := h.dir
+	h.mu.Unlock()
+	if dir != "" && e == nil {
+		_ = writeHomeSIMJSON(filepath.Join(dir, "hub-events.json"), json.RawMessage(b))
+	}
+}
+func (h *hubRuntime) event(level, text string) {
+	h.mu.Lock()
+	h.journal.Events = append([]hubEvent{{time.Now().UnixMilli(), level, text}}, h.journal.Events...)
+	if len(h.journal.Events) > 150 {
+		h.journal.Events = h.journal.Events[:150]
+	}
+	h.mu.Unlock()
+	h.persist()
+}
+func hubHeartbeatURL() string {
+	s := os.Getenv("NASSIMHUB_HEARTBEAT_URL")
+	u, e := url.Parse(s)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return ""
+	}
+	return s
+}
+func hubHeartbeat(ctx context.Context) bool {
+	r, e := http.NewRequestWithContext(ctx, "GET", hubHeartbeatURL(), nil)
+	if e != nil {
+		return false
+	}
+	c := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, e := c.Do(r)
+	if e != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+func (opt hubOptions) local(t time.Time) time.Time {
+	zone, e := time.LoadLocation(opt.Zone)
+	if e != nil {
+		return t.UTC()
+	}
+	return t.In(zone)
+}
+func (opt hubOptions) quiet(now time.Time) bool {
+	if !opt.Quiet {
+		return false
+	}
+	hour := opt.local(now).Hour()
+	if opt.From > opt.To {
+		return hour >= opt.From || hour < opt.To
+	}
+	return hour >= opt.From && hour < opt.To
+}
+func (api *API) hubChannel(id string) *homeSIMForwarder {
+	if id == "" {
+		return nil
+	}
+	for _, ch := range api.loadHomeSIMForwarderSettings().Forwarders {
+		if ch.Enabled && ch.ID == id {
+			return &ch
+		}
+	}
+	return nil
+}
+func (api *API) hubPush(ctx context.Context, id, title, text string) {
+	if id == "" {
+		return
+	}
+	ch := api.hubChannel(id)
+	if ch == nil {
+		api.hub.event("warning", "所选通知渠道不可用")
+		return
+	}
+	limited, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if api.deliverForwarderMessage(limited, *ch, title, text) != nil {
+		api.hub.event("warning", "运维通知或留言推送失败，请检查通知渠道")
+	}
+}
+func (api *API) hubWatch(ctx context.Context) {
+	h := &api.hub
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	var count int
+	var previous []string
+	var lastTry time.Time
+	for ctx.Err() == nil {
+		now := time.Now()
+		opt := h.config()
+		if opt.Enabled {
+			sample, lines := api.hubSample(ctx)
+			h.mu.Lock()
+			h.journal.Samples = append(h.journal.Samples, sample)
+			if len(h.journal.Samples) > 120 {
+				h.journal.Samples = h.journal.Samples[1:]
+			}
+			day := opt.local(now).Format("2006-01-02")
+			report := opt.Daily && opt.local(now).Hour() >= 9 && h.journal.LastDaily != day && !opt.quiet(now)
+			if report {
+				h.journal.LastDaily = day
+			}
+			h.mu.Unlock()
+			var alerts []string
+			check := func(key, desc string, fail bool) {
+				h.mu.Lock()
+				if fail {
+					h.failures[key]++
+				} else {
+					h.failures[key] = 0
+				}
+				active := h.journal.Warnings[key]
+				change := (!active && h.failures[key] >= 2) || (active && !fail)
+				if change {
+					h.journal.Warnings[key] = fail
+				}
+				h.mu.Unlock()
+				if change {
+					level := "warning"
+					if !fail {
+						level = "ok"
+						desc += " · 已恢复"
+					}
+					h.event(level, desc)
+					alerts = append(alerts, desc)
+				}
+			}
+			check("agent", "主机代理离线", !sample.Agent)
+			check("no-lines", "未检测到通信线路", sample.Agent && len(lines) == 0)
+			check("network", "NKN 连接异常", sample.NKN == "error")
+			check("dht", "DHT 连接异常", sample.DHT == "error" || sample.DHT == "unavailable")
+			if sample.Temp != nil {
+				check("temperature", "CPU 温度过高", *sample.Temp >= float64(opt.Temp))
+			}
+			if sample.RAM != nil {
+				check("memory", "内存使用率过高", *sample.RAM >= float64(opt.RAM))
+			}
+			if sample.Disk != nil {
+				check("storage", "存储空间不足", *sample.Disk >= float64(opt.Disk))
+			}
+			if sample.Agent {
+				for _, desc := range h.observeSIM(lines) {
+					h.event("warning", desc)
+					alerts = append(alerts, desc)
+				}
+				present := map[string]bool{}
+				for i, line := range lines {
+					if line.ID == "" {
+						continue
+					}
+					present[line.ID] = true
+					failed := strings.EqualFold(line.State, "failed")
+					check("fault:"+line.ID, fmt.Sprintf("线路 %d 模组故障", i+1), failed)
+					if line.RegistrationStateKnown {
+						disabled := line.RadioDesiredEnabledKnown && !line.RadioDesiredEnabled
+						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3))
+					}
+					if failed && opt.Repair > 0 && h.failures["fault:"+line.ID] >= 5 {
+						api.hubRepair(ctx, line, opt.Repair)
+					}
+				}
+				for _, id := range previous {
+					check("gone:"+id, "已连接的线路离线", !present[id])
+				}
+				for id := range present {
+					if !containsHub(previous, id) {
+						previous = append(previous, id)
+					}
+				}
+			}
+			if count%3 == 0 {
+				if b, e := api.fleetBook(); e == nil && len(b.Peers) > 0 {
+					for i, res := range fleetPull(ctx, b.Peers, "") {
+						check("peer:"+res.ID, fmt.Sprintf("远端网关 %d 连接失败", i+1), res.Snapshot == nil)
+					}
+				}
+			}
+			if count%5 == 0 {
+				if wear := emmcWear("/sys/block"); wear != "unknown" {
+					check("emmc", "eMMC 寿命预警，请检查备份和存储设备", wear != "normal")
+				}
+				sub, cancel := context.WithTimeout(ctx, 6*time.Second)
+				api.checkSIMs(sub, opt.local(now), check)
+				cancel()
+			}
+			if opt.Heartbeat {
+				ok := hubHeartbeat(ctx)
+				if ok {
+					h.mu.Lock()
+					h.journal.Beat = now.UnixMilli()
+					h.mu.Unlock()
+				}
+				check("beat", "外部心跳发送失败", !ok)
+			}
+			if count%15 == 0 || report {
+				h.persist()
+			}
+			if report {
+				reportText := fmt.Sprintf("线路 %d 条 · NKN %s · DHT 直连 %d · %s", sample.Lines, sample.NKN, sample.Peers, opt.local(now).Format("2006-01-02"))
+				h.event("info", "每日运行报告 · "+reportText)
+				alerts = append(alerts, reportText)
+			}
+			h.enqueueNotice(opt, alerts, now)
+			api.flushNotices(ctx, opt, now)
+			count++
+		} else {
+			h.mu.Lock()
+			h.failures = map[string]int{}
+			h.mu.Unlock()
+			previous = nil
+		}
+		if opt.Backup && now.Sub(lastTry) > time.Hour {
+			h.mu.Lock()
+			run := !h.busy && now.Sub(time.UnixMilli(h.journal.LastBackup)) >= 24*time.Hour
+			if run {
+				h.busy = true
+			}
+			h.mu.Unlock()
+			if run {
+				lastTry = now
+				_ = api.hubBackup(ctx)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+func containsHub(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+func (api *API) hubSample(ctx context.Context) (hubSample, []store.LineSummary) {
+	limit, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	s := hubSample{At: time.Now().UnixMilli(), NKN: "unavailable", DHT: "disabled", Bluetooth: "unavailable", Signals: map[string]uint32{}}
+	var lines []store.LineSummary
+	if api.communications != nil {
+		if t, e := api.communications.Status(limit); e == nil {
+			s.Agent = t.Connected
+			lines = t.Lines
+		}
+	}
+	// SystemMetrics belongs to the cellular module. Host health must
+	// remain available even when there is no module or ADB connection.
+	s.Temp, s.RAM, s.Disk = hubHostMetrics(api.hub.dir)
+	if api.nknNetwork != nil {
+		s.NKN = api.nknNetwork.status().Runtime.State
+	}
+	if cfg, e := api.loadDHTSettings(); e == nil && cfg.Enabled {
+		d := api.dhtRuntimeStatus(limit, cfg, false)
+		s.DHT = d.State
+		s.Peers = d.ConnectedPeers
+	}
+	if b := api.rustSimHubBluetooth; b != nil {
+		s.Bluetooth = "已关闭"
+		if !b.disabled.Load() {
+			s.Bluetooth = "绑定信息不可用"
+			if binds, e := rustsimbt.LoadPeerConfigs(b.profiles); e == nil {
+				s.Bluetooth = fmt.Sprintf("已启用 · 绑定 %d 台", len(binds))
+			}
+		}
+	}
+	for i, l := range lines {
+		if l.Signal != nil {
+			s.Signals[fmt.Sprintf("线路 %d", i+1)] = *l.Signal
+		}
+	}
+	s.Lines = len(lines)
+	return s, lines
+}
+
+// Only a persistent failure on an explicitly enabled radio can trigger recovery.
+// Never toggle USB, change SIM settings or start over during a call.
+func (api *API) hubRepair(ctx context.Context, l store.LineSummary, limit int) {
+	if api.communications == nil || api.deviceConfigurations == nil || !l.RadioDesiredEnabledKnown || !l.RadioDesiredEnabled {
+		return
+	}
+	h := &api.hub
+	h.mu.Lock()
+	now := time.Now()
+	var recent []int64
+	for _, t := range h.journal.Repairs {
+		if now.Sub(time.UnixMilli(t)) < 24*time.Hour {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= limit || len(recent) > 0 && now.Sub(time.UnixMilli(recent[len(recent)-1])) < time.Hour {
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
+	c, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	cfg, e := api.deviceConfigurations.DeviceConfiguration(c, l.ID)
+	if e != nil || cfg.Revision == "" || cfg.FlightMode {
+		return
+	}
+	if calls, err := api.communications.ActiveCalls(c); err != nil || len(calls) > 0 {
+		return
+	}
+	if api.hub.config().Repair != limit {
+		return
+	}
+	h.mu.Lock()
+	h.journal.Repairs = append(recent, now.UnixMilli())
+	h.mu.Unlock()
+	h.persist()
+	_, err := api.deviceConfigurations.ApplyDeviceConfiguration(c, l.ID, agentclient.ApplyDeviceConfigurationRequest{RequestID: uuid.NewString(), ExpectedRevision: cfg.Revision, Operation: agentclient.DeviceConfigurationRestartModem})
+	if err != nil {
+		h.event("warning", "故障恢复请求失败或被设备拒绝")
+	} else {
+		h.event("info", "已请求重启故障模组，等待下次采样确认")
+	}
+}

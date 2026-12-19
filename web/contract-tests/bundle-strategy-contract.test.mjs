@@ -52,7 +52,7 @@ test('settings panels and their CSS load through one shared async boundary', asy
     'DiagnosticsPanel',
     'PairingSettingsPanel',
     'ConnectivitySettingsPanel',
-    'TelegramSettingsForm',
+    'settings/SmsForwardPanel',
   ]) {
     assert.match(settings, new RegExp(`import\\('../components/${panel}\\.vue'\\)`))
   }

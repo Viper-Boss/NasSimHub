@@ -1,0 +1,43 @@
+import { fixtureMode, get, writeJSON } from './client'
+import { hubBase } from './hubExtras'
+
+export type HubOptions = {
+  enabled:boolean; temp:number; ram:number; disk:number; channel:string; fallback?:string; daily:boolean; heartbeat:boolean; repair:number
+  backup:boolean; recordings:boolean; keep:number; quiet:boolean; from:number; to:number; zone:string
+  vip:string[]; filter:boolean; deny:string[]; assistant:boolean; unknownOnly:boolean; delay:number; duration:number; greeting:string; pushSummary:boolean
+}
+export const defaults = ():HubOptions => ({
+  enabled:true,temp:80,ram:90,disk:90,channel:'',daily:false,heartbeat:false,repair:0,
+  backup:false,recordings:false,keep:3,quiet:false,from:23,to:7,zone:'Asia/Shanghai',
+  vip:[],filter:false,deny:[],assistant:false,unknownOnly:true,delay:20,duration:120,greeting:'您好，机主暂时不方便接听，请说明来意和回电时间。',pushSummary:false
+})
+export type Sample={at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null}
+export type HubEvent={at:number;level:string;text:string}
+export type HubNote={at:number;call:string;source:string;summary:string;transcript:string}
+export type HubStatus={
+  ready:boolean; busy:boolean; assistantReady:boolean; voiceReady:boolean; heartbeatReady:boolean
+  journal:{events:HubEvent[]|null;samples:Sample[]|null;readAt:number;lastBackup:number;beat:number;warnings:Record<string,boolean>}
+  backups:Array<{at:number;name:string;size:number}>;inbox:HubNote[]|null
+}
+export async function hubStatus():Promise<HubStatus>{
+  if(!fixtureMode)return await get(hubBase+'/status') as HubStatus
+  const now=Date.now()
+  return {ready:true,busy:false,assistantReady:false,voiceReady:false,heartbeatReady:false,backups:[],inbox:[],
+    journal:{readAt:0,lastBackup:0,beat:0,warnings:{},events:[{at:now-230000,level:'info',text:'演示数据 · 网关启动'},{at:now-370000,level:'ok',text:'演示数据 · 通信线路已恢复'}],
+      samples:Array.from({length:48},(_,i)=>({at:now-(47-i)*60000,agent:true,nkn:'active',dht:'active',peers:3,bluetooth:'演示 · 已启用',lines:2,signals:{'线路 1':Math.round(75+7*Math.sin(i/3)),'线路 2':Math.round(52+6*Math.cos(i/4))},temp:43,ram:65,disk:45}))}}
+}
+export async function runHubAction(action:'read'|'backup'|'clear-inbox'){
+  if(fixtureMode)throw new Error('fixture')
+  return writeJSON(hubBase+'/action','POST',{action},200,undefined,180000)
+}
+export async function requestTranscript(call:string,segment:string){
+  if(fixtureMode)throw new Error('fixture')
+  return writeJSON(hubBase+'/assistant','POST',{call,segment},200,undefined,135000)
+}
+export function phoneList(value:string){return value.split(/[\s,，;；]+/).map(p=>p.trim()).filter(Boolean)}
+export function safeReport(s:HubStatus){
+  const j=s.journal
+  return JSON.stringify({observed:new Date().toISOString(),ready:s.ready,backupCount:s.backups.length,alerts:Object.values(j.warnings??{}).filter(Boolean).length,
+    eventTypes:(j.events??[]).map(({at,level})=>({at,level})),
+    samples:(j.samples??[]).map(({at,agent,nkn,dht,lines,ram,disk,temp,peers,signals})=>({at,agent,nkn,dht,lines,ram,disk,temp,peers,signal:Object.values(signals??{})}))},null,2)
+}

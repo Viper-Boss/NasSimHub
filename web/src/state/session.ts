@@ -64,6 +64,7 @@ async function applySession(session: SessionResponse): Promise<boolean> {
     state.provisionRequired = session.provision_required === true
     state.provisionReason = session.provision_reason || ''
     clearSession('', session.setup_required)
+    await setSystemLanguage(session.language || 'auto')
     return false
   }
   state.provisionRequired = false
@@ -110,7 +111,6 @@ async function applySession(session: SessionResponse): Promise<boolean> {
 
 export function clearSession(message = '', setupRequired = false): void {
   if (fixtureMode) return
-  void setSystemLanguage('en-US')
   if (state.status === 'anonymous') {
     state.setupRequired = setupRequired
     state.error = message
@@ -169,7 +169,8 @@ export async function ensureSession(): Promise<boolean> {
   inspection = gateway
     .getSession()
     .then(applySession)
-    .catch(error => {
+    .catch(async error => {
+      await setSystemLanguage('auto').catch(() => undefined)
       const message = error instanceof Error ? error.message : translate('auth.checkFailed')
       clearSession(message)
       return false

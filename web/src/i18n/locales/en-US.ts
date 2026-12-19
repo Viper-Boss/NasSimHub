@@ -3,6 +3,25 @@ import { nasPreflightEN } from '../nasPreflight'
 import { homesimEN } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "Conversation details",
+    lastMessage: "Last message",
+    lineUsage: "Monthly usage by line",
+    settings: {
+      general: "General",
+      notifications: "Notifications and forwarding",
+      calls: "Calls and recordings",
+      security: "Account and security",
+      system: "System and diagnostics"
+    },
+    communication: "Communication",
+    network: "Network",
+    localDevices: "Local devices",
+    attention: "Needs attention",
+    allClear: "All caught up",
+    recentMessages: "Recent messages",
+    devicesAndServices: "Devices and services"
+  },
   serviceErrors: {
     invalidSession: "Invalid session response",
     incompleteSession: "Incomplete session response",
@@ -286,8 +305,8 @@ export default {
       failed: 'The reset request failed.',
     },
     title: 'Sign in',
-    quickStart: 'Quick Start',
-    quickStartDescription: 'Create the administrator account for this NasSimHub',
+    quickStart: 'Create an account',
+    quickStartDescription: 'Set up your NasSimHub administrator account.',
     username: 'Username',
     password: 'Password',
     confirmPassword: 'Confirm password',

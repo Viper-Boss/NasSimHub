@@ -49,7 +49,7 @@ test('Telegram concrete line selection is exclusive with all-lines', () => {
 })
 
 test('Telegram save payload has one canonical line-scope representation', () => {
-  const body = functionBody('normalizedLineScopes', 'selectUnit')
+  const body = functionBody('normalizedLineScopes', 'changeAssignedUser')
 
   assert.match(body, /if \(allLines\.value \|\| scopes\.length === 0\)/)
   assert.match(body, /setAllLines\(\)[\s\S]*return \[\]/)
@@ -72,7 +72,7 @@ test('Telegram line scopes remain local draft state until the bot is saved', () 
 
 test('Telegram line scopes show the line label and reliable phone number without internal IDs', () => {
   const optionsStart = form.indexOf('const scopeOptions')
-  const optionsEnd = form.indexOf('function scopedLine', optionsStart)
+  const optionsEnd = form.indexOf('const tokenConfigured', optionsStart)
   assert.ok(optionsStart >= 0)
   assert.ok(optionsEnd > optionsStart)
   const options = form.slice(optionsStart, optionsEnd)

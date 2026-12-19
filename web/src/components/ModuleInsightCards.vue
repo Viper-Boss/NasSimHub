@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Activity, AlertCircle, CheckCircle2, Gauge, LoaderCircle, Network, Radio, RotateCcw, Signal, Usb, Wrench } from '@lucide/vue'
@@ -41,8 +41,9 @@ const labels = computed(() => deviceGroupLabels(String(i18n.locale.value)))
 const { nknNodes, nknAddress, nknEnabled, dhtStatus } = dashboardNetworkNodes
 let nodesAcquired = false
 
+watch(i18n.locale, i18nBridge, { immediate: true, flush: 'sync' })
 onMounted(() => {
-  i18nBridge()
+  if (!props.admin) return
   acquireDashboardNetworkNodes()
   nodesAcquired = true
 })
@@ -614,6 +615,7 @@ const radioFacts = computed<RadioFact[]>(() => {
          Every figure here is measured: the seed list is the probe's own result
          with its own round-trip times, and the two identities are what this
          gateway reports as its own. A path that is off says so. -->
+    <template v-if="admin || !deviceScope">
     <article class="insight-card">
       <header class="insight-card__head">
         <Network :size="15" />
@@ -629,7 +631,7 @@ const radioFacts = computed<RadioFact[]>(() => {
             {{ t('dashboard.nodesProbing') }}
           </span>
           <span v-else class="insight-nodes__value is-muted">
-            {{ t('dashboard.globeDhtOff') }}
+            {{ t(dhtStatus?.state === 'disabled' ? 'dashboard.globeDhtOff' : 'dashboard.globeDhtPending') }}
           </span>
         </div>
 
@@ -646,7 +648,7 @@ const radioFacts = computed<RadioFact[]>(() => {
         <div class="insight-nodes__row">
           <span class="insight-nodes__label">{{ t('dashboard.nodesPeers') }}</span>
           <span v-if="dhtPeerLine" class="insight-nodes__value">{{ dhtPeerLine }}</span>
-          <span v-else class="insight-nodes__value is-muted">{{ t('dashboard.globeDhtOff') }}</span>
+          <span v-else class="insight-nodes__value is-muted">{{ t(dhtStatus?.state === 'disabled' ? 'dashboard.globeDhtOff' : 'dashboard.globeDhtPending') }}</span>
         </div>
 
         <dl class="insight-nodes__ids">
@@ -660,8 +662,10 @@ const radioFacts = computed<RadioFact[]>(() => {
           </div>
         </dl>
       </div>
-      <p v-else class="insight-card__empty">{{ t('dashboard.nodesEmpty') }}</p>
+      <p v-else-if="nknEnabled === false && dhtStatus?.state === 'disabled'" class="insight-card__empty">{{ t('dashboard.nodesEmpty') }}</p>
+      <p v-else class="insight-card__empty">{{ t('dashboard.metricsUnavailable') }}</p>
     </article>
+    </template>
   </div>
 </template>
 

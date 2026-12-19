@@ -3,21 +3,24 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
-import { History, MessageSquareText, Phone, UsersRound } from '@lucide/vue'
+import { Cpu, History, MessageSquareText, Phone, Search, UsersRound, X } from '@lucide/vue'
 import {
+  bootstrapResource,
   callsResource,
+  capabilityReason,
   contactsResource,
   displayPhoneNumber,
   ensureSearchData,
+  lineLabel,
   threadsResource
 } from '../state/workspace'
 import { formatRelativeDate, primaryPhone } from '../utils/format'
-import { messageThreadRoute } from '../router/messageRoute'
+import { messageComposeRoute, messageThreadRoute } from '../router/messageRoute'
+import OverlayDialog from './OverlayDialog.vue'
 import SearchField from './SearchField.vue'
 
 const router = useRouter()
 const { t } = useI18n()
-const root = ref<HTMLElement | null>(null)
 const query = ref('')
 const open = ref(false)
 
@@ -61,6 +64,18 @@ const callResults = computed(() =>
     })
     .slice(0, 4)
 )
+const deviceResults = computed(() => {
+  if (!normalized.value) return []
+  return (bootstrapResource.data?.lines ?? []).filter(line =>
+    Boolean(line.id) && !line.module_only &&
+    [line.model, line.device_name, lineLabel(line)].some(value => value?.toLocaleLowerCase().includes(normalized.value))
+  ).slice(0, 4)
+})
+const composePath = messageComposeRoute({ recipient: '', name: '', lineKey: '' })
+const showCompose = computed(() =>
+  !capabilityReason('message') &&
+  (!normalized.value || t('dashboard.newMessage').toLocaleLowerCase().includes(normalized.value))
+)
 
 const loading = computed(
   () =>
@@ -69,7 +84,8 @@ const loading = computed(
     callsResource.status === 'loading'
 )
 const hasResults = computed(
-  () => contactResults.value.length + threadResults.value.length + callResults.value.length > 0
+  () => contactResults.value.length + threadResults.value.length + callResults.value.length +
+    deviceResults.value.length > 0 || showCompose.value
 )
 
 function activate(): void {
@@ -79,31 +95,40 @@ function activate(): void {
 
 function close(): void {
   open.value = false
+  query.value = ''
 }
 
 async function go(to: RouteLocationRaw): Promise<void> {
-  query.value = ''
   close()
   await router.push(to)
 }
 
-function onDocumentPointerDown(event: PointerEvent): void {
-  if (root.value && !root.value.contains(event.target as Node)) close()
+function onShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
+  event.preventDefault()
+  activate()
 }
 
-onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
+onMounted(() => document.addEventListener('keydown', onShortcut))
+onBeforeUnmount(() => document.removeEventListener('keydown', onShortcut))
 </script>
 
 <template>
-  <div ref="root" class="global-search" @keydown.esc="close">
-    <SearchField
-      v-model="query"
-      :placeholder="t('shell.globalSearchPlaceholder')"
-      :label="t('shell.globalSearch')"
-      @focus="activate"
-    />
-    <div v-if="open && normalized" class="global-search__panel">
+  <div class="global-search">
+    <button type="button" class="global-search__trigger" :aria-label="t('shell.globalSearch')" :title="t('shell.globalSearch')" aria-keyshortcuts="Control+K Meta+K" @click="activate">
+      <Search :size="18" aria-hidden="true" />
+      <span>{{ t('shell.globalSearch') }}</span><kbd aria-hidden="true">Ctrl K</kbd>
+    </button>
+  </div>
+  <OverlayDialog :open="open" :label="t('shell.globalSearch')" initial-focus="#workspace-search input" @close="close">
+    <div id="workspace-search" class="global-search__body">
+      <header>
+        <SearchField v-model="query" :placeholder="t('shell.globalSearchPlaceholder')" :label="t('shell.globalSearch')" />
+        <button class="icon-button" type="button" :aria-label="t('common.close')" @click="close"><X :size="18" /></button>
+      </header>
+      <button v-if="showCompose" class="global-search__result" type="button" @click="go(composePath)">
+        <span><MessageSquareText :size="15" />{{ t('dashboard.newMessage') }}</span>
+      </button>
       <div v-if="loading && !hasResults" class="global-search__status">
         {{ t('shell.searching') }}
       </div>
@@ -160,9 +185,33 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPoin
         </button>
       </template>
 
-      <div v-if="!loading && !hasResults" class="global-search__status">
+      <template v-if="deviceResults.length">
+        <div class="search-group-label"><Cpu :size="15" />{{ t('settings.devices') }}</div>
+        <button v-for="line in deviceResults" :key="line.id" class="global-search__result" type="button" @click="go({ name: 'settings', params: { section: 'devices' }, query: { device: line.id } })">
+          <span>{{ lineLabel(line) }}</span><small>{{ line.model }}</small>
+        </button>
+      </template>
+      <div v-if="normalized && !loading && !hasResults" class="global-search__status">
         {{ t('shell.noSearchResults') }}
       </div>
     </div>
-  </div>
+  </OverlayDialog>
 </template>
+
+<style scoped>
+.global-search { container-type: inline-size; }
+.global-search__trigger { display: flex; min-height: 42px; width: 100%; min-width: 0; align-items: center; gap: 9px; padding-inline: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--muted-strong); background: var(--surface-subtle); text-align: start; }
+.global-search__trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.global-search__trigger kbd { margin-inline-start: auto; padding-inline: 5px; border: 1px solid var(--border); border-radius: 5px; white-space: nowrap; font-size: .72rem; }
+.global-search__body { padding: 12px; }
+.global-search__body header { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; }
+.global-search__body .search-field { flex: 1; min-width: 0; }
+@container (max-width: 165px) {
+  .global-search__trigger kbd { display: none; }
+}
+@media (max-width: 860px) {
+  .shell-header .global-search { display: block; width: 42px; flex: 0 0 42px; }
+  .global-search__trigger { display: grid; min-width: 42px; justify-content: center; padding-inline: 0; }
+  .global-search__trigger :is(span, kbd) { display: none; }
+}
+</style>

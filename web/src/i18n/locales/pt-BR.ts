@@ -4,6 +4,25 @@ import fallback from './en-US'
 import { homesimEN } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "Detalhes da conversa",
+    lastMessage: "Última mensagem",
+    lineUsage: "Consumo mensal por linha",
+    settings: {
+      general: "Geral",
+      notifications: "Notificações e encaminhamento",
+      calls: "Chamadas e gravações",
+      security: "Conta e segurança",
+      system: "Sistema e diagnóstico"
+    },
+    communication: "Comunicação",
+    network: "Rede",
+    localDevices: "Dispositivos locais",
+    attention: "Requer atenção",
+    allClear: "Nenhuma pendência",
+    recentMessages: "Mensagens recentes",
+    devicesAndServices: "Dispositivos e serviços"
+  },
   serviceErrors: {
     invalidSession: "Resposta de sessão inválida",
     incompleteSession: "Resposta de sessão incompleta",

@@ -14,7 +14,7 @@ test('settings search filters visible sections without changing route authorizat
  const source = await readFile(new URL('../src/views/SettingsView.vue', import.meta.url), 'utf8')
  assert.match(source, /sections\.value\.some\(section => section\.id === value\)/)
  assert.match(source, /filter\(group => group\.sections\.length > 0\)/)
- assert.match(source, /<AudioSettingsForm \/>[\s\S]*settings-experimental/)
+ assert.match(source, /selectedSection === 'call-integrations'[\s\S]*?<HomeSIMServicesPanel \/>/)
 })
 
 // Pulling the module used to remove the whole status strip, leaving the NKN

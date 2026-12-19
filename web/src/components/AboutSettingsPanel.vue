@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Scale
 } from '@lucide/vue'
-import { gateway } from '../api/client'
+import { fixtureMode, gateway } from '../api/client'
 import type {
   AboutInfo,
   UpdateOperationComponentState,
@@ -42,10 +42,14 @@ import SettingsModuleCard from './settings/SettingsModuleCard.vue'
 const NodeAgentUpdatesCard = defineAsyncComponent(() => import('./NodeAgentUpdatesCard.vue'))
 
 const { t } = useI18n()
-const repositoryURL = 'https://github.com/human-agent65535/ModemDeck'
-const licenseURL = `${repositoryURL}/blob/modemdeck/LICENSE`
-const noticesURL = `${repositoryURL}/blob/modemdeck/THIRD_PARTY_NOTICES.md`
-const licenseName = 'PolyForm Noncommercial 1.0.0'
+const repositoryURL = 'https://github.com/Viper-Boss/NasSimHub'
+const licenseURL = `${repositoryURL}/blob/main/LICENSE`
+const noticesURL = `${repositoryURL}/blob/main/THIRD_PARTY_NOTICES.md`
+const licenseName = 'PolyForm Noncommercial 1.0.0 / AGPL-3.0'
+const applicationName = computed(() => {
+  const brand = t('homesim.brand')
+  return brand === 'NasSimHub' ? brand : `${brand} NasSimHub`
+})
 const about = ref<AboutInfo | null>(null)
 const loadError = ref('')
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -120,7 +124,11 @@ const statusDescription = computed(() => {
 async function load(): Promise<void> {
   loadError.value = ''
   try {
-    about.value = await gateway.getAbout()
+    const metadata = await gateway.getAbout()
+    about.value = fixtureMode ? {
+      ...metadata, name: applicationName.value, repository_url: repositoryURL,
+      license_name: licenseName, license_url: licenseURL, notices_url: noticesURL
+    } : metadata
   } catch (error) {
     loadError.value =
       error instanceof Error && error.message ? error.message : t('about.loadFailed')
@@ -161,12 +169,12 @@ onBeforeUnmount(() => {
   <section class="about-settings" aria-labelledby="about-product-title">
     <SettingsModuleCard
       class="about-card about-product"
-      :title="about?.name || 'ModemDeck'"
+      :title="about?.name || applicationName"
       title-id="about-product-title"
       :description="t('about.productDescription')"
       icon-tone="brand"
     >
-      <template #icon>M</template>
+      <template #icon><img src="/favicon.svg" width="40" height="40" alt="" /></template>
 
       <p v-if="loadError" class="about-product__error" role="alert">{{ loadError }}</p>
 
@@ -193,6 +201,16 @@ onBeforeUnmount(() => {
     </SettingsModuleCard>
 
     <SettingsModuleCard
+      v-if="fixtureMode && update?.status === 'unavailable'"
+      :title="t('about.updateTitle')"
+      title-id="about-update-title"
+      :description="t('homesim.fixture')"
+      :has-body="false"
+    >
+      <template #icon><Info :size="19" /></template>
+    </SettingsModuleCard>
+    <SettingsModuleCard
+      v-else
       class="about-card about-update"
       :class="statusClass(update?.status)"
       :title="t('about.updateTitle')"
@@ -336,7 +354,9 @@ onBeforeUnmount(() => {
       </div>
     </SettingsModuleCard>
 
-    <NodeAgentUpdatesCard />
+    <template v-if="!fixtureMode">
+      <NodeAgentUpdatesCard />
+    </template>
 
     <SettingsModuleCard
       class="about-card about-legal"

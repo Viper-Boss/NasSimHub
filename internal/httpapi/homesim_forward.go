@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,8 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/human-agent65535/modemdeck/internal/diagnostics"
-	"github.com/human-agent65535/modemdeck/internal/messageevents"
 	"golang.org/x/net/proxy"
 )
 
@@ -306,12 +303,12 @@ func (api *API) homeSIMForwarders(response http.ResponseWriter, request *http.Re
 		// empty, otherwise every save would silently wipe it.
 		previousSecret := make(map[string]string, len(current.Forwarders))
 		for _, existing := range current.Forwarders {
-			if existing.Config.Secret != "" {
+			if existing.Type == "dingtalk" && existing.Config.Secret != "" {
 				previousSecret[existing.ID] = existing.Config.Secret
 			}
 		}
 		for index := range next.Forwarders {
-			if next.Forwarders[index].Config.Secret == "" {
+			if next.Forwarders[index].Type == "dingtalk" && next.Forwarders[index].Config.Secret == "" {
 				if kept, ok := previousSecret[next.Forwarders[index].ID]; ok {
 					next.Forwarders[index].Config.Secret = kept
 				}
@@ -340,7 +337,7 @@ func (api *API) homeSIMForwarders(response http.ResponseWriter, request *http.Re
 	writeJSON(response, 200, map[string]any{
 		"settings":      sanitized,
 		"max_channels":  maxForwarderChannels,
-		"runtime_ready": true,
+		"runtime_ready": api.forwardRuntime.wake != nil,
 	})
 }
 
@@ -372,58 +369,10 @@ func (api *API) homeSIMForwarderTest(response http.ResponseWriter, request *http
 		// channels the URL carries the credential -- including one the
 		// operator never typed here, resolved from a server environment
 		// variable. Same scrubbing as the log gets.
-		writeError(response, 502, "forward_failed", "Test message failed: "+diagnostics.ScrubSecrets(err.Error()), "")
+		writeError(response, 502, "forward_failed", forwardTestError(err), "")
 		return
 	}
 	writeJSON(response, 200, map[string]any{"sent": true})
-}
-
-// StartHomeSIMForwarderWorker subscribes to live incoming-SMS events and
-// fans each one out to every enabled channel. Channel settings are re-read
-// from disk per event so saves take effect immediately.
-func (api *API) StartHomeSIMForwarderWorker(ctx context.Context) {
-	if api.messageEvents == nil {
-		return
-	}
-	updates, cancel := api.messageEvents.Subscribe()
-	go func() {
-		defer cancel()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case event, ok := <-updates:
-				if !ok {
-					return
-				}
-				api.dispatchForwarderEvent(event)
-			}
-		}
-	}()
-}
-
-func (api *API) dispatchForwarderEvent(event messageevents.IncomingSMS) {
-	settings := api.loadHomeSIMForwarderSettings()
-	for _, forwarder := range settings.Forwarders {
-		if !forwarder.Enabled || !forwarderSubscribesSMS(forwarder) {
-			continue
-		}
-		forwarder := forwarder
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), forwarderRequestTimeout)
-			defer cancel()
-			title := "短信来自 " + event.Peer
-			body := strings.TrimSpace(event.Content)
-			if len(body) > 1800 {
-				body = body[:1800] + "…"
-			}
-			// Empty request: Context() falls back to context.Background() so the
-			// cellular-line outbound proxy still applies outside HTTP handlers.
-			if err := api.deliverForwarderMessage(ctx, forwarder, title, body); err != nil {
-				api.logger.Warn("SMS forward failed", "channel", forwarder.Type, "id", forwarder.ID, "error", err)
-			}
-		}()
-	}
 }
 
 func forwarderSubscribesSMS(forwarder homeSIMForwarder) bool {
@@ -437,16 +386,17 @@ func forwarderSubscribesSMS(forwarder homeSIMForwarder) bool {
 
 func (api *API) deliverForwarderMessage(ctx context.Context, forwarder homeSIMForwarder, title, body string) error {
 	if forwarder.Type == "nkn" {
-		return api.deliverForwarderNKN(forwarder, title, body)
+		return api.deliverForwarderNKN(ctx, forwarder, title, body)
 	}
 	transport, err := newForwarderTransport(api.homeSIMOutboundProxyURL(ctx))
 	if err != nil {
 		return err
 	}
+	defer transport.CloseIdleConnections()
 	content := strings.TrimSpace(title + "\n" + body)
 	switch forwarder.Type {
 	case "webhook":
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"title": title, "text": body, "body": body,
 		})
 	case "dingtalk":
@@ -462,80 +412,39 @@ func (api *API) deliverForwarderMessage(ctx context.Context, forwarder homeSIMFo
 			}
 			target = target + separator + "timestamp=" + timestamp + "&sign=" + url.QueryEscape(sign)
 		}
-		return postForwarderJSON(ctx, transport, target, "", map[string]any{
+		return postForwarderJSON(ctx, transport, target, forwarder.Type, map[string]any{
 			"msgtype": "text",
 			"text":    map[string]string{"content": content},
 		})
 	case "feishu":
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"msg_type": "text",
 			"content":  map[string]string{"text": content},
 		})
 	case "wecom":
 		if len(content) > 2048 {
-			content = content[:2048]
+			content = forwardClip(content, 2048)
 		}
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"msgtype": "text",
 			"text":    map[string]string{"content": content},
 		})
 	case "serverchan":
 		key := strings.TrimSpace(os.Getenv(forwarder.Config.CredentialRef))
 		if key == "" {
-			return fmt.Errorf("environment variable %s is not set on the server", forwarder.Config.CredentialRef)
+			return &forwardFailure{reason: "credential"}
 		}
-		return postForwarderJSON(ctx, transport, "https://sctapi.ftqq.com/"+url.PathEscape(key)+".send", "", map[string]any{
+		return postForwarderJSON(ctx, transport, "https://sctapi.ftqq.com/"+url.PathEscape(key)+".send", forwarder.Type, map[string]any{
 			"title": title, "desp": body,
 		})
 	case "pushplus":
 		token := strings.TrimSpace(os.Getenv(forwarder.Config.CredentialRef))
 		if token == "" {
-			return fmt.Errorf("environment variable %s is not set on the server", forwarder.Config.CredentialRef)
+			return &forwardFailure{reason: "credential"}
 		}
-		return postForwarderJSON(ctx, transport, "https://www.pushplus.plus/send", "", map[string]any{
+		return postForwarderJSON(ctx, transport, "https://www.pushplus.plus/send", forwarder.Type, map[string]any{
 			"token": token, "title": title, "content": body, "template": "txt",
 		})
 	}
 	return fmt.Errorf("unknown channel type %q", forwarder.Type)
-}
-
-func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target string, contentType string, payload map[string]any) error {
-	endpoint, err := validateForwarderURL(target)
-	if err != nil {
-		return err
-	}
-	if contentType == "" {
-		contentType = "application/json; charset=utf-8"
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(encoded))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", contentType)
-	if transport == nil {
-		transport, err = newForwarderTransport("")
-		if err != nil {
-			return err
-		}
-	}
-	client := &http.Client{
-		Timeout:   forwarderRequestTimeout,
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("forwarder redirects are not allowed")
-		},
-	}
-	forwarderResponse, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer forwarderResponse.Body.Close()
-	if forwarderResponse.StatusCode < 200 || forwarderResponse.StatusCode >= 300 {
-		return fmt.Errorf("channel returned HTTP %s", strconv.Itoa(forwarderResponse.StatusCode))
-	}
-	return nil
 }

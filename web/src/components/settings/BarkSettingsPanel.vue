@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BellRing, LoaderCircle, Send } from '@lucide/vue'
 import {
+  fixtureMode,
   getHomeSIMBarkSettings,
   saveHomeSIMBarkSettings,
   sendHomeSIMBarkTestPush,
@@ -13,6 +14,8 @@ const { t } = useI18n()
 const loading = ref(true)
 const saving = ref(false)
 const testing = ref(false)
+const emit = defineEmits<{ busy: [value: boolean] }>()
+watch(() => saving.value || testing.value, value => emit('busy', value), { flush: 'sync' })
 const loadError = ref('')
 const saveError = ref('')
 const saved = ref(false)
@@ -107,17 +110,17 @@ onMounted(load)
       <p v-else-if="testSent" class="bark-panel__saved" role="status">{{ t('homesim.bark.testSent') }}</p>
 
       <footer class="bark-panel__actions">
-        <button class="primary-button" type="button" :disabled="saving || testing" @click="save">
+        <button class="primary-button" type="button" :disabled="fixtureMode || saving || testing" @click="save">
           <LoaderCircle v-if="saving" class="spin" :size="16" />
           <Send v-else :size="16" />
           {{ t('homesim.bark.save') }}
         </button>
-        <button class="secondary-button" type="button" :disabled="saving || testing" @click="testPush">
+        <button class="secondary-button" type="button" :disabled="fixtureMode || saving || testing" @click="testPush">
           <LoaderCircle v-if="testing" class="spin" :size="16" />
           <BellRing v-else :size="16" />
           {{ t('homesim.bark.test') }}
         </button>
-        <small class="bark-panel__draft">{{ t('homesim.bark.stateDraft') }}</small>
+        <small class="bark-panel__draft">{{ t(fixtureMode ? 'homesim.navigation.demoHint' : 'homesim.bark.stateDraft') }}</small>
       </footer>
     </template>
 

@@ -4,6 +4,25 @@ import fallback from './en-US'
 import { homesimEN } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "對話資訊",
+    lastMessage: "最新訊息",
+    lineUsage: "本月各線路流量占比",
+    settings: {
+      general: "一般",
+      notifications: "通知與轉發",
+      calls: "通話與錄音",
+      security: "帳號與安全",
+      system: "系統與診斷"
+    },
+    communication: "通訊",
+    network: "網路",
+    localDevices: "本機裝置",
+    attention: "需要處理",
+    allClear: "暫無待處理事項",
+    recentMessages: "最近訊息",
+    devicesAndServices: "裝置與服務"
+  },
   serviceErrors: {
     invalidSession: "服務傳回無效的工作階段狀態",
     incompleteSession: "服務傳回不完整的工作階段狀態",

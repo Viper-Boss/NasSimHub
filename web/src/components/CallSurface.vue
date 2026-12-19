@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+const QualityPanel=defineAsyncComponent(()=>import('./QualityPanel.vue'))
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AudioLines,
@@ -477,6 +478,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="active && callState.owned && callMediaState.status === 'active'" class="call-surface__input-check">
+          <QualityPanel compact />
           <small :title="callMediaState.inputDevice">{{ t('calls.remoteMicrophoneLevel') }} · {{ callMediaState.inputLevel }}%</small>
           <meter min="0" max="100" :value="callMediaState.inputLevel" :aria-label="t('calls.remoteMicrophoneLevel')" />
           <small v-if="!callMediaState.inputRunning">{{ t('calls.microphonePaused') }}</small>

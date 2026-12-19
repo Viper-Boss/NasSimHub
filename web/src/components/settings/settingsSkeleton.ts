@@ -20,10 +20,8 @@ export function settingsSkeletonShape(section: string): SettingsSkeletonShape {
     case 'audio':
       return 'preferences'
     case 'users':
-    case 'telegram':
       return 'master-detail'
-    case 'bark':
-    case 'sms-forward':
+    case 'forwarding':
     case 'f50':
     case 'airsim':
     case 'rustsimhub-bluetooth':

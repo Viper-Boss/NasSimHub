@@ -1,3 +1,4 @@
+import { allowAlert } from './hubLayout'
 import { reactive } from 'vue'
 import { redialGeneration, redialNumbers, rememberDialedNumber, resetRedial } from './redial'
 import type { Router } from 'vue-router'
@@ -228,7 +229,7 @@ function applyForegroundSession(session: CallSession): void {
   callState.owned = owned
   if (newCall && (owned || incomingAvailable)) showCallSurface()
   syncCallSounds(
-    (owned && !claimedIncomingRinging) || incomingAvailable ? session : null
+    (owned && !claimedIncomingRinging) || (incomingAvailable && allowAlert(session.remote_number)) ? session : null
   )
   syncCallMedia(owned ? session : null)
   syncCallRecording(owned || incomingAvailable ? session : null)
@@ -360,7 +361,7 @@ export function incomingCallRoute(): { name: 'calls' } {
 }
 
 function showIncomingCallNotification(session: CallSession): void {
-  if (!activeRouter || !claimIncomingCallNotification(session, notifiedIncomingCallIDs)) return
+  if (!activeRouter || !claimIncomingCallNotification(session, notifiedIncomingCallIDs) || !allowAlert(session.remote_number)) return
 
   const contact = contactForNumber(session.remote_number)
   const caller =

@@ -146,6 +146,7 @@ export interface ModemDeckGateway {
     threads: MessageReadInput[]
   ): Promise<void>
   deleteThread(input: MessageReadInput): Promise<void>
+  deleteVerificationCodes?(): Promise<string[]>
   listCalls(filter?: CallFilter, query?: ListQuery): Promise<Page<CallRecord>>
   markMissedCallsRead(): Promise<void>
   markMissedCallRead(id: string): Promise<void>

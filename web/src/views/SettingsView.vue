@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
 import { rustSimHubBluetoothMessages } from '../i18n/rustSimHubBluetoothMessages'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
   ArrowLeft,
-  AudioLines,
-  ChartNoAxesCombined,
+  ArrowUpRight,
+  Search,
   ContactRound,
   Globe2,
-  House,
   Info,
   KeyRound,
-  MessageSquareText,
   LoaderCircle,
   LogOut,
   RadioTower,
-  BellRing,
   Bluetooth,
   Network,
   PhoneForwarded,
@@ -28,15 +25,20 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   UserRound,
-  Volume2
+  Volume2,
+  X
 } from '@lucide/vue'
 import StatePanel from '../components/StatePanel.vue'
 import PageContentFrame from '../components/PageContentFrame.vue'
 import SettingsAsyncBoundary from '../components/settings/SettingsAsyncBoundary.vue'
 import SettingsContentTransition from '../components/settings/SettingsContentTransition.vue'
 import {
+  communicationParent,
+  routeSection,
+  settingsParentRoute,
   settingsSectionGroup,
-  visibleSettingsSectionIDs
+  visibleSettingsSectionIDs,
+  workspacePath
 } from '../components/settings/settingsNavigation'
 import { nknUnlockState } from '../state/nknUnlock'
 import { dhtUnlockState } from '../state/dhtUnlock'
@@ -50,14 +52,10 @@ import {
 } from '../components/settings/settingsSkeleton'
 import { fixtureMode } from '../api/client'
 import { logout as logoutSession, sessionState } from '../state/session'
-import {
-  bootstrapResource,
-  devicesResource,
-  loadBootstrap,
-  loadDevices,
-  presentModuleLines
-} from '../state/workspace'
-import { isRegisteredNetwork } from '../utils/operatorNetwork'
+import { bootstrapResource, devicesResource, loadBootstrap, refreshDeviceWorkspace } from '../state/workspace'
+import { deviceConfigurationResource, deviceConfigurationState, loadDeviceConfiguration } from '../state/deviceConfiguration'
+import { loadNetwork, networkState } from '../state/network'
+import { showError } from '../state/feedback'
 import { advancedNetworkVisible } from '../state/advancedNetwork'
 
 type SettingsSectionDefinition = {
@@ -67,6 +65,8 @@ type SettingsSectionDefinition = {
   icon: typeof RadioTower
 }
 
+const loadNodePairingPanel = () => import('./NasSimHubNodesView.vue')
+const NodePairingPanel = defineAsyncComponent(loadNodePairingPanel)
 const loadAccountPreferencesPanel = () =>
   import('../components/AccountPreferencesPanel.vue')
 const loadSecuritySettingsPanel = () =>
@@ -83,8 +83,6 @@ const loadPairingSettingsPanel = () =>
   import('../components/PairingSettingsPanel.vue')
 const loadConnectivitySettingsPanel = () =>
   import('../components/ConnectivitySettingsPanel.vue')
-const loadTelegramSettingsForm = () => import('../components/TelegramSettingsForm.vue')
-const loadBarkSettingsPanel = () => import('../components/settings/BarkSettingsPanel.vue')
 const loadSmsForwardPanel = () => import('../components/settings/SmsForwardPanel.vue')
 const loadNetworkSwitchesPanel = () => import('../components/settings/NetworkSwitchesPanel.vue')
 const loadF50DevicePanel = () => import('../components/settings/F50DevicePanel.vue')
@@ -104,8 +102,6 @@ const PairingSettingsPanel = defineAsyncComponent(loadPairingSettingsPanel)
 const ConnectivitySettingsPanel = defineAsyncComponent(
   loadConnectivitySettingsPanel
 )
-const TelegramSettingsForm = defineAsyncComponent(loadTelegramSettingsForm)
-const BarkSettingsPanel = defineAsyncComponent(loadBarkSettingsPanel)
 const SmsForwardPanel = defineAsyncComponent(loadSmsForwardPanel)
 const NetworkSwitchesPanel = defineAsyncComponent(loadNetworkSwitchesPanel)
 const F50DevicePanel = defineAsyncComponent(loadF50DevicePanel)
@@ -124,11 +120,22 @@ const NknNetworkPanel = defineAsyncComponent(loadNknNetworkPanel)
 const MobileEnrollmentPanel = defineAsyncComponent(() => import('../components/MobileEnrollmentPanel.vue'))
 
 const route = useRoute()
-// Manual refresh for the devices workspace: bumping the tick remounts the
-// panel so it reloads every module list and hardware snapshot from scratch.
-const devicesRefreshTick = ref(0)
-function refreshDevices(): void {
-  devicesRefreshTick.value += 1
+// Remounting the panel just reads cached values and discards unsaved input.
+const refreshingDevices = ref(false)
+async function refreshDevices(): Promise<void> {
+  if (refreshingDevices.value) return
+  refreshingDevices.value = true
+  try {
+    await Promise.all([refreshDeviceWorkspace(), loadNetwork(true, true)])
+    if (routeSection(route) !== 'devices') return
+    const lineID = deviceConfigurationState.selectedLineID
+    if (lineID) await loadDeviceConfiguration(lineID, true)
+    const failure = bootstrapResource.error || devicesResource.error || networkState.error ||
+      (lineID && deviceConfigurationState.selectedLineID === lineID && deviceConfigurationResource(lineID).error)
+    if (failure && routeSection(route) === 'devices') showError(failure)
+  } finally {
+    refreshingDevices.value = false
+  }
 }
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -137,20 +144,10 @@ const logoutError = ref('')
 const isAdmin = computed(() => sessionState.role === 'admin')
 const canManageExternalAccess = isAdmin
 const canPairIOS = computed(() => sessionState.iosPairingEnabled)
-const lines = computed(() => bootstrapResource.data?.lines || [])
-const presentModules = computed(() =>
-  presentModuleLines(lines.value, devicesResource.data)
-)
-const onlineModules = computed(
-  () => presentModules.value.filter(line => isRegisteredNetwork(line)).length
-)
-const overviewSummary = computed(() =>
-  t('dashboard.modulesOnline', {
-    online: onlineModules.value,
-    total: presentModules.value.length
-  })
-)
 const sectionCatalog = computed<SettingsSectionDefinition[]>(() => [
+  { id: 'node-pairing', label: t('homesim.navigation.nodePairing'), description: '', icon: RadioTower },
+  { id: 'forwarding', label: t('homesim.navigation.forwarding'), description: t('homesim.navigation.forwardingHint'), icon: Send },
+  { id: 'call-integrations', label: t('homesim.navigation.callIntegrations'), description: t('homesim.navigation.callIntegrationsHint'), icon: PhoneForwarded },
   { id: 'nkn-node', label: t('settings.nknNode'), description: t('settings.nknNodeDescription'), icon: Network },
   { id: 'nkn-network', label: t('settings.nknNetwork'), description: t('settings.nknNetworkDescription'), icon: Globe2 },
   { id: 'wireguard', label: 'WireGuard', description: t('homesim.advanced.text0'), icon: ShieldCheck },
@@ -202,24 +199,6 @@ const sectionCatalog = computed<SettingsSectionDefinition[]>(() => [
     label: t('settings.devices'),
     description: t('settings.devicesDescription'),
     icon: RadioTower
-  },
-  {
-    id: 'telegram',
-    label: t('settings.telegram'),
-    description: t('settings.telegramDescription'),
-    icon: Send
-  },
-  {
-    id: 'bark',
-    label: t('settings.bark'),
-    description: t('settings.barkDescription'),
-    icon: BellRing
-  },
-  {
-    id: 'sms-forward',
-    label: t('settings.smsForward'),
-    description: t('settings.smsForwardDescription'),
-    icon: MessageSquareText
   },
   {
     id: 'f50',
@@ -277,31 +256,97 @@ const sections = computed<SettingsSectionDefinition[]>(() => {
     .filter((section): section is SettingsSectionDefinition => section !== undefined)
 })
 const settingsQuery = ref('')
-const sectionGroups = computed(() =>
-  (['personal', 'communication', 'network', 'management'] as const).map((group: SettingsSectionGroup) => ({
+const searchInput = ref<HTMLInputElement | null>(null)
+const mobile = window.matchMedia('(max-width: 860px)')
+const compact = ref(mobile.matches)
+function updateCompact() {
+  compact.value = mobile.matches
+}
+mobile.addEventListener('change', updateCompact)
+onBeforeUnmount(() => mobile.removeEventListener('change', updateCompact))
+
+// Filter the permission-checked catalog once. Shortcuts to other workspaces
+// use the same visibility rules as the full navigation, even during search.
+const groupIDs: SettingsSectionGroup[] = ['general', 'security', 'communication', 'devices', 'network', 'system']
+const searchTerms = computed(() => normalize(settingsQuery.value).split(/\s+/).filter(Boolean))
+function normalize(text: string): string {
+  return text.normalize('NFKC').trim().toLowerCase()
+}
+const searchAliases = computed<Partial<Record<SettingsSection, string[]>>>(() => ({
+  preferences: [t('homesim.light'), t('homesim.dark'), t('runtimeStatus.avatarTitle'), t('account.profileContactDescription'), t('settings.logout')],
+  security: [t('account.changePassword'), t('account.signedInDevices')],
+  forwarding: [
+    t('settings.telegramDescription'), t('settings.smsForward'), 'SMS',
+    ...(isAdmin.value ? [t('settings.smsForwardDescription'), t('settings.barkDescription'), 'ServerChan', 'PushPlus'] : [])
+  ],
+  audio: ['mic', t('audio.levelsDescription'), t('audio.microphone'), t('audio.speaker'), t('audio.recordingPlaybackVolume')],
+  connectivity: ['TLS', 'WebRTC'],
+  'rustsimhub-bluetooth': ['BLE', 'Bluetooth'],
+  devices: ['SIM', 'USB', 'LTE', 'VoLTE']
+}))
+const sectionGroups = computed(() => {
+  const labels: Record<SettingsSectionGroup, string> = {
+    general: t('workspaceRedesign.settings.general'),
+    security: t('workspaceRedesign.settings.security'),
+    communication: t('workspaceRedesign.communication'),
+    devices: t('settings.devices'),
+    network: t('workspaceRedesign.network'),
+    system: t('homesim.system')
+  }
+  return groupIDs.map(group => ({
     id: group,
-    label: ({ personal: t('homesim.advanced.text3'), communication: t('homesim.advanced.text4'), network: t('homesim.advanced.text5'), management: t('homesim.advanced.text6') })[group],
-    sections: sections.value.filter(section => settingsSectionGroup(section.id) === group && `${section.label} ${section.description}`.toLocaleLowerCase().includes(settingsQuery.value.trim().toLocaleLowerCase()))
+    label: labels[group],
+    sections: sections.value.filter(section => {
+      if (settingsSectionGroup(section.id) !== group) return false
+      if (!searchTerms.value.length) return true
+      const fields = [labels[group], section.id, section.label, section.description, ...(searchAliases.value[section.id] || [])]
+      const index = normalize(fields.join(' '))
+      return searchTerms.value.every(term => index.includes(term))
+    })
   })).filter(group => group.sections.length > 0)
-)
+})
+function clearSearch() {
+  settingsQuery.value = ''
+  searchInput.value?.focus()
+}
+function openSearchResult(event: KeyboardEvent) {
+  const result = sectionGroups.value[0]?.sections[0]
+  if (event.isComposing || !searchTerms.value.length || !result) return
+  void router.push(sectionRoute(result.id))
+  settingsQuery.value = ''
+}
 const selectedSection = computed<SettingsSection | ''>(() => {
-  const value = String(route.params.section || '')
+  // On a phone the root route is the directory, not a hidden preferences
+  // form. Avoid mounting its contact and profile loaders until it is opened.
+  if (compact.value && !routeSection(route)) return ''
+  const value = routeSection(route) || 'preferences'
   return sections.value.some(section => section.id === value) ? (value as SettingsSection) : ''
 })
-const currentTitle = computed(
-  () =>
-    sections.value.find(section => section.id === selectedSection.value)?.label ||
-    t('settings.title')
-)
+const externalGroup = computed(() => selectedSection.value && settingsSectionGroup(selectedSection.value))
+const showSettingsNav = computed(() => !['devices', 'network', 'communication'].includes(externalGroup.value))
+const current = computed(() => sections.value.find(section => section.id === selectedSection.value))
+const showBack = computed(() => {
+  if (selectedSection.value === 'users') return settingsSkeletonHasSelection.value
+  if (selectedSection.value === 'devices') return !!route.query.device || route.query.from === 'settings'
+  return !showSettingsNav.value
+})
+const parentLabel = computed(() => {
+  if (selectedSection.value === 'users' && settingsSkeletonHasSelection.value) return t('settings.users')
+  if (selectedSection.value === 'devices' && route.query.device) return t('settings.devices')
+  if (route.query.from === 'settings') return t('settings.title')
+  const parent = communicationParent(selectedSection.value, route.query.from)
+  if (parent) return t('shell.' + parent)
+  if (externalGroup.value === 'devices' && selectedSection.value !== 'devices') return t('settings.devices')
+  if (externalGroup.value === 'network') return t('workspaceRedesign.network')
+  return t('settings.title')
+})
+const parentDestination = computed(() => settingsParentRoute(selectedSection.value, route.query.from))
 const settingsLoadingShape = computed<SettingsSkeletonShape>(() =>
   settingsSkeletonShape(selectedSection.value)
 )
 const settingsSkeletonHasSelection = computed(() => {
   if (selectedSection.value === 'users') {
     return typeof route.query.user === 'string' || route.query.newUser === '1'
-  }
-  if (selectedSection.value === 'telegram') {
-    return typeof route.query.bot === 'string' || route.query.newBot === '1'
   }
   return false
 })
@@ -315,7 +360,7 @@ watch(
 )
 
 watch(
-  [() => route.params.section, () => sessionState.role, canPairIOS],
+  [() => route.params.section, () => sessionState.role, canPairIOS, sections],
   ([value]) => {
     const section = String(value || '')
     let destination: SettingsSection | '' = ''
@@ -332,7 +377,12 @@ watch(
     } else if (section === 'ios') {
       destination = canPairIOS.value ? 'pairing' : ''
     }
-    if (!destination) return
+    if (!destination) {
+      if (section && !sections.value.some(item => item.id === section)) {
+        void router.replace({ name: 'settings', params: { section: '' } })
+      }
+      return
+    }
     void router.replace({
       name: 'settings',
       params: { section: destination },
@@ -342,13 +392,19 @@ watch(
   { immediate: true }
 )
 
-function openSection(section: SettingsSection): void {
-  void router.push({ name: 'settings', params: { section } })
+function sectionRoute(section: SettingsSection) {
+  const path = workspacePath(section)
+  if (path) return { path, query: { from: 'settings' } }
+  return { name: 'settings', params: { section }, query: {} }
 }
+
 
 function preloadSection(section: SettingsSection): void {
   const loader = (() => {
     switch (section) {
+      case 'node-pairing': return loadNodePairingPanel
+      case 'forwarding': return loadSmsForwardPanel
+      case 'call-integrations': return () => import('../components/HomeSIMServicesPanel.vue')
       case 'preferences':
         return loadAccountPreferencesPanel
       case 'security':
@@ -361,12 +417,6 @@ function preloadSection(section: SettingsSection): void {
         return loadAudioSettingsForm
       case 'devices':
         return loadDeviceConfigurationPanel
-      case 'telegram':
-        return loadTelegramSettingsForm
-      case 'bark':
-        return loadBarkSettingsPanel
-      case 'sms-forward':
-        return loadSmsForwardPanel
       case 'f50':
         return loadF50DevicePanel
       case 'airsim':
@@ -395,10 +445,14 @@ function preloadSection(section: SettingsSection): void {
         return loadAboutSettingsPanel
     }
   })()
-  void loader().catch(() => undefined)
+  void loader?.().catch(() => undefined)
 }
 
 function backToSettings(): void {
+  if (selectedSection.value === 'devices' && route.query.device) {
+    void router.push({ name: 'settings', params: { section: 'devices' }, query: { ...route.query, device: undefined } })
+    return
+  }
   if (
     selectedSection.value === 'users' &&
     (typeof route.query.user === 'string' || route.query.newUser === '1')
@@ -410,32 +464,7 @@ function backToSettings(): void {
     })
     return
   }
-  if (
-    selectedSection.value === 'telegram' &&
-    (typeof route.query.bot === 'string' || route.query.newBot === '1')
-  ) {
-    void router.push({
-      name: 'settings',
-      params: { section: 'telegram' },
-      query: { ...route.query, bot: undefined, newBot: undefined }
-    })
-    return
-  }
-  void router.push({ name: 'settings', params: { section: '' } })
-}
-
-function openDashboard(): void {
-  void router.push({
-    name: 'dashboard',
-    query: { item: 'overview', from: 'settings' }
-  })
-}
-
-function openTraffic(): void {
-  void router.push({
-    name: 'traffic',
-    query: { from: 'settings' }
-  })
+  void router.push(parentDestination.value)
 }
 
 async function logout(): Promise<void> {
@@ -453,129 +482,98 @@ async function logout(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void Promise.all([loadBootstrap(), loadDevices()])
-})
 </script>
 
 <template>
-  <section class="workspace settings-workspace" :class="{ 'has-selection': selectedSection }">
-    <aside class="list-pane settings-list-pane">
-      <header class="pane-header"><h1>{{ t('settings.title') }}</h1></header>
-      <div class="settings-search"><input v-model="settingsQuery" type="search" :placeholder="t('homesim.settingsSearch')" :aria-label="t('homesim.settingsSearch')" /><p v-if="!sectionGroups.length" role="status">{{ t('homesim.settingsNoResults') }}</p></div>
-      <div class="item-list settings-list">
-        <button
-          class="list-item settings-overview-link"
-          type="button"
-          @click="openDashboard"
-        >
-          <span class="settings-icon"><House :size="19" /></span>
-          <span class="list-item__content">
-            <strong>{{ t('dashboard.mobileOverview') }}</strong>
-            <small>{{ overviewSummary }}</small>
-          </span>
-        </button>
-        <button
-          class="list-item settings-overview-link settings-traffic-link"
-          type="button"
-          @click="openTraffic"
-        >
-          <span class="settings-icon"><ChartNoAxesCombined :size="19" /></span>
-          <span class="list-item__content">
-            <strong>{{ t('shell.traffic') }}</strong>
-            <small>{{ t('traffic.overview') }}</small>
-          </span>
-        </button>
-        <section
-          v-for="group in sectionGroups"
-          :key="group.id"
-          class="settings-nav-group"
-          :aria-labelledby="`settings-group-${group.id}`"
-        >
-          <h2 :id="`settings-group-${group.id}`" class="settings-nav-group__title">
-            {{ group.label }}
-          </h2>
-          <button
-            v-for="section in group.sections"
-            :key="section.id"
-            class="list-item"
-            :class="{ 'is-selected': selectedSection === section.id }"
-            :aria-current="selectedSection === section.id ? 'page' : undefined"
-            type="button"
-            @focus="preloadSection(section.id)"
-            @pointerenter="preloadSection(section.id)"
-            @click="openSection(section.id)"
-          >
-            <span class="settings-icon"><component :is="section.icon" :size="19" /></span>
-            <span class="list-item__content">
-              <strong>{{ section.label }}</strong>
-              <small>{{ section.description }}</small>
-            </span>
+  <section class="settings-workspace" :class="{ 'settings-workspace--users': selectedSection === 'users' }">
+    <div v-if="showSettingsNav" v-show="!compact || !selectedSection" class="settings-navigation">
+      <header class="settings-tools">
+        <h1>{{ t('settings.title') }}</h1>
+        <div class="settings-search">
+          <Search :size="16" aria-hidden="true" />
+          <input
+            ref="searchInput"
+            v-model="settingsQuery"
+            type="search"
+            :placeholder="t('homesim.settingsSearch')"
+            :aria-label="t('homesim.settingsSearch')"
+            @keydown.esc="clearSearch"
+            @keydown.enter="openSearchResult"
+          />
+          <button v-if="settingsQuery" type="button" :aria-label="t('common.clearSearch')" @click="clearSearch">
+            <X :size="15" />
           </button>
-        </section>
-        <footer class="settings-account">
-          <span class="settings-account__icon"><UserRound :size="19" /></span>
-          <span class="settings-account__identity">
-            <strong>{{ sessionState.username || t('settings.account') }}</strong>
-            <small>
-              {{
-                sessionState.role === 'admin'
-                  ? t('settings.administratorAccount')
-                  : t('settings.memberAccount')
-              }}
-            </small>
-            <small v-if="logoutError" class="settings-account__error" role="alert">
-              {{ logoutError }}
-            </small>
-          </span>
-          <button
-            class="icon-button"
-            type="button"
-            :title="t('settings.logout')"
-            :aria-label="t('settings.logout')"
-            :disabled="fixtureMode || logoutPending"
-            @click="logout"
-          >
-            <LoaderCircle v-if="logoutPending" class="spin" :size="19" />
-            <LogOut v-else :size="19" />
-          </button>
-        </footer>
-      </div>
-    </aside>
-
-    <article class="detail-pane settings-detail-pane">
-      <template v-if="selectedSection">
-        <header class="settings-detail-header">
-          <button
-            class="icon-button mobile-back"
-            type="button"
-            :title="t('settings.back')"
-            @click="backToSettings"
-          >
-            <ArrowLeft :size="20" />
-          </button>
-          <h2>{{ currentTitle }}</h2>
-        </header>
-
-        <div v-if="isAdmin && ['devices', 'diagnostics', 'about'].includes(selectedSection)" class="homesim-system-header">
-          <nav class="homesim-route-links" :aria-label="t('homesim.system')">
-            <RouterLink :class="{ 'is-current': selectedSection === 'devices' }" :to="{ name: 'settings', params: { section: 'devices' } }"><RadioTower :size="17" />{{ t('settings.devices') }}</RouterLink>
-            <RouterLink :class="{ 'is-current': selectedSection === 'diagnostics' }" :to="{ name: 'settings', params: { section: 'diagnostics' } }"><Activity :size="17" />{{ t('settings.diagnostics') }}</RouterLink>
-            <RouterLink :to="{ name: 'recordings' }"><AudioLines :size="17" />{{ t('shell.recordings') }}</RouterLink>
-            <RouterLink :to="{ name: 'traffic' }"><ChartNoAxesCombined :size="17" />{{ t('shell.traffic') }}</RouterLink>
-            <button
-              v-if="selectedSection === 'devices'"
-              class="secondary-button homesim-route-links__refresh"
-              type="button"
-              :title="t('common.refresh')"
-              :aria-label="t('common.refresh')"
-              @click="refreshDevices"
-            >
-              <RefreshCw :size="15" />{{ t('common.refresh') }}
-            </button>
-          </nav>
         </div>
-        <p v-if="selectedSection === 'telegram'" class="homesim-integration-note homesim-integration-note--header">{{ t('homesim.forwardHint') }}</p>
+      </header>
+
+      <nav class="workspace-section-nav settings-groups" :aria-label="t('settings.title')">
+        <section v-for="group in sectionGroups" :key="group.id" :aria-labelledby="'settings-group-' + group.id">
+          <h2 :id="'settings-group-' + group.id">{{ group.label }}</h2>
+          <RouterLink
+            v-for="section in group.sections" :key="section.id"
+            :to="sectionRoute(section.id)"
+            :class="{ 'is-current': selectedSection === section.id }"
+            :aria-current="selectedSection === section.id ? 'page' : undefined"
+            :title="section.description || section.label"
+            @click="settingsQuery = ''"
+            @focus="preloadSection(section.id)" @pointerenter="preloadSection(section.id)"
+          >
+            <component :is="section.icon" :size="17" aria-hidden="true" />
+            <span class="settings-link-copy">
+              {{ section.label }}
+              <small v-if="section.description">{{ section.description }}</small>
+            </span>
+            <ArrowUpRight v-if="workspacePath(section.id)" class="settings-jump" :size="14" aria-hidden="true" />
+          </RouterLink>
+        </section>
+        <p v-if="!sectionGroups.length" role="status">{{ t('homesim.settingsNoResults') }}</p>
+      </nav>
+      <footer class="settings-account">
+        <span class="settings-account__icon"><UserRound :size="19" /></span>
+        <span class="settings-account__identity">
+          <strong>{{ sessionState.username || t('settings.account') }}</strong>
+          <small>
+            {{
+              sessionState.role === 'admin'
+                ? t('settings.administratorAccount')
+                : t('settings.memberAccount')
+            }}
+          </small>
+          <small v-if="logoutError" class="settings-account__error" role="alert">
+            {{ logoutError }}
+          </small>
+        </span>
+        <button
+          class="icon-button"
+          type="button"
+          :title="t('settings.logout')"
+          :aria-label="t('settings.logout')"
+          :disabled="fixtureMode || logoutPending"
+          @click="logout"
+        >
+          <LoaderCircle v-if="logoutPending" class="spin" :size="19" />
+          <LogOut v-else :size="19" />
+        </button>
+      </footer>
+    </div>
+
+    <article v-if="!compact || selectedSection" class="settings-detail-pane">
+      <template v-if="selectedSection && current">
+        <header class="settings-detail-header" :class="{ 'with-refresh': selectedSection === 'devices' }">
+          <button v-if="showBack || selectedSection === 'users'" type="button"
+            :class="{ 'only-narrow': !showBack }"
+            class="section-back" @click="backToSettings">
+            <ArrowLeft :size="16" />{{ t('homesim.navigation.back', { page: parentLabel }) }}
+          </button>
+          <div class="settings-heading">
+            <h2>{{ current.label }}</h2>
+            <p v-if="showSettingsNav && current.description">{{ current.description }}</p>
+          </div>
+          <button v-if="selectedSection === 'devices'" class="secondary-button device-refresh" type="button"
+            :aria-busy="refreshingDevices" :disabled="refreshingDevices" @click="refreshDevices">
+            <RefreshCw :class="{ spin: refreshingDevices }" :size="15" />{{ t('common.refresh') }}
+          </button>
+        </header>
 
         <SettingsContentTransition :content-key="selectedSection">
           <SettingsAsyncBoundary
@@ -583,7 +581,11 @@ onMounted(() => {
             :loading-shape="settingsLoadingShape"
             :has-selection="settingsSkeletonHasSelection"
           >
-            <div v-if="selectedSection === 'preferences'" class="settings-content">
+            <div v-if="selectedSection === 'forwarding'" class="settings-content">
+              <PageContentFrame mode="reading"><SmsForwardPanel :key="sessionState.userID + ':' + sessionState.role" /></PageContentFrame>
+            </div>
+            <div v-else-if="selectedSection === 'node-pairing'" class="settings-content"><NodePairingPanel /></div>
+            <div v-else-if="selectedSection === 'preferences'" class="settings-content preferences-content">
               <PageContentFrame mode="reading">
                 <AccountPreferencesPanel />
               </PageContentFrame>
@@ -611,7 +613,7 @@ onMounted(() => {
             <div v-else-if="selectedSection === 'audio'" class="settings-content">
               <PageContentFrame mode="reading">
                 <AudioSettingsForm />
-                <details v-if="isAdmin" class="settings-experimental"><summary class="ui-disclosure-summary">{{ t('homesim.settingsExperimental') }}</summary><HomeSIMServicesPanel /></details>
+
               </PageContentFrame>
             </div>
 
@@ -619,26 +621,7 @@ onMounted(() => {
               v-else-if="selectedSection === 'devices'"
               class="settings-content settings-content--master-detail"
             >
-              <DeviceConfigurationPanel :key="`devices-${devicesRefreshTick}`" />
-            </div>
-
-            <div
-              v-else-if="selectedSection === 'telegram'"
-              class="settings-content settings-content--master-detail"
-            >
-              <TelegramSettingsForm />
-            </div>
-
-            <div v-else-if="selectedSection === 'bark'" class="settings-content">
-              <PageContentFrame mode="reading">
-                <BarkSettingsPanel />
-              </PageContentFrame>
-            </div>
-
-            <div v-else-if="selectedSection === 'sms-forward'" class="settings-content">
-              <PageContentFrame mode="reading">
-                <SmsForwardPanel />
-              </PageContentFrame>
+              <DeviceConfigurationPanel />
             </div>
 
             <div v-else-if="selectedSection === 'f50'" class="settings-content">
@@ -675,6 +658,9 @@ onMounted(() => {
             <div v-else-if="selectedSection === 'dht'" class="settings-content">
               <PageContentFrame mode="reading"><DHTPanel /></PageContentFrame>
             </div>
+            <div v-else-if="selectedSection === 'call-integrations'" class="settings-content">
+              <PageContentFrame mode="reading"><HomeSIMServicesPanel /></PageContentFrame>
+            </div>
             <div v-else-if="selectedSection === 'call-services'" class="settings-content">
               <PageContentFrame mode="reading"><CallServicesPanel /></PageContentFrame>
             </div>
@@ -694,7 +680,7 @@ onMounted(() => {
 
             <div v-else-if="selectedSection === 'diagnostics'" class="settings-content">
               <PageContentFrame mode="fluid">
-                <p class="homesim-integration-note">{{ t('homesim.systemHint') }}</p>
+
                 <NasPreflightPanel />
                 <DiagnosticsPanel />
               </PageContentFrame>
@@ -715,63 +701,257 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.settings-search { padding: 0 16px 12px; }
-.settings-experimental { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
-.settings-search input { width: 100%; min-height: 40px; border: 1px solid var(--border); border-radius: var(--radius-control); padding: 8px 12px; background: var(--surface); color: var(--text); }
-.settings-search p { color: var(--muted); font-size: 13px; padding-top: 8px; }
-.settings-nav-group .list-item { border-radius: var(--radius-control); margin-block: 2px; }
-.settings-nav-group .list-item__content small { line-height: 1.5; overflow-wrap: anywhere; }
-.settings-nav-group {
+.settings-workspace {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.settings-navigation, .settings-detail-pane {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+}
+.settings-detail-pane { flex: 1; }
+.settings-navigation {
+  flex: 0 0 clamp(208px, 22%, 280px);
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.settings-tools { padding: 20px 16px 12px; }
+.settings-tools h1 { margin: 0 0 16px 4px; font-size: 1.22rem; }
+.settings-search { position: relative; color: var(--muted); }
+.settings-search svg { flex-shrink: 0; }
+.settings-search > svg, .settings-search button {
+  position: absolute;
+  inset-block: 0;
+  margin-block: auto;
+}
+.settings-search > svg { inset-inline-start: 12px; pointer-events: none; }
+.settings-search:focus-within { color: var(--accent-strong); }
+.settings-search input {
+  min-width: 0;
+  width: 100%;
+  height: 40px;
+  padding-inline: 35px;
+  color: var(--text);
+  font-size: .8125rem;
+  border: 1px solid var(--border);
+}
+.settings-search input::-webkit-search-cancel-button { display: none; }
+.settings-search button {
   display: grid;
-  padding-block: 10px 4px;
+  place-items: center;
+  inset-inline-end: 2px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted-strong);
 }
-
-.settings-nav-group + .settings-nav-group {
-  margin-top: 6px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+.settings-search button:hover { background: var(--surface-hover); }
+.settings-navigation .settings-groups {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 0 12px 18px;
+  border: 0;
+  background: transparent;
 }
-
-.settings-nav-group__title {
+.settings-groups section + section { margin-top: 12px; }
+.settings-groups h2 {
+  padding: 7px 10px;
   margin: 0;
-  padding: 0 12px 6px;
+  font-size: .72rem;
+  font-weight: 600;
+  letter-spacing: .035em;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 750;
-  letter-spacing: 0.08em;
-  line-height: 1.2;
-  text-transform: uppercase;
 }
-
+.settings-groups a {
+  display: flex;
+  min-height: 40px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 11px;
+  font-weight: 500;
+  border-radius: 10px;
+  text-decoration: none;
+}
+.settings-groups a svg { flex: none; color: var(--muted); }
+.settings-groups a.is-current { font-weight: 650; color: var(--accent-strong); background: var(--accent-soft); }
+.settings-groups a:is(.is-current, :hover) svg { color: var(--accent-strong); }
+.settings-link-copy { min-width: 0; flex: 1; white-space: normal; overflow-wrap: anywhere; }
+.settings-link-copy small { display: none; }
+.settings-groups > p { padding: 12px; font-size: .83rem; line-height: 1.7; color: var(--muted); }
+.settings-account__icon { color: var(--accent-strong); background: var(--accent-soft); }
+.settings-account .icon-button:hover { color: var(--danger); background: var(--danger-soft); }
+.section-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: .8125rem;
+  color: var(--muted-strong);
+  background: var(--surface-subtle);
+}
+.section-back:hover { color: var(--accent-strong); background: var(--accent-soft); }
+.section-back.only-narrow { display: none; }
+.settings-detail-header {
+  padding: 14px 24px;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--surface);
+}
+.settings-heading { min-width: 0; flex: 1 1 120px; }
+.settings-heading p { margin: 4px 0 0; font-size: .78rem; color: var(--muted); }
+.device-refresh { margin-inline-start: auto; }
 .settings-content {
   flex: 1 1 auto;
+  overscroll-behavior: contain;
   container-type: inline-size;
 }
-
 .settings-content.settings-content--master-detail {
   display: flex;
   min-height: 0;
   padding: 0;
   overflow: hidden;
 }
+.preferences-content .page-content-frame, .settings-detail-pane :deep(.security-settings-panel) {
+  max-width: var(--settings-preference-content-max);
+  margin-inline: auto;
+}
+.preferences-content :deep(.account-settings-panel) {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  padding-inline: clamp(12px, 3cqi, 24px);
+}
+.preferences-content :deep(.settings-preference-row) { padding-block: 12px; }
+.preferences-content :deep(.settings-preference-row:last-child) { border-bottom: 0; }
+.preferences-content :deep(.homesim-appearance-setting) { margin-bottom: 14px; border-radius: 14px; }
+.settings-detail-pane :deep(.security-settings-panel) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.settings-detail-pane :deep(.security-settings-panel .security-identity),
+.settings-detail-pane :deep(.security-settings-panel .account-security) {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--surface);
+}
+.settings-detail-pane :deep(.account-security .account-security__form) { max-width: none; }
+.settings-detail-pane :deep(.security-settings-panel .account-sessions) { grid-template-columns: minmax(0, 1fr); }
+.settings-detail-pane :deep(.account-sessions .settings-control-row__identity) { max-width: 100%; }
+.settings-detail-pane :deep(.account-sessions .settings-control-row small) { white-space: normal; overflow-wrap: anywhere; }
 
-/*
- * A compact desktop cannot carry the app rail, settings directory, resource
- * rail, and editor at once. Keep the desktop shell, but make the settings
- * directory and selected section separate steps until the workspace widens.
- */
+/* Module tabs sit below the selected line. Keep the selector readable at
+   laptop widths and make the detail tabs wrap rather than hiding actions. */
+.settings-detail-pane :deep(.device-workspace__selector) {
+  --device-workspace-gutter: 14px;
+  background: var(--background);
+}
+.settings-detail-pane :deep(.module-grid .module-card) { max-width: none; }
+.settings-detail-pane :deep(.module-card .module-card__main) { padding: 14px; }
+.settings-detail-pane :deep(.module-card .module-card__facts) {
+  gap: 9px;
+  padding: 10px;
+}
+.settings-detail-pane :deep(.module-card .module-card__facts dd) { font-size: .8rem; }
+.settings-detail-pane :deep(.module-card__imei-fact .sensitive-value) { gap: 1px; }
+.settings-detail-pane :deep(.module-card .module-card__footer) {
+  min-height: 48px;
+  flex-basis: auto;
+  padding: 8px 12px;
+}
+.settings-detail-pane :deep(.module-card .module-card__capabilities) { flex-wrap: wrap; }
+.settings-detail-pane :deep(.module-name-edit-button),
+.settings-detail-pane :deep(.module-name-editor button) { background: var(--surface-hover); }
+.settings-detail-pane :deep(.device-detail .device-tabs) {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  padding-block: 8px;
+}
+.settings-detail-pane :deep(.device-tabs button) {
+  min-width: 0;
+  min-height: 38px;
+  padding: 5px 4px;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: var(--muted-strong);
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+.settings-detail-pane :deep(.device-tabs button:hover) { background: var(--surface-hover); }
+.settings-detail-pane :deep(.device-tabs button.is-selected) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: var(--accent-border);
+  font-weight: 650;
+}
+@media (min-width: 861px) {
+  .settings-workspace .settings-detail-pane .settings-content :deep(.device-workspace) {
+    grid-template-columns: clamp(264px, 31%, 390px) minmax(0, 1fr);
+    --device-workspace-gutter: clamp(14px, 2vw, 28px);
+  }
+}
+@container (max-width: 380px) {
+  .settings-detail-pane :deep(.module-card .module-card__capabilities > span) {
+    width: 23px;
+    gap: 0;
+    justify-content: center;
+    font-size: 0;
+  }
+  .settings-detail-pane :deep(.module-card__capabilities > span svg) { width: 17px; height: 17px; }
+}
+@container (max-width: 290px) {
+  .settings-detail-pane :deep(.module-card .module-card__main) { padding: 10px; }
+  .settings-detail-pane :deep(.module-card .module-card__facts) { padding: 8px; }
+  .settings-detail-pane :deep(.module-card .module-card__facts dd) { font-size: .76rem; }
+  .settings-detail-pane :deep(.module-card .module-card__capabilities) { gap: 4px; }
+}
 @media (min-width: 861px) and (max-width: 1100px) {
-  .settings-workspace {
-    grid-template-columns: minmax(0, 1fr);
+  /* The user editor already owns a list and detail pane. Leave room for both. */
+  .settings-workspace--users .settings-navigation { display: none; }
+  .section-back.only-narrow { display: inline-flex; }
+  .settings-detail-pane :deep(.device-detail .device-tabs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .settings-navigation { flex: 1; border: 0; background: var(--background); }
+  .settings-tools { padding: 14px 14px 8px; }
+  .settings-tools h1 { display: none; }
+  .settings-search input { height: 44px; font-size: 1rem; }
+  .settings-navigation .settings-groups { padding-inline: 14px; }
+  .settings-groups h2 { padding: 8px 3px; font-size: .8rem; }
+  .settings-groups a {
+    border-radius: 0;
+    padding: 11px 14px;
+    min-height: 52px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: .9rem;
+    border: 1px solid var(--border);
   }
-
-  .settings-workspace.has-selection > .settings-list-pane,
-  .settings-workspace:not(.has-selection) > .settings-detail-pane {
-    display: none;
+  .settings-groups a:first-of-type { border-radius: 14px 14px 0 0; }
+  .settings-groups a:last-of-type { border-radius: 0 0 14px 14px; }
+  .settings-groups a:only-of-type { border-radius: 14px; }
+  .settings-groups a + a { border-block-start: 0; }
+  .settings-groups a svg:not(.settings-jump) { color: var(--accent-strong); }
+  .settings-link-copy small {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    line-height: 1.5;
+    font-size: .75rem;
   }
-
-  .settings-detail-header .mobile-back {
-    display: inline-grid;
-  }
+  .settings-account { background: var(--surface); }
+  .settings-detail-header.with-refresh { display: flex; min-height: 0; padding: 6px 14px; }
+  .settings-detail-header :is(.settings-heading, .section-back) { display: none; }
+  .settings-detail-pane :deep(.device-detail .device-tabs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 </style>

@@ -37,6 +37,7 @@ import {
   type SecurityRow
 } from '../api/dashboardCards'
 import type { NodeTrust } from '../api/nodeSecurity'
+import { fixtureMode } from '../api/client'
 import { sessionState } from '../state/session'
 import { refreshDeviceWorkspace } from '../state/workspace'
 import SensitiveValue from './SensitiveValue.vue'
@@ -123,6 +124,7 @@ async function loadCards(): Promise<void> {
   // app already holds. Asking for a posture and a day's statistics nothing
   // will draw is traffic for no screen.
   if (props.mode === 'device') return
+  if (fixtureMode || document.hidden) return
   // ONE DEVICE'S OWN FIGURES. For a Node the gateway counts by device
   // (`?node_id=`), so two devices can never be drawn with one set of numbers.
   // That query is administrators-only; a member keeps the line-scoped figures

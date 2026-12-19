@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { CloudUpload, LoaderCircle, RotateCcw } from '@lucide/vue'
-import { backupContactsToNAS } from '../api/client'
+import { backupContactsToNAS, fixtureMode } from '../api/client'
 import {
   listContactBackups,
   readContactBackup,
@@ -12,6 +12,8 @@ import { planContactImport, type TransferContact } from '../utils/contactTransfe
 import {
   bootstrapResource,
   contactsResource,
+  contactsPagination,
+  loadMoreContacts,
   loadBootstrap,
   loadContacts,
   saveContact
@@ -58,8 +60,9 @@ const receipt = ref('')
 const storagePath = ref('')
 
 async function backup(): Promise<void> {
-  if (busy.value) return
+  if (fixtureMode || busy.value || listing.value || restoring.value) return
   busy.value = true
+  storagePath.value = ''
   error.value = ''
   receipt.value = ''
   try {
@@ -67,7 +70,8 @@ async function backup(): Promise<void> {
     receipt.value = `${t('homesim.backupSaved', { count: result.count })} · ${result.filename}`
     storagePath.value = result.directory
     // The list the restore picker shows is now out of date by exactly one.
-    if (backups.value.length) void refreshBackups()
+    await refreshBackups()
+    if (backups.value.some(item => item.filename === result.filename)) chosen.value = result.filename
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : t('homesim.backupFailed')
   } finally {
@@ -84,6 +88,8 @@ const chosen = ref('')
 const listing = ref(false)
 const listed = ref(false)
 const restoring = ref(false)
+const emit = defineEmits<{ busy: [active: boolean] }>()
+watch([busy, restoring], () => emit('busy', busy.value || restoring.value), { flush: 'sync' })
 
 /**
  * The region a bare national number is read against, resolved the same way the
@@ -121,13 +127,14 @@ const backupOptions = computed(() =>
 
 /** What the picker says before anything has been chosen, which is three states. */
 const pickerPlaceholder = computed(() => {
+  if (fixtureMode) return t('homesim.fixture')
   if (listing.value) return t('common.loading')
   if (listed.value && !backups.value.length) return t('homesim.restoreNone')
   return t('homesim.restoreChoose')
 })
 
 async function refreshBackups(): Promise<void> {
-  if (listing.value) return
+  if (fixtureMode || listing.value) return
   listing.value = true
   error.value = ''
   try {
@@ -179,7 +186,7 @@ onMounted(() => { void refreshBackups() })
 
 async function restore(): Promise<void> {
   const filename = chosen.value
-  if (!filename || restoring.value) return
+  if (fixtureMode || !filename || restoring.value || listing.value || busy.value) return
   const confirmed = await requestConfirmation({
     title: t('homesim.restoreConfirmTitle'),
     message: t('homesim.restoreConfirmMessage', { filename })
@@ -187,6 +194,7 @@ async function restore(): Promise<void> {
   if (!confirmed) return
 
   restoring.value = true
+  storagePath.value = ''
   error.value = ''
   receipt.value = ''
   try {
@@ -202,13 +210,28 @@ async function restore(): Promise<void> {
     // taken from whatever the list happened to have loaded: a stale list means
     // matching against people who are no longer there.
     await loadBootstrap()
-    await loadContacts(true)
+    if (!(await loadContacts(true))) throw new Error(t('contacts.loadFailed'))
+    // Matching a partial first page would re-create contacts from later pages.
+    // Abort before any write on a failed page, stalled cursor or concurrent reload.
+    const seen = new Set<string>()
+    const generation = contactsPagination.generation
+    while (contactsPagination.hasMore) {
+      const cursor = contactsPagination.nextCursor
+      if (!cursor || seen.has(cursor) || contactsPagination.loadingMore) throw new Error(t('contacts.loadFailed'))
+      seen.add(cursor)
+      if (!(await loadMoreContacts()) || contactsPagination.generation !== generation) {
+        throw new Error(t('contacts.loadFailed'))
+      }
+    }
 
     let created = 0
     let updated = 0
     let skipped = 0
     let failed = 0
     for (const transfer of transfers) {
+      if (contactsPagination.generation !== generation || contactsResource.status !== 'ready') {
+        throw new Error(t('contacts.loadFailed'))
+      }
       const plan = planContactImport(transfer, contactsResource.data, defaultRegion.value)
       if (plan.conflict || !plan.input) {
         skipped += 1
@@ -238,7 +261,7 @@ async function restore(): Promise<void> {
       <strong>{{ t('homesim.nasBackup') }}</strong>
       <small>{{ t('homesim.backupHint') }}</small>
     </div>
-    <button class="secondary-button" type="button" :disabled="busy" @click="backup">
+    <button class="secondary-button" type="button" :disabled="fixtureMode || busy || listing || restoring" @click="backup">
       <LoaderCircle v-if="busy" class="spin" :size="16" />
       <CloudUpload v-else :size="16" />{{ t(busy ? 'homesim.backupBusy' : 'homesim.backupNow') }}
     </button>
@@ -254,14 +277,14 @@ async function restore(): Promise<void> {
           :options="backupOptions"
           :label="t('homesim.restoreChoose')"
           :placeholder="pickerPlaceholder"
-          :disabled="listing || restoring"
+          :disabled="fixtureMode || listing || restoring || busy"
           compact
           @change="value => (chosen = value)"
         />
         <button
           class="secondary-button"
           type="button"
-          :disabled="!chosen || restoring || listing"
+          :disabled="fixtureMode || !chosen || restoring || listing || busy"
           @click="restore"
         >
           <LoaderCircle v-if="restoring" class="spin" :size="16" />

@@ -24,12 +24,9 @@ const networkState = readFileSync(
   'utf8'
 )
 
-test('traffic is a primary route after recordings with exact active state', () => {
-  const recordingIndex = appShell.indexOf("{ name: 'recordings'")
-  const trafficIndex = appShell.indexOf("{ name: 'traffic'")
-  assert.ok(recordingIndex >= 0 && trafficIndex > recordingIndex)
-  assert.match(appShell, /label: t\('shell\.traffic'\), icon: ChartNoAxesCombined/)
-  assert.match(appShell, /route\.name === item\.name/)
+test('the primary Network destination opens the traffic view with exact active state', () => {
+  assert.match(appShell, /const primaryNav = computed\([\s\S]*?name: 'traffic', label: t\('workspaceRedesign\.network'\), icon: ChartNoAxesCombined/)
+  assert.match(appShell, /function primaryNavItemCurrent[\s\S]*?return route\.name === name/)
   assert.match(router, /path: 'traffic',\s*name: 'traffic'/)
   assert.match(router, /views\/TrafficView\.vue/)
 })
@@ -107,11 +104,11 @@ test('traffic line cards use a balanced responsive information grid', () => {
   )
   assert.match(
     trafficView,
-    /\.traffic-line-grid\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(320px,\s*420px\)\)[\s\S]*justify-content:\s*start/
+    /\.traffic-line-grid\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*330px\),\s*1fr\)\)[\s\S]*justify-content:\s*start/
   )
   assert.match(
     trafficView,
-    /\.traffic-line-grid\s*>\s*:deep\(\.traffic-line-card\)\s*\{[\s\S]*width:\s*100%[\s\S]*max-width:\s*420px/
+    /\.traffic-line-grid\s*>\s*:deep\(\.traffic-line-card\)\s*\{[\s\S]*width:\s*100%[\s\S]*max-width:\s*none/
   )
   assert.match(
     trafficView,

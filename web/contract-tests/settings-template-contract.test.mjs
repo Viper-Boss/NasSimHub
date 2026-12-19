@@ -25,28 +25,28 @@ test('settings navigation groups personal and managed surfaces behind one visibi
   const view = await source('../src/views/SettingsView.vue')
   assert.deepEqual(
     visibleSettingsSectionIDs({ isAdmin: false, canPairIOS: false }),
-    ['preferences', 'security', 'audio', 'contacts', 'devices', 'telegram']
+    ['preferences', 'forwarding', 'security', 'audio', 'contacts', 'devices']
   )
   assert.deepEqual(
     visibleSettingsSectionIDs({ isAdmin: false, canPairIOS: true }),
-    ['preferences', 'security', 'audio', 'pairing', 'contacts', 'devices', 'telegram']
+    ['preferences', 'forwarding', 'security', 'audio', 'pairing', 'contacts', 'devices']
   )
   // NKN sections stay hidden until the dial-pad unlock ("nkn").
   assert.deepEqual(
     visibleSettingsSectionIDs({ isAdmin: true, canPairIOS: true }),
     [
       'preferences',
+      'forwarding',
       'security',
       'audio',
       // Forwarding can divert every incoming call, so it is admin-only.
       'call-services',
+      'call-integrations',
       'pairing',
+      'node-pairing',
       'contacts',
       'users',
       'devices',
-      'telegram',
-      'bark',
-      'sms-forward',
       'f50',
       // Pairs an iPhone that then acts for the administrator who paired it.
       'airsim',
@@ -65,27 +65,23 @@ test('settings navigation groups personal and managed surfaces behind one visibi
     !visibleSettingsSectionIDs({ isAdmin: false, canPairIOS: true, nknUnlocked: true })
       .includes('nkn-network')
   )
-  for (const section of ['preferences', 'security']) {
-    assert.equal(settingsSectionGroup(section), 'personal')
+  const groups = {
+    general: ['preferences'],
+    communication: ['forwarding', 'contacts', 'audio', 'call-services', 'call-integrations'],
+    security: ['security', 'users'],
+    devices: ['devices', 'f50', 'diagnostics', 'pairing', 'airsim', 'node-pairing', 'rustsimhub-bluetooth'],
+    network: ['net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard', 'dht'],
+    system: ['about']
   }
-  for (const section of [
-    'users',
-    'diagnostics',
-    'about'
-  ]) {
-    assert.equal(settingsSectionGroup(section), 'management')
-  }
-  for (const section of ['audio', 'contacts', 'devices', 'telegram', 'bark', 'sms-forward', 'airsim', 'rustsimhub-bluetooth']) {
-    assert.equal(settingsSectionGroup(section), 'communication')
-  }
-  for (const section of ['pairing', 'f50', 'net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard']) {
-    assert.equal(settingsSectionGroup(section), 'network')
+  for (const [group, sections] of Object.entries(groups)) {
+    for (const section of sections) assert.equal(settingsSectionGroup(section), group)
   }
   assert.ok(visibleSettingsSectionIDs({isAdmin:true, canPairIOS:true, advancedNetwork:true}).includes('wireguard'))
   assert.ok(!visibleSettingsSectionIDs({isAdmin:false, canPairIOS:true, advancedNetwork:true}).includes('wireguard'))
 
   assert.match(view, /v-for="group in sectionGroups"/)
-  assert.match(view, /class="settings-nav-group"/)
+  assert.match(view, /class="workspace-section-nav settings-groups"/)
+  assert.doesNotMatch(view, /<aside class="list-pane settings-list-pane"/)
   assert.match(view, /visibleSettingsSectionIDs\(/)
   assert.match(view, /settingsSectionGroup\(section\.id\)/)
 })
@@ -101,11 +97,11 @@ test('settings landing remains a directory and mobile preference rows keep balan
   assert.doesNotMatch(shell, /settingsLanding/)
   assert.match(
     shell,
-    /class="rail-link"[\s\S]*:class="\{ 'is-current': route\.name === 'settings' && !\['devices', 'diagnostics', 'about', 'telegram', 'preferences'\]\.includes\(String\(route\.params\.section\)\) \}"[\s\S]*:to="\{ name: 'settings' \}"/
+    /class="rail-link"\s+:class="\{ 'is-current': inSettings \}"\s+:to="\{ name: 'settings', params: \{ section: '' \} \}"/
   )
   assert.match(
     view,
-    /<div class="item-list settings-list">[\s\S]*<footer class="settings-account">[\s\S]*<\/footer>\s*<\/div>\s*<\/aside>/
+    /<footer class="settings-account">[\s\S]*@click="logout"/
   )
   assert.match(view, /:disabled="fixtureMode \|\| logoutPending"/)
   assert.doesNotMatch(account, /class="account-preferences"/)
@@ -155,9 +151,8 @@ test('settings pages use the shared layout templates and the device workbench ex
     /\.contact-sync-direction \{[\s\S]*grid-template-columns: minmax\(112px, max-content\) minmax\(0, 1fr\);[\s\S]*text-align: left;/
   )
   assert.doesNotMatch(contactSync, /\.contact-sync-direction \{[^}]*0\.35fr/)
-  for (const resourceEditor of [users, telegram]) {
-    assert.match(resourceEditor, /SettingsMasterDetail/)
-  }
+  assert.match(users, /SettingsMasterDetail/)
+  assert.doesNotMatch(telegram, /SettingsMasterDetail/)
   assert.match(devices, /DeviceWorkspace/)
   assert.match(devices, /#selector/)
   assert.doesNotMatch(devices, /SettingsMasterDetail/)
@@ -347,7 +342,7 @@ test('page-level async settings share one mutually exclusive skeleton boundary',
     'master-detail',
     'modules-two',
     'preferences',
-    'master-detail',
+    'form',
     'workbench',
     null,
     'detail-form',
@@ -416,11 +411,11 @@ test('master-detail resources use the template-owned search field', async () => 
   assert.match(masterDetail, /searchQuery: string/)
   assert.match(masterDetail, /searchPlaceholder: string/)
   assert.match(masterDetail, /class="settings-master-detail__search"/)
-  for (const resource of [users, telegram]) {
+  for (const resource of [users]) {
     assert.match(resource, /v-model:search-query="searchQuery"/)
     assert.doesNotMatch(resource, /#sidebar-toolbar|class="user-search"/)
   }
-  assert.match(telegram, /v-for="unit in filteredTelegramUnits"/)
+  assert.doesNotMatch(telegram, /#sidebar-toolbar|filteredTelegramUnits/)
 })
 
 test('settings scroll owners share one page-end gutter', async () => {
@@ -489,10 +484,8 @@ test('settings drilldown aligns with the shell compact breakpoint', async () => 
   assert.match(style, /@keyframes mobile-drilldown-forward/)
   assert.doesNotMatch(masterDetail, /mobileMode|--stack/)
   assert.match(users, /class="settings-resource-row user-row/)
-  assert.match(telegram, /class="settings-resource-row telegram-unit-row/)
-  assert.match(telegram, /route\.query\.bot/)
-  assert.match(telegram, /route\.query\.newBot/)
-  assert.match(shell, /const settingsTelegramDetailOpen = computed/)
+  assert.doesNotMatch(telegram, /route\.query\.bot|SettingsMasterDetail/)
+  assert.doesNotMatch(shell, /settingsTelegramDetailOpen/)
   assert.match(devices, /route\.query\.device/)
   assert.match(devices, /updateDeviceRoute\(line\.id\)/)
   assert.doesNotMatch(devices, /device-detail-back|<ArrowLeft/)
@@ -500,10 +493,10 @@ test('settings drilldown aligns with the shell compact breakpoint', async () => 
   assert.match(shell, /const mobileDrilldownControlsHidden = computed/)
   assert.match(shell, /'is-hidden-on-mobile': mobileDrilldownControlsHidden/)
   assert.match(style, /\.shell-header__controls\.is-hidden-on-mobile \{\s*display: none;/)
-  assert.match(view, /selectedSection\.value === 'telegram'/)
+  assert.match(view, /selectedSection === 'forwarding'/)
   assert.match(
     view,
-    /@media \(min-width: 861px\) and \(max-width: 1100px\)[\s\S]*\.settings-workspace\.has-selection > \.settings-list-pane,[\s\S]*display: none;/
+    /class="section-back" @click="backToSettings"/
   )
 })
 
@@ -524,10 +517,7 @@ test('settings sections animate while resource and communication entities switch
   assert.doesNotMatch(masterDetail, /settings-master-detail-content-in|opacity:\s*0/)
   assert.doesNotMatch(masterDetail, /<Transition/)
   assert.match(users, /:detail-key="creating \? '__new_member__' : selectedID"/)
-  assert.match(
-    telegram,
-    /:detail-key="creating \? '__telegram_bot_draft__' : selectedID"/
-  )
+  assert.doesNotMatch(telegram, /SettingsMasterDetail/)
 })
 
 test('page width modes are shared instead of owned by business panels', async () => {

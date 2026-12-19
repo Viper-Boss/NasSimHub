@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { hubWord } from '../i18n/hubTools'
+import { useCommunicationLabels } from '../components/workspace/communicationLabels'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  PhoneMissed,
   LoaderCircle,
   Mail,
   MailOpen,
@@ -29,6 +32,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
+import CommunicationStart from '../components/workspace/CommunicationStart.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -50,6 +54,7 @@ import {
   recordingCatalogState,
   refreshRecordingWorkspace
 } from '../state/recording'
+import { lineIsOffline } from '../state/lineSelection'
 import { openDialer, openDialerAndCall } from '../state/ui'
 import {
   bootstrapResource,
@@ -73,10 +78,12 @@ import {
   setCallsFavorite,
   updateMissedCallsReadState
 } from '../state/workspace'
+import { homeTime } from '../components/workspace/communicationTime'
 import { formatDateTime, formatDuration } from '../utils/format'
 import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 
+const copy = useCommunicationLabels()
 const props = withDefaults(
   defineProps<{
     embeddedCallId?: string
@@ -157,7 +164,7 @@ const filteredCalls = computed(() => {
         !filteredLine || (callLine ? lineKey(callLine) === lineFilterKey.value : false)
       const matchesSearch =
         !query ||
-        (call.display_name || '').toLocaleLowerCase().includes(query) ||
+        displayName(call).toLocaleLowerCase().includes(query) ||
         (digits.length > 0 && call.remote_number.replace(/\D/g, '').includes(digits))
       return (
         matchesFilter &&
@@ -169,6 +176,7 @@ const filteredCalls = computed(() => {
     .slice()
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
 })
+const pendingMissed = computed(() => filteredCalls.value.filter(call => call.missed && !call.read))
 const embedded = computed(() => Boolean(props.embeddedCallId))
 const selectedId = computed(() =>
   props.embeddedCallId ||
@@ -246,9 +254,10 @@ function setFavoriteFilter(value: boolean): void {
 
 function displayName(call: CallRecord): string {
   return (
-    call.display_name ||
     contactForNumber(call.remote_number)?.display_name ||
-    callDisplayNumber(call)
+    call.display_name ||
+    callDisplayNumber(call) ||
+    t('calls.unknownNumber')
   )
 }
 
@@ -291,7 +300,7 @@ function callLineFallback(call: CallRecord): string {
 
 function actionLineKey(call: CallRecord): string {
   const line = lines.value.find(candidate => lineKey(candidate) === call.line_id)
-  return line ? call.line_id : ''
+  return line || lineIsOffline(call.line_id) ? call.line_id : ''
 }
 
 function selectCall(call: CallRecord): void {
@@ -476,6 +485,12 @@ function onSelectionKeydown(event: KeyboardEvent): void {
 
 function callBack(call: CallRecord): void {
   if (dialUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
+  // An old SIM may no longer be in the catalog. Never immediately redial on
+  // a different SIM just because the originating line cannot be resolved.
+  if (call.line_id && !actionLineKey(call)) {
+    openDialer(call.remote_number, displayName(call))
+    return
+  }
   openDialerAndCall(call.remote_number, displayName(call), actionLineKey(call))
 }
 
@@ -556,11 +571,12 @@ watch(
       !call &&
       status === 'ready' &&
       hasMore &&
-      !loadingMore
+      !loadingMore && !callsPagination.error
     ) {
       void loadMoreCalls()
     }
-  }
+  },
+  { immediate: true }
 )
 
 function acknowledgeSelectedMissedCall(): void {
@@ -634,12 +650,12 @@ onBeforeUnmount(() => {
         compact-mode="hidden"
         :count="
           !initialLoading && callsResource.status === 'ready'
-            ? callsResource.data.length
+            ? filteredCalls.length
             : undefined
         "
       >
         <template #actions>
-          <RouterLink class="secondary-button" :to="{ name: 'settings', params: { section: 'audio' } }">{{ t('homesim.services.title') }}</RouterLink>
+          <RouterLink to="/center/quality" class="pane-create-button" :title="hubWord('k125')">{{hubWord('k210')}}</RouterLink>
           <button type="button" class="pane-create-button" :title="t('shell.openDialer')" @click="openDialer()">
             <Phone :size="18" /><span>{{ t('dialer.title') }}</span>
           </button>
@@ -681,6 +697,7 @@ onBeforeUnmount(() => {
               :key="item.value"
               type="button"
               :class="{ 'is-active': filter === item.value }"
+              :aria-pressed="filter === item.value"
               @click="setFilter(item.value)"
             >
               {{ item.label }}
@@ -693,6 +710,11 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
+      <button v-if="!selecting && pendingMissed[0]" class="missed-reminder" type="button" @click="selectCall(pendingMissed[0])">
+        <PhoneMissed :size="15" />
+        <span>{{ pendingMissed.length }}{{ callsPagination.hasMore ? '+' : '' }}{{ copy.unreadMissed }} · {{ displayName(pendingMissed[0]) }}</span>
+        <strong>{{ copy.view }}</strong>
+      </button>
       <div
         v-if="callState.syncStatus === 'loading'"
         class="call-sync-status"
@@ -947,7 +969,7 @@ onBeforeUnmount(() => {
               </div>
               <div>
                 <dt>{{ t('dashboard.time') }}</dt>
-                <dd>{{ formatDateTime(selected.started_at) }}</dd>
+                <dd>{{ formatDateTime(selected.started_at) }}<small v-if="homeTime(selected.started_at, copy.beijing)" class="home-time">{{ homeTime(selected.started_at, copy.beijing) }}</small></dd>
               </div>
               <div>
                 <dt>{{ t('dashboard.duration') }}</dt>
@@ -990,11 +1012,18 @@ onBeforeUnmount(() => {
                 shape="communication"
               />
             </template>
-            <StatePanel
-              state="empty"
-              :title="t('calls.select')"
-              :detail="t('calls.detailPlaceholder')"
-            />
+            <CommunicationStart :title="t('calls.select')"
+              :stats="callsResource.status === 'ready' && !callsPagination.hasMore ? [
+                { label: t('dashboard.incoming'), value: filteredCalls.filter(call => call.direction === 'incoming' && !call.missed).length },
+                { label: t('dashboard.outgoing'), value: filteredCalls.filter(call => call.direction === 'outgoing' && !call.missed).length },
+                { label: t('calls.missed'), value: filteredCalls.filter(call => call.missed).length }
+              ] : undefined">
+              <template #icon><Phone :size="29" /></template>
+              <button type="button" class="primary-button" @click="openDialer()">
+                <Phone :size="17" />{{ t('shell.openDialer') }}
+              </button>
+              <RouterLink to="/communication/audio" class="secondary-button">{{ t('settings.audio') }}</RouterLink>
+            </CommunicationStart>
           </LoadingSkeletonBoundary>
         </template>
       </WorkspaceDetailPane>
@@ -1003,6 +1032,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.missed-reminder { display: flex; align-items: center; gap: 8px; padding: 9px 12px; margin: 0 var(--space-3) 8px; background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent-border); border-radius: var(--radius-control); font-size: .8rem; text-align: left; }
+.missed-reminder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-time { display: block; color: var(--muted); }
 .calls-workspace.is-embedded {
   grid-template-columns: minmax(0, 1fr);
 }

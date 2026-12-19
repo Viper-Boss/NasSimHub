@@ -1,3 +1,4 @@
+import { allowAlert } from './hubLayout'
 import type { Router } from 'vue-router'
 import { fixtureMode, gateway } from '../api/client'
 import type { IncomingMessageEvent } from '../api/types'
@@ -44,6 +45,7 @@ export function initializeMessageRuntime(router: Router): void {
         visibleMessageThreadKey(router.currentRoute.value)
       )
       if (!shouldAlert) return
+      if (!allowAlert(event.peer)) return
       playIncomingMessageSound(event.message_id)
       showIncomingMessageNotification(event, router)
     }

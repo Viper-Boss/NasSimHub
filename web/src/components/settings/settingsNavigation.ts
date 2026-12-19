@@ -1,15 +1,15 @@
 export type SettingsSection =
+  | 'forwarding'
+  | 'call-integrations'
   | 'preferences'
   | 'security'
   | 'users'
   | 'contacts'
   | 'audio'
   | 'call-services'
+  | 'node-pairing'
   | 'pairing'
   | 'devices'
-  | 'telegram'
-  | 'bark'
-  | 'sms-forward'
   | 'f50'
   | 'airsim'
   | 'rustsimhub-bluetooth'
@@ -22,7 +22,7 @@ export type SettingsSection =
   | 'diagnostics'
   | 'about'
 
-export type SettingsSectionGroup = 'personal' | 'communication' | 'network' | 'management'
+export type SettingsSectionGroup = 'general' | 'security' | 'system' | 'communication' | 'devices' | 'network'
 
 export type SettingsVisibility = {
   isAdmin: boolean
@@ -34,16 +34,16 @@ export type SettingsVisibility = {
 
 export const SETTINGS_SECTION_ORDER: readonly SettingsSection[] = [
   'preferences',
+  'forwarding',
   'security',
   'audio',
   'call-services',
+  'call-integrations',
   'pairing',
+  'node-pairing',
   'contacts',
   'users',
   'devices',
-  'telegram',
-  'bark',
-  'sms-forward',
   'f50',
   'airsim',
   'rustsimhub-bluetooth',
@@ -57,25 +57,17 @@ export const SETTINGS_SECTION_ORDER: readonly SettingsSection[] = [
   'about'
 ]
 
-const PERSONAL_SECTIONS = new Set<SettingsSection>([
-  'preferences',
-  'security',
-  'audio',
-  'pairing',
-  'contacts'
-])
-
 const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   // Forwarding is a change to the subscriber's own network service and can
   // divert every incoming call, so it is not something a non-admin user of a
   // shared gateway should be able to set.
   'call-services',
+  'call-integrations',
+  'node-pairing',
   'nkn-node',
   'nkn-network',
   'wireguard',
   'dht',
-  'bark',
-  'sms-forward',
   'f50',
   // Pairs a phone that then acts for the administrator who paired it.
   'airsim',
@@ -87,12 +79,46 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   'about'
 ])
 
+export const deviceSections = ['devices', 'f50', 'pairing', 'airsim', 'node-pairing', 'rustsimhub-bluetooth', 'diagnostics'] as const
+export const networkSections = ['net-switches', 'connectivity', 'wireguard', 'nkn-node', 'nkn-network', 'dht'] as const
+
+export const communicationParents = {
+  forwarding: 'messages', contacts: 'contacts', audio: 'calls',
+  'call-services': 'calls', 'call-integrations': 'calls'
+} as const
+
+export function communicationParent(section: string, from?: unknown) {
+  if (section === 'audio' && from === 'recordings') return 'recordings'
+  if (Object.hasOwn(communicationParents, section)) return communicationParents[section as keyof typeof communicationParents]
+}
+
+export function workspacePath(section: string) {
+  if (section === 'devices') return '/devices'
+  if (deviceSections.some(id => id === section)) return '/devices/' + section
+  if (networkSections.some(id => id === section)) return '/network/' + section
+  if (communicationParent(section)) return '/communication/' + section
+}
+
+export function routeSection(route: { path: string; params: Record<string, unknown> }): string {
+  return String(route.params.section || ((route.path === '/devices' || route.path === '/devices/') ? 'devices' : ''))
+}
+
+export function settingsParentRoute(section: string, from: unknown) {
+  if (from === 'settings') return { name: 'settings', params: { section: '' } }
+  const parent = communicationParent(section, from)
+  if (parent) return { name: parent }
+  if (deviceSections.some(id => id !== 'devices' && id === section)) return { name: 'settings', params: { section: 'devices' } }
+  if (networkSections.some(id => id === section)) return { name: 'traffic' }
+  return { name: 'settings', params: { section: '' } }
+}
+
 export function settingsSectionGroup(section: SettingsSection): SettingsSectionGroup {
-  if (section === 'nkn-node' || section === 'nkn-network') return 'network'
-  if (section === 'wireguard' || section === 'dht') return 'network'
-  if (['audio', 'call-services', 'devices', 'contacts', 'telegram', 'bark', 'sms-forward', 'airsim', 'rustsimhub-bluetooth'].includes(section)) return 'communication'
-  if (['f50', 'net-switches', 'connectivity', 'pairing'].includes(section)) return 'network'
-  return PERSONAL_SECTIONS.has(section) ? 'personal' : 'management'
+  if (section === 'preferences') return 'general'
+  if (communicationParent(section)) return 'communication'
+  if (deviceSections.some(id => id === section)) return 'devices'
+  if (networkSections.some(id => id === section)) return 'network'
+  if (['security', 'users'].includes(section)) return 'security'
+  return 'system'
 }
 
 export function visibleSettingsSectionIDs(

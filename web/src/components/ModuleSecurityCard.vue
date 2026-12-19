@@ -27,7 +27,7 @@ import {
 
 import './networkCard.css'
 import './panelCard.css'
-import { getCallFilter, getVowifiDiagnostics } from '../api/client'
+import { fixtureMode, getCallFilter, getVowifiDiagnostics } from '../api/client'
 import type { CallFilterPolicy, VowifiEgressProbe } from '../api/client'
 import { getModuleSecurity } from '../api/dashboardCards'
 import type { ModuleSecurity, ModuleTrust, SecurityRow, SecurityState } from '../api/dashboardCards'
@@ -437,6 +437,7 @@ async function load(): Promise<void> {
   if (checking.value) return
   checking.value = true
   try {
+    if (fixtureMode) { await refreshLive(); return }
     security.value = await getModuleSecurity()
     // Read fresh every time and replaced whole: a failed read clears the tile
     // back to "not assessed" instead of leaving the last answer up as current.

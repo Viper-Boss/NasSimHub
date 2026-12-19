@@ -12,9 +12,7 @@ const [shell, router, contacts, sessionsPanel] = await Promise.all([
 // Review P1-6: /api/v1/nkn/chat/* is administrator-only, so members get no
 // entry point that could only ever show refusals.
 test('nMobile is offered to administrators only', () => {
-  const link = shell.match(/<RouterLink[^>]*name: 'nmobile'[^>]*>/)
-  assert.ok(link, 'the nMobile rail link exists')
-  assert.match(link[0], /v-if="sessionState\.role === 'admin'"/)
+  assert.match(shell, /const communicationNav = computed\([\s\S]*?sessionState\.role === 'admin'[\s\S]*?name: 'nmobile'/)
   assert.match(router, /to\.name === 'nmobile'[\s\S]{0,80}sessionState\.role !== 'admin'/)
   assert.match(contacts, /if \(isAdministrator\.value\) void loadNknPeerNotes\(\)/)
 })

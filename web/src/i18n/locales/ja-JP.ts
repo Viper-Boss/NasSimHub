@@ -4,6 +4,25 @@ import fallback from './en-US'
 import { homesimEN } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "会話の詳細",
+    lastMessage: "最新のメッセージ",
+    lineUsage: "回線別の月間使用量",
+    settings: {
+      general: "一般",
+      notifications: "通知と転送",
+      calls: "通話と録音",
+      security: "アカウントとセキュリティ",
+      system: "システムと診断"
+    },
+    communication: "通信",
+    network: "ネットワーク",
+    localDevices: "ローカル機器",
+    attention: "要対応",
+    allClear: "対応が必要な項目はありません",
+    recentMessages: "最近のメッセージ",
+    devicesAndServices: "機器とサービス"
+  },
   serviceErrors: {
     invalidSession: "セッション応答が無効です",
     incompleteSession: "セッション応答が不完全です",

@@ -1,0 +1,7 @@
+[Unit]
+Description=NasSimHub signed native update request
+[Path]
+PathExists=/var/lib/nassimhub/homesim/native-request.json
+Unit=nassimhub-native.service
+[Install]
+WantedBy=multi-user.target

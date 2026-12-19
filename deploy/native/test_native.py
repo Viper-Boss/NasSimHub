@@ -1,0 +1,85 @@
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("native", Path(__file__).with_name("nsh-native.py"))
+native = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(native)
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tag = 'v1.16.0'
+        self.file = self.root/'update.tgz'
+        self.new = self.root/'new'
+        self.new.mkdir()
+        self.old = self.root/'old'
+        (self.old/'web').mkdir(parents=True)
+        (self.old/'web/modemdeck-build.json').write_text('{"version":"old"}')
+        self.patch = patch.object(native, 'ROOT', self.root)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def create(self, bad=False):
+        with tarfile.open(self.file,'w:gz') as t:
+            files = {name:b'\x7fELF\x02\x01'+bytes(12)+b'\xb7\x00' for name in native.BINS}
+            files['web/modemdeck-build.json'] = json.dumps({'version':self.tag}).encode()
+            files['web/index.html']=b'<html>'
+            if bad:
+                files['web/../other']=b'invalid'
+            for name,data in files.items():
+                info=tarfile.TarInfo(name)
+                info.size=len(data)
+                t.addfile(info,io.BytesIO(data))
+
+    def test_verify_signature_and_reject_changed_content(self):
+        self.create()
+        priv=self.root/'testkey'
+        pub=self.root/'public'
+        native.run('openssl','genpkey','-algorithm','Ed25519','-out',priv)
+        native.run('openssl','pkey','-in',priv,'-pubout','-out',pub)
+        native.run('openssl','pkeyutl','-sign','-rawin','-inkey',priv,'-in',self.file,'-out',str(self.file)+'.sig')
+        native.verify(self.file,pub)
+        self.file.write_bytes(b'changed')
+        with self.assertRaises(subprocess.CalledProcessError):
+            native.verify(self.file,pub)
+
+    def test_version_and_architecture(self):
+        self.create()
+        native.unpack(self.file,self.new,self.tag,'arm64')
+        self.assertGreater(native.version(self.tag),native.version('v1.16.0-rc.1'))
+        with self.assertRaises(ValueError):
+            native.unpack(self.file,self.root/'amd64',self.tag,'amd64')
+        with self.assertRaises(ValueError):
+            native.unpack(self.file,self.root/'wrong','v1.17.0','arm64')
+
+    def test_only_release_files_allowed(self):
+        self.create(True)
+        with self.assertRaises(ValueError):
+            native.unpack(self.file,self.new,self.tag,'arm64')
+        self.assertFalse((self.new/'other').exists())
+
+    def test_healthy_activation(self):
+        with patch.object(native,'restart',native.switch),patch.object(native,'healthy',return_value=True):
+            self.assertEqual(native.activate(self.old,self.new,self.tag),'success')
+        self.assertEqual((self.root/'current').resolve(),self.new)
+
+    def test_failure_restores_previous_directory(self):
+        with patch.object(native,'restart',native.switch),patch.object(native,'healthy',side_effect=[False,True]):
+            self.assertEqual(native.activate(self.old,self.new,self.tag),'rollback')
+        self.assertEqual((self.root/'current').resolve(),self.old)
+
+    def test_failed_rollback_is_reported(self):
+        with patch.object(native,'restart',native.switch),patch.object(native,'healthy',return_value=False):
+            self.assertEqual(native.activate(self.old,self.new,self.tag),'rollback_failed')
+
+if __name__=='__main__':
+    unittest.main()

@@ -1,0 +1,43 @@
+const zh = {
+  heading: '把 NAS 猫窝放到主屏幕',
+  intro: '从手机打开当前网关，像打开应用一样访问短信、通话和联系人。需要保持网络连接，离线时不会展示通信记录。',
+  install: '安装到此设备', installed: '已安装或正独立运行', installing: '等待确认…', noPrompt: '查看安装步骤', failed: '安装未完成，可尝试从浏览器菜单添加。',
+  insecure: '当前地址不支持网页应用安装。请用手机打开证书受信任的 HTTPS 网关地址。',
+  workerFailed: '离线提示未启用。请确认手机信任网关的 HTTPS 证书，并允许站点使用离线功能。联网访问不受影响。',
+  iosInstall: '在 Safari 打开网关，点“分享”，选择“添加到主屏幕”。如果看到“作为网页 App 打开”，请保持开启。',
+  androidInstall: '在手机浏览器打开网关，从菜单选择“安装应用”或“添加到主屏幕”。如果没有安装选项，可以先收藏网页。',
+  desktopInstall: '在支持安装的浏览器里，通过地址栏的安装图标或浏览器菜单添加。手机上需另行安装。',
+  devices: '登录与授权设备', devicesHint: '查看浏览器会话、手机授权和最近活动，退出不再使用的设备。',
+  family: '家庭成员', familyHint: '创建独立成员账号，分配线路与配对权限，撤销成员的手机授权。',
+  modules: '设备管理', modulesHint: '查看网关模组、SIM 卡及可用线路。',
+  pairHeading: '配对手机客户端', pairHint: '请按客户端选择，一次只打开一种配对码。只在自己的手机上扫描，请勿分享二维码或截图。',
+  native: 'iPhone / iPad', nativeHint: '适用于现有 SwiftUI 客户端。可生成专用码、查看已配对设备或撤销授权。',
+  generic: '通用配对 v1', genericHint: '仅供支持 RSA 邀请交换的客户端。邀请 5 分钟内有效，重新生成会使上一个邀请失效。',
+  denied: '当前账号未启用手机配对，请联系管理员开通权限。浏览器仍可正常使用。',
+  preview: '演示模式不创建手机授权，请在实际网关上配对。',
+  unavailable: '当前页面使用非安全连接。建议通过受信任的 HTTPS 地址登录后再生成配对码。',
+  open: '展开', hide: '收起', steps: '安装步骤', invalidURL: '请输入手机可访问的 HTTPS 网关地址，不含账号、路径、参数或锚点。',
+  expired: '未生成有效的限时邀请，请重新生成。'
+}
+const en: typeof zh = {
+  heading: 'Add NasSimHub to your home screen',
+  intro: 'Open this gateway on your phone for messages, calls and contacts. A connection is required. Communications are not shown offline.',
+  install: 'Install on this device', installed: 'Installed or running standalone', installing: 'Waiting for confirmation…', noPrompt: 'Installation instructions', failed: 'Installation did not finish. Try the browser menu.',
+  insecure: 'Installation is unavailable at this address. Open the gateway over HTTPS with a trusted certificate.',
+  workerFailed: 'Could not register the offline notice. Check that this device trusts the gateway certificate and allows offline features. Online access still works.',
+  iosInstall: 'Open this gateway in Safari. Tap Share, then Add to Home Screen. Leave Open as Web App enabled if offered.',
+  androidInstall: 'Open this gateway in your browser. Choose Install app or Add to Home screen from the menu. If unavailable, bookmark this page.',
+  desktopInstall: 'Look for an install icon in the address bar or browser menu. Install separately on your phone.',
+  devices: 'Signed-in devices', devicesHint: 'Review browser sessions, mobile access and recent activity. Sign out unused devices.',
+  family: 'Family members', familyHint: 'Add separate accounts, assign lines, manage pairing permissions and revoke mobile access.',
+  modules: 'Device management', modulesHint: 'Review gateway modems, SIMs and available lines.',
+  pairHeading: 'Pair a mobile client', pairHint: 'Select your client. Scan on your own device only. Do not share pairing codes or screenshots.',
+  native: 'iPhone / iPad', nativeHint: 'For the existing SwiftUI app. Generate its dedicated code, review devices or revoke access.',
+  generic: 'Universal pairing v1', genericHint: 'For clients that support RSA invitation exchange only. Invitations expire after five minutes or when replaced.',
+  denied: 'Mobile pairing is disabled for this account. Ask your administrator to enable it. Web access is still available.',
+  preview: 'Preview mode cannot issue mobile credentials. Pair from a real gateway.',
+  unavailable: 'Use a trusted HTTPS address to sign in before creating pairing codes.',
+  open: 'Open', hide: 'Close', steps: 'Installation steps', invalidURL: 'Enter an HTTPS gateway address without credentials, path, query or fragment.',
+  expired: 'The invitation was missing or expired. Please try again.'
+}
+export const companionLabels = (locale: string) => locale.startsWith('zh') ? zh : en

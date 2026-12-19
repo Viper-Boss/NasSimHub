@@ -115,7 +115,7 @@ const showNumber = computed(
     </ListItemStatusRail>
   </button>
   <aside class="homesim-call-recording" @click.stop>
-    <button v-if="hasRecording" type="button" class="homesim-recording-toggle" :aria-expanded="expandedRecording" @click="expandedRecording = !expandedRecording">
+    <button v-if="hasRecording" type="button" class="homesim-recording-toggle" :aria-label="t('recordings.title') + ' · ' + name" :aria-expanded="expandedRecording" @click="expandedRecording = !expandedRecording">
       <AudioLines :size="16" /><span>{{ t('recordings.title') }}</span>
     </button>
     <span v-else class="homesim-no-recording">—</span>
@@ -128,7 +128,7 @@ const showNumber = computed(
 </template>
 
 <style scoped>
-.homesim-call-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px; border-bottom: 1px solid var(--border); }
+.homesim-call-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px; border-bottom: 1px solid var(--border); }
 .homesim-call-row > .list-item { border-bottom: 0; min-width: 0; }
 .homesim-call-recording { display: grid; place-items: center; }
 .homesim-recording-toggle { display: flex; align-items: center; gap: 5px; padding: 8px; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-control); font-size: 12px; }
@@ -176,5 +176,14 @@ const showNumber = computed(
   place-items: center;
   color: var(--accent-strong);
   background: transparent;
+}
+.homesim-call-recording { padding-inline-end: 6px; }
+.homesim-recording-toggle[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 420px) {
+  .homesim-call-row { grid-template-columns: minmax(0, 1fr) 48px; }
+  .homesim-recording-toggle { justify-content: center; width: 38px; height: 38px; }
+  .homesim-recording-toggle span { display: none; }
+  .homesim-call-playback { padding-inline: 14px; }
+  .homesim-call-row > .list-item { gap: 8px; padding-inline: 12px 5px; }
 }
 </style>

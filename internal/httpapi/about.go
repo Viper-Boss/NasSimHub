@@ -86,6 +86,12 @@ func (api *API) updateApply(response http.ResponseWriter, request *http.Request)
 	if !decodeJSONBody(response, request, &input) {
 		return
 	}
+	if api.hub.initialized() {
+		if e := api.beforeHubUpdate(request.Context()); e != nil {
+			writeError(response, 409, "backup_unavailable", "无法确认通话空闲或备份失败，升级已取消", "")
+			return
+		}
+	}
 	operation, err := api.updateManager.Apply(request.Context(), input)
 	switch {
 	case errors.Is(err, updaterclient.ErrHardwareConfirmationRequired):

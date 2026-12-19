@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
 import {
   Bell,
   CardSim,
@@ -9,7 +8,6 @@ import {
   LoaderCircle,
   MessageSquareText,
   PhoneMissed,
-  Plus,
   Save,
   Send,
   Trash2,
@@ -18,7 +16,7 @@ import {
 } from '@lucide/vue'
 import type { LineSummary, TelegramUnit, UserAccount } from '../api/types'
 import { ApiError } from '../api/types'
-import { gateway } from '../api/client'
+import { fixtureMode, gateway } from '../api/client'
 import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { showError, showSuccess } from '../state/feedback'
 import { sessionState } from '../state/session'
@@ -28,16 +26,11 @@ import {
   lineKey,
   lineLabel,
   loadBootstrap,
-  loadTelegramUnits,
-  saveTelegramUnit,
-  telegramResource
+  saveTelegramUnit
 } from '../state/workspace'
-import StatePanel from './StatePanel.vue'
 import SelectControl from './SelectControl.vue'
 import SettingsLineScopeList from './settings/SettingsLineScopeList.vue'
 import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
-import SettingsMasterDetail from './settings/SettingsMasterDetail.vue'
-import SettingsResourceStatus from './settings/SettingsResourceStatus.vue'
 
 type TelegramScopeOption = {
   id: string
@@ -47,11 +40,10 @@ type TelegramScopeOption = {
 }
 
 const { t } = useI18n()
-const route = useRoute()
-const router = useRouter()
-const selectedID = ref('')
-const creating = ref(false)
-const draftReturnID = ref('')
+const props = defineProps<{ unit?: TelegramUnit }>()
+const emit = defineEmits<{ close: []; busy: [value: boolean] }>()
+const selectedUnit = props.unit
+const creating = !selectedUnit
 const displayName = ref('')
 const enabled = ref(true)
 const chatID = ref('')
@@ -64,14 +56,12 @@ const missedCalls = ref(true)
 const botToken = ref('')
 const saving = ref(false)
 const deleting = ref(false)
+watch(() => saving.value || deleting.value, value => emit('busy', value), { flush: 'sync' })
 const deleteConfirm = ref(false)
 const saveError = ref('')
-const searchQuery = ref('')
+const loadError = ref('')
 const users = ref<UserAccount[]>([])
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
-const mobileDetailOpen = computed(
-  () => typeof route.query.bot === 'string' || route.query.newBot === '1'
-)
 const isAdmin = computed(() => sessionState.role === 'admin')
 const currentSessionUser = computed<UserAccount>(() => ({
   id: sessionState.userID,
@@ -99,9 +89,6 @@ const assignedUserOptions = computed(() =>
   }))
 )
 
-const selectedUnit = computed(() =>
-  telegramResource.data.find(unit => unit.id === selectedID.value)
-)
 const lines = computed(
   () => bootstrapResource.data?.line_catalog || bootstrapResource.data?.lines || []
 )
@@ -146,48 +133,12 @@ const lineScopeOptions = computed(() =>
   }))
 )
 
-function scopedLine(scopeID: string): LineSummary | undefined {
-  return lines.value.find(line => lineKey(line) === scopeID)
-}
-
-function unitScopeSummary(unit: TelegramUnit): string {
-  const summary = unit.all_assigned_lines
-    ? t('telegram.allAssignedLines')
-    : unit.line_scopes
-    .map(scopeID => {
-      const line = scopedLine(scopeID)
-      if (!line) return t('telegram.unknownLine')
-      const label = lineLabel(line)
-      const phoneNumber = line.phone_number.trim()
-      return phoneNumber ? `${label} · ${phoneNumber}` : label
-    })
-    .join(t('common.listSeparator'))
-  return t('telegram.userScopeSummary', {
-    user: unit.assigned_username || t('telegram.unknownUser'),
-    lines: summary
-  })
-}
-
-const normalizedSearch = computed(() => searchQuery.value.trim().toLocaleLowerCase())
-const filteredTelegramUnits = computed(() => {
-  if (!normalizedSearch.value) return telegramResource.data
-  return telegramResource.data.filter(unit =>
-    [
-      unit.display_name,
-      unit.bot_username,
-      unit.chat_id,
-      unit.assigned_username,
-      unitScopeSummary(unit)
-    ].some(value => (value || '').toLocaleLowerCase().includes(normalizedSearch.value))
-  )
-})
-
-const tokenConfigured = computed(() => selectedUnit.value?.token_configured === true)
+const tokenConfigured = computed(() => selectedUnit?.token_configured === true)
 const validationError = computed(() => {
   if (!displayName.value.trim()) return t('telegram.enterName')
   if (!chatID.value.trim()) return t('telegram.enterChatID')
   if (!adminID.value.trim()) return t('telegram.enterAdminID')
-  if (creating.value && !botToken.value.trim()) return t('telegram.tokenRequired')
+  if (creating && !botToken.value.trim()) return t('telegram.tokenRequired')
   if (!assignedUserID.value) {
     return t('telegram.selectUser')
   }
@@ -201,8 +152,8 @@ const validationError = computed(() => {
 })
 
 const formChanged = computed(() => {
-  if (creating.value) return true
-  const current = selectedUnit.value
+  if (creating) return true
+  const current = selectedUnit
   if (!current) return false
   const selectedScopes = allLines.value ? [] : [...new Set(lineScopes.value)].sort()
   const savedScopes = current.all_assigned_lines
@@ -245,25 +196,6 @@ function applyUnit(unit?: TelegramUnit): void {
   saveError.value = ''
   deleteConfirm.value = false
 }
-
-watch(
-  selectedUnit,
-  unit => {
-    if (!creating.value) applyUnit(unit)
-  },
-  { immediate: true }
-)
-
-watch(
-  () => telegramResource.status,
-  status => {
-    if (status !== 'ready' || creating.value) return
-    if (!selectedUnit.value && telegramResource.data[0]) {
-      selectedID.value = telegramResource.data[0].id
-    }
-  },
-  { immediate: true }
-)
 
 watch(
   [
@@ -320,62 +252,13 @@ function changeAssignedUser(userID: string): void {
   setAllLines()
 }
 
-function selectUnit(id: string): void {
-  if (saving.value || deleting.value) return
-  discardDraft(id)
-  void router.push({
-    name: 'settings',
-    params: { section: 'telegram' },
-    query: { ...route.query, bot: id, newBot: undefined }
-  })
-}
-
-function startCreate(): void {
-  if (saving.value || deleting.value) return
-  if (!creating.value) {
-    draftReturnID.value = selectedUnit.value?.id || telegramResource.data[0]?.id || ''
-  }
-  creating.value = true
-  selectedID.value = '__telegram-bot-draft__'
-  applyUnit()
-  void router.push({
-    name: 'settings',
-    params: { section: 'telegram' },
-    query: { ...route.query, bot: undefined, newBot: '1' }
-  })
-}
-
-function discardDraft(nextID?: string): string {
-  const returnID =
-    nextID ||
-    (telegramResource.data.some(unit => unit.id === draftReturnID.value)
-      ? draftReturnID.value
-      : telegramResource.data[0]?.id || '')
-
-  creating.value = false
-  draftReturnID.value = ''
-  selectedID.value = returnID
-  applyUnit(telegramResource.data.find(unit => unit.id === returnID))
-  return returnID
-}
-
-function cancelCreate(): void {
-  if (!creating.value || saving.value || deleting.value) return
-  const returnID = discardDraft()
-  void router.replace({
-    name: 'settings',
-    params: { section: 'telegram' },
-    query: { ...route.query, bot: returnID || undefined, newBot: undefined }
-  })
-}
-
 async function submit(): Promise<void> {
-  if (saving.value || deleting.value || validationError.value) return
+  if (fixtureMode || saving.value || deleting.value || validationError.value) return
   saving.value = true
   saveError.value = ''
   try {
-    const current = selectedUnit.value
-    const unit = await saveTelegramUnit(
+    const current = selectedUnit
+    await saveTelegramUnit(
       {
         display_name: displayName.value,
         enabled: enabled.value,
@@ -390,16 +273,7 @@ async function submit(): Promise<void> {
       },
       current?.id
     )
-    creating.value = false
-    draftReturnID.value = ''
-    selectedID.value = unit.id
-    applyUnit(unit)
-    await nextTick()
-    await router.replace({
-      name: 'settings',
-      params: { section: 'telegram' },
-      query: { ...route.query, bot: unit.id, newBot: undefined }
-    })
+    emit('close')
     showSuccess(t('telegram.saved'))
   } catch (error) {
     saveError.value =
@@ -415,8 +289,8 @@ async function submit(): Promise<void> {
 }
 
 async function remove(): Promise<void> {
-  const unit = selectedUnit.value
-  if (!unit || deleting.value || saving.value) return
+  const unit = selectedUnit
+  if (fixtureMode || !unit || deleting.value || saving.value) return
   if (!deleteConfirm.value) {
     deleteConfirm.value = true
     return
@@ -426,14 +300,7 @@ async function remove(): Promise<void> {
   saveError.value = ''
   try {
     await deleteTelegramUnit(unit)
-    selectedID.value = telegramResource.data[0]?.id || ''
-    creating.value = false
-    if (!selectedID.value) applyUnit()
-    await router.replace({
-      name: 'settings',
-      params: { section: 'telegram' },
-      query: { ...route.query, bot: undefined, newBot: undefined }
-    })
+    emit('close')
   } catch (error) {
     saveError.value =
       error instanceof ApiError && error.status === 403
@@ -447,165 +314,27 @@ async function remove(): Promise<void> {
   }
 }
 
-function syncSelectionFromRoute(): void {
-  if (
-    telegramResource.status !== 'ready' ||
-    saving.value ||
-    deleting.value
-  ) {
-    return
-  }
-  if (route.query.newBot === '1') {
-    if (!creating.value) {
-      draftReturnID.value = selectedUnit.value?.id || telegramResource.data[0]?.id || ''
-      creating.value = true
-      selectedID.value = '__telegram-bot-draft__'
-      applyUnit()
+function loadEditor(): void {
+  loadError.value = ''
+  void waitForInitialLoad([async () => {
+    try {
+      await loadBootstrap()
+      if (isAdmin.value) users.value = await gateway.listUsers()
+      applyUnit(selectedUnit)
+    } catch (error) {
+      loadError.value = error instanceof Error ? error.message : t('telegram.loadFailed')
     }
-    return
-  }
-  if (typeof route.query.bot === 'string') {
-    const unit = telegramResource.data.find(candidate => candidate.id === route.query.bot)
-    if (!unit || (!creating.value && selectedID.value === unit.id)) return
-    creating.value = false
-    draftReturnID.value = ''
-    selectedID.value = unit.id
-    applyUnit(unit)
-    return
-  }
-  if (creating.value) discardDraft()
+  }])
 }
-
-watch(
-  [() => route.query.bot, () => route.query.newBot],
-  syncSelectionFromRoute
-)
-
-onMounted(() => {
-  void waitForInitialLoad([
-    () => loadTelegramUnits(),
-    () => loadBootstrap(),
-    async () => {
-      if (!isAdmin.value) return
-      users.value = await gateway.listUsers()
-    }
-  ]).then(() => {
-    syncSelectionFromRoute()
-    applyUnit(selectedUnit.value)
-  })
-})
-
+onMounted(loadEditor)
 </script>
 
 <template>
-  <SettingsLoadBoundary
-    :loading="
-      initialLoading ||
-      telegramResource.status === 'loading' ||
-      telegramResource.status === 'idle'
-    "
-    :forbidden="telegramResource.status === 'forbidden'"
-    :error="telegramResource.status === 'error'"
-    :loading-title="t('telegram.loading')"
-    loading-shape="master-detail"
-    :has-selection="mobileDetailOpen"
-    :forbidden-title="t('telegram.viewForbidden')"
-    :error-title="t('telegram.loadFailed')"
-    :detail="telegramResource.error"
-    retryable
-    @retry="loadTelegramUnits(true)"
-  >
-  <SettingsMasterDetail
-    :label="t('telegram.bots')"
-    :sidebar-title="t('telegram.bots')"
-    :sidebar-description="t('telegram.count', { count: telegramResource.data.length })"
-    v-model:search-query="searchQuery"
-    :search-placeholder="t('telegram.searchBots')"
-    :detail-open="mobileDetailOpen"
-    :detail-key="creating ? '__telegram_bot_draft__' : selectedID"
-  >
-    <template #sidebar-action>
-      <button
-        class="icon-button"
-        type="button"
-        :title="t('telegram.newBot')"
-        :aria-label="t('telegram.newTelegramBot')"
-        @click="startCreate"
-      >
-        <Plus :size="18" />
-      </button>
-    </template>
-    <template #sidebar>
-      <div v-if="telegramResource.data.length === 0 && !creating" class="telegram-unit-empty">
-        {{ t('telegram.empty') }}
-      </div>
-      <button
-        v-if="creating"
-        class="settings-resource-row telegram-unit-row is-selected"
-        type="button"
-        aria-current="true"
-      >
-        <span class="telegram-unit-row__icon" aria-hidden="true">
-          <Send :size="18" />
-        </span>
-        <span class="telegram-unit-row__copy">
-          <span class="telegram-unit-row__topline">
-            <strong>{{ displayName.trim() || t('telegram.unnamed') }}</strong>
-            <span class="telegram-unit-row__state is-draft">
-              {{ t('telegram.unsaved') }}
-            </span>
-          </span>
-          <small>Telegram Bot</small>
-          <span class="telegram-unit-row__scope">
-            <UsersRound :size="13" aria-hidden="true" />
-            {{ assignedUser?.username || t('telegram.selectUser') }}
-          </span>
-        </span>
-      </button>
-      <button
-        v-for="unit in filteredTelegramUnits"
-        :key="unit.id"
-        class="settings-resource-row telegram-unit-row"
-        :class="{ 'is-selected': !creating && unit.id === selectedID }"
-        type="button"
-        @click="selectUnit(unit.id)"
-      >
-        <span class="telegram-unit-row__icon" aria-hidden="true">
-          <Send :size="18" />
-        </span>
-        <span class="telegram-unit-row__copy">
-          <span class="telegram-unit-row__topline">
-            <strong>{{ unit.display_name }}</strong>
-            <SettingsResourceStatus
-              :disabled="!unit.effective_enabled"
-              :label="t('lines.disabled')"
-            />
-          </span>
-          <small>{{ unit.bot_username ? `@${unit.bot_username}` : unit.chat_id }}</small>
-          <span class="telegram-unit-row__scope" :title="unitScopeSummary(unit)">
-            <UsersRound :size="13" aria-hidden="true" />
-            {{ unitScopeSummary(unit) }}
-          </span>
-        </span>
-      </button>
-      <StatePanel
-        v-if="
-          !creating &&
-          telegramResource.data.length > 0 &&
-          filteredTelegramUnits.length === 0
-        "
-        state="empty"
-        :title="t('telegram.noMatchingBots')"
-      />
-    </template>
-
+  <SettingsLoadBoundary :loading="initialLoading" :error="Boolean(loadError)"
+    :loading-title="t('telegram.loading')" loading-shape="form" :error-title="t('telegram.loadFailed')"
+    :detail="loadError" retryable @retry="loadEditor">
     <section class="telegram-unit-editor">
-      <StatePanel
-        v-if="!creating && !selectedUnit"
-        state="empty"
-        :title="t('telegram.selectOrCreate')"
-      />
-      <form v-else class="settings-form" @submit.prevent="submit">
+      <form class="settings-form" @submit.prevent="submit">
         <div class="telegram-form-heading">
           <span class="telegram-form-heading__icon" aria-hidden="true">
             <Send :size="19" />
@@ -767,7 +496,7 @@ onMounted(() => {
             class="secondary-button"
             type="button"
             :disabled="saving || deleting"
-            @click="cancelCreate"
+            @click="emit('close')"
           >
             <X :size="16" />
             <span>{{ t('common.cancel') }}</span>
@@ -776,7 +505,7 @@ onMounted(() => {
             v-else-if="selectedUnit"
             class="danger-button"
             type="button"
-            :disabled="saving || deleting"
+            :disabled="fixtureMode || saving || deleting"
             @click="remove"
           >
             <LoaderCircle v-if="deleting" class="spin" :size="16" />
@@ -794,7 +523,7 @@ onMounted(() => {
             class="primary-button"
             type="submit"
             :disabled="
-              saving ||
+              fixtureMode || saving ||
               deleting ||
               Boolean(validationError) ||
               (!creating && !formChanged)
@@ -807,7 +536,6 @@ onMounted(() => {
         </footer>
       </form>
     </section>
-  </SettingsMasterDetail>
   </SettingsLoadBoundary>
 </template>
 
@@ -832,88 +560,6 @@ onMounted(() => {
   font-weight: 550;
 }
 
-.telegram-unit-row {
-  display: grid;
-  min-height: 86px;
-  align-items: center;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 10px;
-  padding: 10px 12px;
-}
-
-.telegram-unit-row__icon {
-  display: inline-flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  border-radius: 50%;
-}
-
-.telegram-unit-row__copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.telegram-unit-row__topline {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.telegram-unit-row__topline > strong {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.telegram-unit-row__copy > small {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.telegram-unit-row__state {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.telegram-unit-row__state.is-draft {
-  color: var(--accent-strong);
-}
-
-.telegram-unit-row__scope {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 5px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.telegram-unit-row__scope svg {
-  flex: 0 0 auto;
-}
 
 .telegram-unit-editor {
   min-width: 0;
@@ -1171,9 +817,6 @@ onMounted(() => {
 }
 
 @media (max-width: 860px) {
-  .telegram-unit-row {
-    min-height: 78px;
-  }
 
   .telegram-form-heading {
     min-height: 60px;

@@ -88,7 +88,7 @@ func TestPostForwarderJSONRejectsRedirectsAndUsesValidatedURL(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("")),
 		}, nil
 	})
-	if err := postForwarderJSON(context.Background(), redirectTransport, "https://hooks.example.com/test", "", map[string]any{"k": "v"}); err == nil {
+	if err := postForwarderJSON(context.Background(), redirectTransport, "https://hooks.example.com/test", "webhook", map[string]any{"k": "v"}); err == nil {
 		t.Fatal("expected redirect to be rejected")
 	}
 
@@ -101,7 +101,7 @@ func TestPostForwarderJSONRejectsRedirectsAndUsesValidatedURL(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("{}")),
 		}, nil
 	})
-	if err := postForwarderJSON(context.Background(), okTransport, "https://hooks.example.com/test", "", map[string]any{"k": "v"}); err != nil {
+	if err := postForwarderJSON(context.Background(), okTransport, "https://hooks.example.com/test", "webhook", map[string]any{"k": "v"}); err != nil {
 		t.Fatalf("unexpected error for valid URL: %v", err)
 	}
 }

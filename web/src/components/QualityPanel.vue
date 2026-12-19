@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { hubWord } from '../i18n/hubTools'
+import {onMounted, ref,computed} from 'vue'
+import {audioState} from '../state/audio'
+import {quality as q, reports, loadReports,clearReports} from '../state/quality'
+import {processing,saveProcessing} from '../state/voiceProcessing'
+import {Activity} from '@lucide/vue'
+const props=defineProps<{compact?:boolean}>()
+const prefs=ref(processing())
+const output=computed(()=>{
+  if(q.blocked)return hubWord('blocked')
+  if(['unavailable','unsupported','error'].includes(audioState.outputRoutingStatus))return hubWord('k65')
+  if(!audioState.callVolume)return hubWord('muted')
+  return (audioState.outputRoutingStatus==='default'?hubWord('defaultOutput'):hubWord('selectedOutput'))+' '+audioState.callVolume+'%'
+})
+const modes=[['echoCancellation',hubWord('k109')],['noiseSuppression',hubWord('k110')],['autoGainControl',hubWord('k111')]] as const
+const bad=ref(false)
+function save(){bad.value=!saveProcessing(prefs.value)}
+onMounted(()=>{if(!props.compact)loadReports()})
+const ms=(v:number|null)=>v==null?'—':v+' ms'
+const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
+</script>
+<template>
+  <section class="quality" :class="{mini:compact}">
+    <div v-if="q.active" class="quality-live">
+      <div class="quality-title"><Activity :size="16"/> {{ q.path||hubWord('k112') }} · {{q.codec||hubWord('k113')}}</div>
+      <small>{{hubWord('micStatus')}} {{q.muted?hubWord('muted'):q.recording?hubWord('capture'):hubWord('paused')}} · {{hubWord('speaker')}} {{output}}</small>
+      <div v-for="(data,i) in [q.up,q.down]" :key="i" class="levels">
+        <span>{{i?hubWord('k114'):hubWord('k115')}}</span>
+        <div aria-hidden="true"><i v-for="(v,j) in data" :key="j" :style="{height:Math.max(2,Math.sqrt(v)*10)+'%'}"/></div>
+        <b>{{i && q.level===null?'—':(data.at(-1)??0)+'%'}}</b>
+      </div>
+      <div class="quality-metrics"><span>{{hubWord('k118')}} {{ms(q.delay)}}</span><span>{{hubWord('k119')}} {{ms(q.jitter)}}</span><span>{{hubWord('k120')}} {{pct(q.loss)}}</span></div>
+      <p v-if="q.issue" role="status">{{q.issue}}</p>
+    </div>
+    <template v-if="!compact">
+      <div class="quality-box">
+        <h3>{{hubWord('k121')}}</h3><small>{{hubWord('k122')}}</small>
+        <div class="toggles"><label v-for="[k,label] in modes" :key="k"><input class="ui-check" type="checkbox" v-model="prefs[k]" @change="save"/> {{label}}</label></div>
+        <p v-if="bad">{{hubWord('k123')}}</p>
+      </div>
+      <div class="quality-box">
+        <button v-if="reports.length" @click="clearReports">{{hubWord('k124')}}</button><h3>{{hubWord('k125')}}</h3>
+        <small>{{hubWord('k126')}}</small>
+        <div v-for="r in reports" :key="r.at" class="quality-record">
+          <strong>{{new Date(r.at).toLocaleString('zh-CN')}} · {{r.seconds}} {{hubWord('k127')}}</strong>
+          <small>{{r.path||hubWord('k116')}} · {{r.codec||hubWord('k117')}} {{hubWord('k128')}} {{r.interruptions}} {{hubWord('k129')}}</small>
+          <div class="quality-metrics"><span>{{hubWord('k130')}} {{ms(r.delay)}}</span><span>{{hubWord('k131')}} {{ms(r.jitter)}}</span><span>{{hubWord('k132')}} {{pct(r.loss)}}</span></div>
+          <p v-if="r.issue">{{r.issue}}</p>
+        </div>
+        <div v-if="!reports.length" class="quality-record">{{hubWord('k133')}}</div>
+      </div>
+    </template>
+  </section>
+</template>
+<style scoped>
+.quality{display:grid;gap:15px;font-size:14px;color:var(--text)}
+.quality-box,.quality-live{border:1px solid var(--border);border-radius:18px;background:var(--surface);padding:20px}
+.mini{font-size:11px;width:100%}.mini .quality-live{padding:6px 0;border:none;background:none}
+.quality-title,.quality-metrics,.levels,.toggles{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.levels{color:var(--accent);margin:7px 0}.levels+.levels{color:#19bca3}.levels b{min-width:35px;text-align:right}
+.levels div{flex:1;display:flex;justify-content:flex-end;align-items:center;height:25px;gap:2px;background:linear-gradient(transparent 48%,var(--border) 48% 52%,transparent 52%)}
+.levels i{background:currentColor;border-radius:2px;width:1.35%}
+.quality-metrics{font-variant-numeric:tabular-nums;gap:6px 12px}.mini .quality-metrics{justify-content:center}
+.quality h3{margin:0 0 8px}.quality small,.quality-record{color:var(--muted);line-height:1.65}.quality small{display:block}
+.quality-record{border-top:1px solid var(--border);margin-top:15px;padding-top:15px}.quality-record strong{color:var(--text)}
+.toggles{margin-top:18px;gap:16px}.toggles input{accent-color:var(--accent)}.quality p{color:#d98c21;margin:6px 0}.quality button{float:right;background:none;color:var(--accent);border:none;cursor:pointer}
+</style>

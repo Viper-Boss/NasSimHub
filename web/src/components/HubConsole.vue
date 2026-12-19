@@ -1,0 +1,270 @@
+<script setup lang="ts">
+import { hubWord } from '../i18n/hubTools'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,AudioLines,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
+import { fixtureMode, gateway, getForwarderSettings } from '../api/client'
+import { getHubData, putHubData } from '../api/hubExtras'
+import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, phoneList, type HubStatus, type HubOptions } from '../api/hubOps'
+import { opsText } from '../i18n/hubOps'
+import { requestConfirmation } from '../state/confirmation'
+import SelectControl from './SelectControl.vue'
+defineProps<{tab:string}>()
+const {locale}=useI18n()
+const confirmStep=(title:string)=>requestConfirmation({title})
+const t=computed(()=>opsText(locale.value))
+const form=ref(defaults())
+const revision=ref(-1)
+const status=ref<HubStatus>()
+const targets=ref<{value:string;label:string}[]>([])
+const channels=computed(()=>[{value:'',label:t.value.local},...targets.value])
+const working=ref(false),error=ref(''),note=ref(''),saved=ref(''),vip=ref(''),deny=ref('')
+const payload=computed<HubOptions>(()=>({...form.value,fallback:form.value.channel?form.value.fallback??'':'',daily:form.value.daily&&!!form.value.channel,pushSummary:form.value.pushSummary&&!!form.value.channel,vip:phoneList(vip.value),deny:phoneList(deny.value)}))
+const dirty=computed(()=>revision.value>=0 && JSON.stringify(payload.value)!==saved.value)
+const samples=computed(()=>status.value?.journal.samples??[])
+const latest=computed(()=>samples.value.at(-1))
+const alerts=computed(()=>Object.values(status.value?.journal.warnings??{}).filter(Boolean).length)
+const signals=computed(()=>Array.from(new Set(samples.value.flatMap(s=>Object.keys(s.signals??{})))))
+const events=computed(()=>status.value?.journal.events??[])
+const records=ref<{value:string;label:string}[]>([])
+const selected=ref(''),cursor=ref(''),listed=ref(false)
+const date=(value:number)=>value?new Date(value).toLocaleString(locale.value,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
+const network=(v?:string)=>!v?'—':({disabled:t.value.stateOff,unavailable:t.value.unavailable,error:t.value.fault,active:t.value.on,joining:t.value.joining,online:t.value.on,connected:t.value.on} as Record<string,string>)[v]??v
+const repairOptions=computed(()=>[0,1,2,3].map(n=>({value:String(n),label:n?n+' '+t.value.times:t.value.disableRepair})))
+function currentZone(){form.value.zone=Intl.DateTimeFormat().resolvedOptions().timeZone}
+let seq=0
+function unpack(doc:{value:HubOptions;revision:number}){
+  form.value={...defaults(),...doc.value,fallback:doc.value.fallback??''}
+  vip.value=(doc.value.vip??[]).join('\n')
+  deny.value=(doc.value.deny??[]).join('\n')
+  saved.value=JSON.stringify(payload.value)
+  revision.value=doc.revision
+}
+async function refresh(){
+  const n=++seq
+  const data=await hubStatus()
+  if(n===seq)status.value=data
+}
+async function load(){
+  if(working.value||(dirty.value&&!await confirmStep(t.value.confirmDiscard)))return
+  error.value='';note.value='';working.value=true
+  try{
+    const [doc,list]=await Promise.all([getHubData('ops',defaults()),getForwarderSettings(),refresh()])
+    unpack(doc)
+    targets.value=list.settings.forwarders.filter(f=>f.enabled).map(f=>({value:f.id,label:f.name+' · '+f.type}))
+  }catch{error.value=t.value.error}
+  finally{working.value=false}
+}
+async function save(){
+  if(!dirty.value||working.value)return
+  const p=payload.value
+  const phones=[...p.vip,...p.deny]
+  error.value='';note.value=''
+  try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
+  if((p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
+  if((p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  working.value=true
+  try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
+  finally{working.value=false}
+}
+async function action(cmd:'read'|'backup'|'clear-inbox'|'convert'){
+  if(working.value||fixtureMode)return
+  const prompt=cmd==='backup'?t.value.askBackup:cmd==='clear-inbox'?t.value.askClear:cmd==='convert'?t.value.askAI:''
+  if(prompt&&!await confirmStep(prompt))return
+  note.value='';error.value='';working.value=true
+  try{
+    if(cmd==='convert'){const [call,segment]=JSON.parse(selected.value) as [string,string];await requestTranscript(call,segment)}
+    else await runHubAction(cmd)
+    note.value=t.value.done
+  }catch{error.value=t.value.failed}
+  finally{working.value=false;await refresh().catch(()=>{error.value=t.value.error})}
+}
+async function getRecords(){
+  if(working.value)return
+  working.value=true;error.value=''
+  try{
+    const page=await gateway.listRecordings({limit:50,cursor:cursor.value||undefined})
+    if(!cursor.value)records.value=[]
+    records.value.push(...page.items.filter(x=>x.playable&&x.size_bytes<=24*1024*1024).map(x=>({value:JSON.stringify([x.call_id,x.id]),label:date(Date.parse(x.recorded_at))+' · '+(x.call.display_name||x.call.remote_number)+' · '+x.duration_seconds+'s'})))
+    cursor.value=page.meta.has_more?page.meta.next_cursor:''
+    listed.value=true
+  }catch{error.value=t.value.error}finally{working.value=false}
+}
+function download(){
+  if(!status.value)return
+  const url=URL.createObjectURL(new Blob([safeReport(status.value)],{type:'application/json'}))
+  const a=document.createElement('a');a.href=url;a.download='NasSimHub-'+Date.now()+'.json';a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+function canLeave(){return !dirty.value||confirmStep(t.value.confirmDiscard)}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate(async(to,from)=>{if(to.params.tab!==from.params.tab&&dirty.value){if(!await canLeave())return false;unpack({value:JSON.parse(saved.value),revision:revision.value})}error.value='';note.value='';return true})
+let timer=0
+onMounted(()=>{void load();timer=window.setInterval(()=>{if(!document.hidden&&!working.value&&!fixtureMode)void refresh().catch(()=>{error.value=t.value.error})},60000)})
+onUnmounted(()=>{seq++;window.clearInterval(timer)})
+</script>
+
+<template>
+<form class="ops" @submit.prevent="save">
+  <header class="toolbar">
+    <h2><component :is="tab==='operations'?Activity:tab==='voice'?Voicemail:Database" :size="21"/>{{ tab==='operations'?t.title:tab==='voice'?t.voice:t.archive }}</h2>
+    <button type="button" class="secondary-button" :disabled="working" @click="load"><RefreshCw :size="15"/>{{ dirty?t.discard:t.refresh }}</button>
+  </header>
+  <p v-if="fixtureMode" class="tip">{{ t.demo }}</p>
+  <div v-if="revision<0" role="status" class="box">{{error||t.saving}}</div>
+  <fieldset v-else :disabled="working">
+    <template v-if="tab==='operations'">
+      <div class="telemetry">
+        <div><span>{{t.agent}}</span><strong>{{!latest?'—':latest.agent?t.on:t.offline}}</strong><small>{{latest?.lines??'—'}} {{t.lines}}</small></div>
+        <div><span>NKN</span><strong>{{network(latest?.nkn)}}</strong><small>{{latest?date(latest.at):t.noHistory}}</small></div>
+        <div><span>DHT</span><strong>{{network(latest?.dht)}}</strong><small>{{latest?.peers??'—'}} {{t.peers}}</small></div>
+        <div><span>{{t.current}}</span><strong :class="{warn:alerts}">{{latest?alerts:'—'}}</strong><small>{{latest?.bluetooth||t.noHistory}}</small></div>
+      </div>
+      <div class="columns">
+        <section class="box">
+          <h3><Radio :size="18"/>{{t.signals}}<small>{{ t.window }}</small></h3>
+          <div v-for="(name,i) in signals" :key="name" class="graph" :class="{purple:i%2}">
+            <span>{{name}}</span>
+            <div><i v-for="s in samples" :key="s.at" :style="{height:Math.max(2,Math.min(100,s.signals?.[name]??0))+'%',opacity:s.signals?.[name]==null?0:1}" :title="date(s.at)+' · '+(s.signals?.[name]??'—')+'%'"/></div>
+            <b>{{latest?.signals[name]??'—'}}%</b>
+          </div>
+          <p v-if="!signals.length" class="empty">{{latest?t.noSignal:t.absent}}</p>
+          <p v-if="latest" class="mono">CPU {{latest.temp?.toFixed(1)??'—'}} °C · RAM {{latest.ram?.toFixed(0)??'—'}}% · SSD/Flash {{latest.disk?.toFixed(0)??'—'}}%</p>
+          <label class="check"><input v-model="form.enabled" type="checkbox" class="ui-check">{{t.monitor}}</label>
+          <p>{{ t.monitorHint }} {{t.nextMinute}}</p>
+          <div class="row">
+            <label>{{t.temp}}<input v-model.number="form.temp" type="number" min="40" max="110" required></label>
+            <label>{{t.ram}}<input v-model.number="form.ram" type="number" min="50" max="99" required></label>
+            <label>{{t.disk}}<input v-model.number="form.disk" type="number" min="50" max="99" required></label>
+          </div>
+          <label>{{ t.repair }}</label>
+          <SelectControl :model-value="String(form.repair)" :label="t.repair" :options="repairOptions" :disabled="!form.enabled" @update:model-value="form.repair=Number($event)"/>
+          <p>{{ t.repairHint }}</p>
+        </section>
+        <section class="box">
+          <h3><BellRing :size="18"/>{{ t.notify }}</h3>
+          <SelectControl v-model="form.channel" @update:model-value="form.fallback=''" :options="channels" :label="t.channel"/>
+          <SelectControl v-if="form.channel" :model-value="form.fallback??''" @update:model-value="form.fallback=$event" :label="hubWord('k208')" :options="[{value:'',label:hubWord('k207')},...targets.filter(v=>v.value!==form.channel)]"/>
+          <p>{{hubWord('k209')}}</p>
+          <p>{{ t.channelHint }} <RouterLink to="/communication/forwarding">{{t.setup}} ›</RouterLink></p>
+          <label class="check"><input v-model="form.daily" type="checkbox" class="ui-check" :disabled="(!form.enabled||!form.channel)&&!form.daily">{{ t.daily }}</label>
+          <label class="check"><input v-model="form.heartbeat" type="checkbox" class="ui-check" :disabled="!form.enabled||(!status?.heartbeatReady&&!form.heartbeat)">{{ t.beat }}</label>
+          <p>{{ t.beatHint }} <span v-if="status?.journal.beat">{{t.lastBeat}} {{date(status.journal.beat)}}</span></p>
+          <label class="check"><input v-model="form.quiet" type="checkbox" class="ui-check">{{t.quiet}}</label>
+          <div v-if="form.quiet" class="row">
+            <label>{{t.from}}<input v-model.number="form.from" type="number" min="0" max="23" required></label>
+            <label>{{t.to}}<input v-model.number="form.to" type="number" min="0" max="23" required></label>
+          </div>
+          <div class="row"><label>{{ t.zone }}<input v-model.trim="form.zone" type="text" required maxlength="80"></label><button type="button" class="secondary-button" @click="currentZone">{{ t.localZone }}</button></div>
+          <p>{{ t.quietHint }}</p>
+        </section>
+      </div>
+    </template>
+    <template v-if="tab==='backup'">
+      <div class="columns">
+        <section class="box"><h3><HardDriveDownload :size="19"/>{{ t.archive }}</h3>
+          <p>{{ t.backupHint }}</p><p>{{t.path}}</p>
+          <label class="check"><input v-model="form.backup" class="ui-check" type="checkbox">{{t.auto}}</label>
+          <label class="check"><input v-model="form.recordings" class="ui-check" type="checkbox">{{t.include}}</label>
+          <label>{{t.keep}}<input v-model.number="form.keep" type="number" min="1" max="10" required></label>
+          <p class="warn">{{t.backupWarning}}</p>
+        </section>
+        <section class="box">
+          <h3><Database :size="18"/>{{t.backups}}</h3>
+          <p>{{t.when}} · {{ status?.journal.lastBackup?date(status.journal.lastBackup):t.never }}</p>
+          <button type="button" class="secondary-button" :disabled="fixtureMode||status?.busy||dirty" @click="action('backup')"><HardDriveDownload :size="16"/>{{t.backupNow}}</button>
+          <div v-for="item in status?.backups" :key="item.name" class="history">
+            <b>{{date(item.at)}}</b><span>{{(item.size/1048576).toFixed(2)}} MiB</span><small>{{item.name}}</small>
+          </div>
+        </section>
+      </div>
+    </template>
+    <template v-if="tab==='voice'">
+      <div class="columns">
+        <section class="box">
+          <h3><Headphones :size="19"/>{{t.voice}}</h3>
+          <b class="badge">{{!status?.assistantReady?t.noProvider:status.voiceReady?t.ready:form.assistant?t.waiting:t.provider}}</b>
+          <p>{{ t.voiceHint }}</p><p v-if="!status?.assistantReady">{{t.config}}</p>
+          <label class="check"><input v-model="form.assistant" class="ui-check" type="checkbox" :disabled="!status?.assistantReady&&!form.assistant">{{t.autoAnswer}}</label>
+          <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
+          <div class="row">
+            <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
+            <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
+          </div>
+          <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
+          <label class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
+          <SelectControl v-model="form.channel" :label="t.channel" :options="channels"/>
+          <p>{{ t.channelHint }}</p>
+        </section>
+        <section class="box">
+          <h3><ShieldCheck :size="19"/>{{t.policy}}</h3>
+          <p>{{ t.lineScope }} · {{ t.phoneHint }}</p>
+          <label>{{ t.vip }}<textarea v-model="vip" rows="3" placeholder="+86…" /></label>
+          <label class="check"><input v-model="form.filter" class="ui-check" type="checkbox">{{t.block}}</label>
+          <label>{{t.deny}}<textarea v-model="deny" rows="3" :required="form.filter" /></label>
+          <p class="warn">{{t.consent}}</p>
+          <section class="record-tools">
+            <h3><FileText :size="18"/>{{t.asr}}</h3>
+            <button type="button" class="secondary-button" @click="getRecords">{{cursor?t.next:t.load}}</button>
+            <SelectControl v-if="records.length" v-model="selected" :label="t.choose" :placeholder="t.choose" :options="records"/>
+            <p v-else-if="listed">{{t.empty}}</p>
+            <button v-if="selected" type="button" class="secondary-button" :disabled="!status?.assistantReady||fixtureMode" @click="action('convert')"><AudioLines :size="16"/>{{t.convert}}</button>
+          </section>
+        </section>
+      </div>
+      <section class="box"><h3><Voicemail :size="18"/>{{t.inbox}}<button v-if="status?.inbox?.length" type="button" class="text-button" @click="action('clear-inbox')">{{t.clear}}</button></h3>
+        <p>{{t.noteHint}}</p>
+        <div v-if="!status?.inbox?.length" class="empty">{{t.noNotes}}</div>
+        <article v-for="item in status?.inbox" :key="item.at">
+          <b>{{item.source}} · {{date(item.at)}}</b><p>{{item.summary||t.noSummary}}</p>
+          <details><summary class="ui-disclosure-summary">{{t.text}}</summary><p>{{item.transcript}}</p></details>
+          <RouterLink to="/recordings"><ChevronRight :size="15"/>{{t.asr}}</RouterLink>
+        </article>
+      </section>
+    </template>
+    <section v-if="tab!=='voice'" class="box">
+      <h3><ShieldAlert :size="18"/>{{t.timeline}}<button class="text-button" type="button" :disabled="fixtureMode||!events.length" @click="action('read')"><CheckCheck :size="15"/>{{t.read}}</button></h3>
+      <div class="scroll">
+        <div v-for="item in events" :key="item.at+item.text" class="event" :class="{fresh:item.at>(status?.journal.readAt??0)}"><i :class="item.level"/><span>{{item.text}}</span><small>{{date(item.at)}}</small></div>
+        <p v-if="!events.length" class="empty">{{t.empty}}</p>
+      </div>
+      <button type="button" class="secondary-button" @click="download"><Download :size="15"/>{{ t.download }}</button><p>{{ t.exportHint }}</p>
+    </section>
+    <footer v-if="dirty||error||working||note"><span v-if="error" role="alert" class="warn">{{error}}</span><span v-else role="status">{{ working?t.saving:dirty?t.pending:note }}</span>
+      <button class="primary-button" :disabled="working||!dirty" type="submit"><Save :size="16"/>{{ t.save }}</button>
+    </footer>
+  </fieldset>
+</form>
+</template>
+<style scoped>
+.ops,.ops fieldset,.box,.record-tools{display:flex;flex-direction:column;min-width:0;gap:15px}
+.ops fieldset{border:0;padding:0;margin:0}
+.toolbar,.ops h2,.ops h3,.ops footer,.row,.event,.history,.ops .check{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.toolbar,.ops footer{justify-content:space-between}
+.ops h2,.ops h3,.ops p{margin:0}
+.ops h2{font-size:19px}.ops h3{font-size:16px}.ops h3>svg,.ops h2>svg,.ops a,.fresh span{color:var(--accent)}
+.ops h3>small,.ops h3>button,.event small{margin-left:auto}
+.ops p,.ops small,.empty{font-size:13px;color:var(--muted);line-height:1.65;overflow-wrap:anywhere;font-weight:400}
+.box,.telemetry>div,.ops footer{background:var(--surface);border:1px solid var(--border);border-radius:17px;padding:clamp(15px,1.7vw,23px);align-items:stretch}
+.telemetry,.columns{display:grid;gap:15px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}
+.telemetry>div{display:grid;gap:6px;font-size:13px;color:var(--muted);background:linear-gradient(125deg,var(--surface),var(--surface-subtle))}
+.telemetry strong{font-size:19px;color:var(--text)}
+.telemetry>div:first-child{background:linear-gradient(125deg,var(--accent-soft),var(--surface))}
+.ops label{display:grid;min-width:0;gap:7px;color:var(--muted-strong);font-size:13px}
+.ops .check{cursor:pointer;color:var(--text);font-size:14px;flex-wrap:nowrap}
+.ops input:not([type=checkbox]),.ops textarea{box-sizing:border-box;width:100%;min-width:0;color:var(--text);font:inherit;background:var(--surface-subtle);border:1px solid var(--border-strong);border-radius:10px;padding:10px;resize:vertical}
+.row{align-items:flex-end}.row label{flex:1;min-width:85px}
+.ops .tip,.ops .badge{background:var(--accent-soft);color:var(--accent);border-radius:12px;font-size:13px;padding:9px 14px}
+.ops .badge{align-self:flex-start}.ops .warn{color:var(--warning,#efa745)}
+.event,.history,.ops article,.record-tools{border-top:1px solid var(--border);padding-top:13px;font-size:13px;overflow-wrap:anywhere}
+.scroll{max-height:265px;overflow:auto}.event{padding-block:12px}.event i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.event .ok{background:var(--success)}.event .warning{background:#ffae50}.event span{flex:1;min-width:140px}
+.graph{display:grid;grid-template-columns:auto 1fr 43px;gap:12px;align-items:center;font-size:12px}
+.graph>div{height:46px;display:flex;gap:1px;align-items:end;overflow:hidden}.graph i{flex:1;min-width:0;background:linear-gradient(var(--accent),var(--accent-soft));border-radius:3px}.purple i{background:linear-gradient(#a789ef,#7063bd55)}
+.ops article p{white-space:pre-wrap;margin-block:8px}.ops summary{cursor:pointer}.ops a{display:inline-flex;align-items:center}.ops footer{position:sticky;bottom:10px;z-index:3;padding:12px 16px;align-items:center;box-shadow:0 4px 21px #0002;font-size:13px;color:var(--muted)}
+.ops footer span{flex:1;min-width:80px}.empty{padding:12px 0}.ops button:disabled{cursor:not-allowed;opacity:.6}
+@media(max-width:1100px){.columns{grid-template-columns:minmax(0,1fr)}.telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.telemetry,.columns,.ops,.ops fieldset{gap:10px}.ops footer{bottom:6px}.ops h2{font-size:17px}.telemetry>div{padding:12px}}
+</style>

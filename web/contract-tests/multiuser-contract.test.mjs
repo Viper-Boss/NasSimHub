@@ -248,7 +248,7 @@ test('multi-user UI exposes only authorized settings and communication areas', a
   assert.match(telegram, /v-if="isAdmin" class="telegram-editor-section telegram-access-source"/)
   assert.match(telegram, /assigned_user_id: assignedUserID\.value/)
   assert.match(shell, /sessionState\.role === 'admin'/)
-  assert.match(shell, /\{ name: 'traffic', label: t\('shell\.traffic'\)/)
+  assert.match(shell, /\{ name: 'traffic', label: t\('workspaceRedesign\.network'\)/)
   assert.match(shell, /<DialerPanel :permanent="permanentDialer"/)
   assert.doesNotMatch(shell, /accountRestricted|mustChangePassword/)
   assert.doesNotMatch(router, /mustChangePassword/)

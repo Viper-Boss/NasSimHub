@@ -37,6 +37,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/releasechannel"
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/rustsimusb"
 	"github.com/human-agent65535/modemdeck/internal/secretbox"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegramruntime"
@@ -501,6 +502,7 @@ func run(
 		MobilePairing:               cloudflareGateway,
 		NasSimHubNodes:              nodes.service(),
 		RustSimHubTransport:         rustFleet,
+		RustSimHubUSB:               rustsimusb.New(dataDirectory),
 		IOSCallTests:                applePushRuntime,
 		RTCConfiguration:            turnProvider,
 		Authenticator:               authenticator,
@@ -538,6 +540,8 @@ func run(
 
 	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	api.StartScheduledSMS(signals)
+	api.StartHub(signals, recordingsPath)
 	api.StartHomeSIMForwarderWorker(signals)
 	api.StartHomeSIMNKNWorker(signals)
 	api.StartHomeSIMNKNOptionalServices(signals)

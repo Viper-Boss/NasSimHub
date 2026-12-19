@@ -1,0 +1,228 @@
+package httpapi
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/human-agent65535/modemdeck/internal/store"
+)
+
+func TestHubConsentAndRules(t *testing.T) {
+	o := hubDefaults()
+	if o.Filter || o.Assistant || o.Backup || o.Repair != 0 || o.Heartbeat || o.Daily {
+		t.Fatal("unexpected background actions")
+	}
+	c := store.Call{ID: "id", Phase: "ringing", Direction: "incoming", RemoteNumber: "+8613800000000"}
+	o.Filter = true
+	o.Assistant = true
+	o.Deny = []string{"13800000000"}
+	if hubCallRule(o, c, time.Minute, true) != "reject" {
+		t.Fatal("block")
+	}
+	o.VIP = []string{"13800000000"}
+	if hubCallRule(o, c, time.Minute, true) != "" {
+		t.Fatal("priority")
+	}
+	o.VIP = nil
+	o.Deny = nil
+	if hubCallRule(o, c, time.Minute, false) != "" || hubCallRule(o, c, time.Second, true) != "" || hubCallRule(o, c, time.Minute, true) != "answer" {
+		t.Fatal("timeout")
+	}
+	c.ContactID = "known"
+	if hubCallRule(o, c, time.Minute, true) != "" {
+		t.Fatal("known caller")
+	}
+	c.ContactID = ""
+	c.Phase = "active"
+	if hubCallRule(o, c, time.Minute, true) != "" {
+		t.Fatal("user already answered")
+	}
+	o.Quiet = true
+	o.Zone = "UTC"
+	for _, hour := range []int{0, 6, 7, 12, 22, 23} {
+		if o.quiet(time.Date(2026, 1, 1, hour, 0, 0, 0, time.UTC)) != (hour < 7 || hour >= 23) {
+			t.Fatal(hour)
+		}
+	}
+	for _, s := range []string{`{"delay":0}`, `{"repair":55}`, `{"from":23,"to":23,"quiet":true}`, `{"vip":["123"],"deny":["123"]}`, `{"daily":true}`, `{"zone":"not_existing"}`, `{"address":"http://localhost"}`} {
+		if _, e := hubParse([]byte(s)); e == nil {
+			t.Fatalf("accepted %s", s)
+		}
+	}
+}
+func TestHubDataCASAndInvalidRecovery(t *testing.T) {
+	a, _, _, _ := scheduledSMSTestAPI(t)
+	send := func(k, body string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := newHomeSIMJSONRequest("PUT", "/api/v1/settings/hub/data?key="+k, strings.NewReader(body))
+		a.hubData(w, r)
+		if w.Code != want {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	const first = `{"revision":0,"value":{"cards":[]}}`
+	send("sim-assets", first, 200)
+	send("sim-assets", first, 409)
+	send("../x", first, 400)
+	send("ops", first, 400)
+	send("ops", `{"revision":0,"value":{"quiet":true}}`, 200)
+	dir, _ := a.homeSIMDataDirectory()
+	file := filepath.Join(dir, "hub-sim-assets.json")
+	if i, e := os.Stat(file); e != nil || i.Mode().Perm()&0077 != 0 {
+		t.Fatal("permissions", e)
+	}
+	_ = os.WriteFile(file, []byte("invalid"), 0600)
+	send("sim-assets", first, 503)
+}
+func TestHubVoiceRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/audio/speech":
+			_, _ = w.Write(bytes.Repeat([]byte{0, 1}, 24000))
+		case "/audio/transcriptions":
+			f, _, e := r.FormFile("file")
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			defer f.Close()
+			b, _ := io.ReadAll(f)
+			if len(b) != 32044 || string(b[:4]) != "RIFF" {
+				t.Error("invalid WAV")
+			}
+			io.WriteString(w, `{"text":"sample-note"}`)
+		case "/chat/completions":
+			io.WriteString(w, `{"choices":[{"message":{"content":"sample-summary"}}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("NASSIMHUB_AI_KEY", "")
+	t.Setenv("NASSIMHUB_AI_BASE_URL", "http://example.com")
+	if hubAIReady() {
+		t.Fatal("insecure endpoint")
+	}
+	t.Setenv("NASSIMHUB_AI_BASE_URL", srv.URL)
+	pcm, e := hubSpeech(context.Background(), "test")
+	if e != nil || len(hubResample(pcm, 8000)) != 16000 {
+		t.Fatal(e)
+	}
+	note, e := hubAnalyze(context.Background(), "test", "test", "message.wav", hubWave(16000, hubResample(pcm, 16000)))
+	if e != nil || note.Summary != "sample-summary" || note.Transcript != "sample-note" {
+		t.Fatal(e)
+	}
+	a, _, _, _ := scheduledSMSTestAPI(t)
+	a.hub.dir, _ = a.homeSIMDataDirectory()
+	if err := a.saveNote(note); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(a.hub.dir, "hub-inbox.json"))
+	if len(b) == 0 || strings.Contains(string(b), "sample-note") || len(a.hubInbox()) != 1 {
+		t.Fatal("encrypted inbox")
+	}
+	if a.clearHubInbox() != nil || len(a.hubInbox()) != 0 {
+		t.Fatal("delete")
+	}
+}
+func TestHubBackupSnapshot(t *testing.T) {
+	d := t.TempDir()
+	if !hubSpace(d, 1) {
+		t.Skip("no space probe or insufficient free space")
+	}
+	a, _, _, _ := scheduledSMSTestAPI(t)
+	db, e := sql.Open("sqlite", filepath.Join(d, "source.db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	_, e = db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE example(n TEXT); INSERT INTO example VALUES('ok')")
+	if e != nil {
+		t.Fatal(e)
+	}
+	a.repository, e = store.New(db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := &a.hub
+	h.dir, _ = a.homeSIMDataDirectory()
+	h.options = hubDefaults()
+	h.options.Keep = 1
+	if e := writeHomeSIMJSON(filepath.Join(h.dir, "hub-sim-assets.json"), map[string]int{"revision": 1}); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 2; i++ {
+		if e = a.hubBackup(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	list := h.archives()
+	if len(list) != 1 {
+		t.Fatal(list)
+	}
+	f, e := os.Open(filepath.Join(h.archiveDir(), list[0].Name))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	gz, e := gzip.NewReader(f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer gz.Close()
+	ar := tar.NewReader(gz)
+	found := 0
+	for {
+		head, e := ar.Next()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		bytes, e := io.ReadAll(ar)
+		if e != nil {
+			t.Fatal(e)
+		}
+		switch head.Name {
+		case "modemdeck.db":
+			dest := filepath.Join(d, "restore.db")
+			if e = os.WriteFile(dest, bytes, 0600); e != nil {
+				t.Fatal(e)
+			}
+			restored, e := sql.Open("sqlite", dest)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer restored.Close()
+			var value string
+			if e = restored.QueryRow("SELECT n FROM example").Scan(&value); e != nil || value != "ok" {
+				t.Fatal("snapshot invalid", e)
+			}
+			found++
+		case "homesim/hub-sim-assets.json":
+			if !json.Valid(bytes) {
+				t.Fatal("bad assets")
+			}
+			found++
+		default:
+			t.Fatal("unintended file", head.Name)
+		}
+	}
+	if found != 2 {
+		t.Fatal(found)
+	}
+}

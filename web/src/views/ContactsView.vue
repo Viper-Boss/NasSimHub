@@ -3,6 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  UsersRound,
+  CloudUpload,
+  X,
   MessageSquareText,
   Pencil,
   Phone,
@@ -14,8 +17,10 @@ import type { Contact, ContactInput } from '../api/types'
 import BatchActionBar from '../components/BatchActionBar.vue'
 import BaseAvatar from '../components/BaseAvatar.vue'
 import ContactEditor from '../components/ContactEditor.vue'
+import OverlayDialog from '../components/OverlayDialog.vue'
 import ContactBackupButton from '../components/ContactBackupButton.vue'
 import ContactNumberActions from '../components/ContactNumberActions.vue'
+import FavoriteFilterButton from '../components/FavoriteFilterButton.vue'
 import InfiniteScrollTrigger from '../components/InfiniteScrollTrigger.vue'
 import ListItemAvatarStatus from '../components/ListItemAvatarStatus.vue'
 import ListItemStatusRail from '../components/ListItemStatusRail.vue'
@@ -27,6 +32,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
+import CommunicationStart from '../components/workspace/CommunicationStart.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -67,6 +73,9 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const search = ref('')
+const favoriteOnly = ref(false)
+const backupOpen = ref(false)
+const backupBusy = ref(false)
 const editorOpen = ref(false)
 const editing = ref<Contact | undefined>()
 const saving = ref(false)
@@ -97,9 +106,12 @@ const filteredContacts = computed(() => {
   const digits = query.replace(/\D/g, '')
   return contactsResource.data
     .filter(contact => {
+      if (favoriteOnly.value && !contact.favorite) return false
       if (!query) return true
       return (
         contact.display_name.toLocaleLowerCase().includes(query) ||
+        contact.notes?.toLocaleLowerCase().includes(query) ||
+        contact.phones.some(phone => phone.label?.toLocaleLowerCase().includes(query)) ||
         (digits.length > 0 &&
           contact.phones.some(phone => phone.number.replace(/\D/g, '').includes(digits)))
       )
@@ -131,19 +143,20 @@ watch(
     selectedId,
     selected,
     () => contactsPagination.hasMore,
-    () => contactsPagination.loadingMore
+    () => contactsPagination.loadingMore,
+    backupOpen
   ],
   ([status, id, contact, hasMore, loadingMore]) => {
-    if (status !== 'ready' || !id || contact) return
+    if (status !== 'ready' || !id || contact || backupOpen.value) return
     if (hasMore) {
-      if (!loadingMore) void loadMoreContacts()
+      if (!loadingMore && !contactsPagination.error) void loadMoreContacts()
     } else {
       void router.replace({ name: 'contacts' })
     }
   }
 )
 
-watch(search, () => selection.clear())
+watch([search, favoriteOnly], () => selection.clear())
 watch(filteredContacts, contacts => selection.reconcile(contacts))
 
 function selectContact(contact: Contact): void {
@@ -319,6 +332,7 @@ onBeforeUnmount(() => {
 
 <template>
   <WorkspaceMasterDetail
+    class="contacts-workspace"
     :has-selection="Boolean(selected)"
     :batch-selecting="selecting"
   >
@@ -328,7 +342,7 @@ onBeforeUnmount(() => {
         compact-mode="floating-action"
         :count="
           !initialLoading && contactsResource.status === 'ready'
-            ? contactsResource.data.length
+            ? filteredContacts.length
             : undefined
         "
       >
@@ -346,7 +360,10 @@ onBeforeUnmount(() => {
           </button>
         </template>
       </WorkspaceListHeader>
-      <ContactBackupButton v-if="contactsResource.status === 'ready'" />
+      <button v-if="contactsResource.status === 'ready' && contactEditingAvailable && !selecting"
+        type="button" class="contact-backups" aria-haspopup="dialog" @click="backupOpen = true">
+        <CloudUpload :size="16" />{{ t('homesim.nasBackup') }}
+      </button>
       <CommunicationListToolbar>
         <template #primary>
           <ListSelectionToggle
@@ -357,6 +374,9 @@ onBeforeUnmount(() => {
             @toggle="selection.toggleMode"
           />
           <SearchField v-model="search" :placeholder="t('common.search')" />
+        </template>
+        <template #primaryTrailing>
+          <FavoriteFilterButton :active="favoriteOnly" :label="t('common.favoriteOnly')" @toggle="favoriteOnly = !favoriteOnly" />
         </template>
       </CommunicationListToolbar>
       <p v-if="deleteError" class="field-error contact-delete-error" role="alert">
@@ -394,10 +414,10 @@ onBeforeUnmount(() => {
         >
           <StatePanel
             state="empty"
-            :title="search ? t('contacts.noMatches') : t('contacts.empty')"
+            :title="search || favoriteOnly ? t('contacts.noMatches') : t('contacts.empty')"
           />
           <ContactNumberActions
-            v-if="searchedPhone"
+            v-if="searchedPhone && !favoriteOnly"
             :number="searchedPhone"
             @saved="openSavedContact"
           />
@@ -446,6 +466,7 @@ onBeforeUnmount(() => {
           </SelectableListRow>
         </template>
         <InfiniteScrollTrigger
+          v-if="!backupOpen"
           :has-more="contactsPagination.hasMore"
           :loading="contactsPagination.loadingMore"
           :error="contactsPagination.error"
@@ -604,17 +625,30 @@ onBeforeUnmount(() => {
                 shape="contact"
               />
             </template>
-            <StatePanel
-              state="empty"
-              :title="t('contacts.select')"
-              :detail="t('contacts.detailPlaceholder')"
-            />
+            <CommunicationStart :title="t('contacts.select')" :stats="contactsResource.status === 'ready' && !contactsPagination.hasMore ? [
+              { label: t('shell.contacts'), value: filteredContacts.length },
+              { label: t('common.favorite'), value: filteredContacts.filter(contact => contact.favorite).length }
+            ] : undefined">
+              <template #icon><UsersRound :size="30" /></template>
+              <button v-if="contactEditingAvailable" type="button" class="primary-button" @click="openNew">
+                <UserPlus :size="17" />{{ t('contacts.new') }}
+              </button>
+              <RouterLink to="/communication/contacts" class="secondary-button">{{ t('settings.contactsSyncDescription') }}</RouterLink>
+            </CommunicationStart>
           </LoadingSkeletonBoundary>
         </template>
       </WorkspaceDetailPane>
     </template>
   </WorkspaceMasterDetail>
 
+  <OverlayDialog :open="backupOpen" :label="t('homesim.nasBackup')" @close="!backupBusy && (backupOpen = false)">
+    <div class="backup-panel">
+      <button class="icon-button" type="button" :aria-label="t('common.close')" :disabled="backupBusy" @click="backupOpen = false">
+        <X :size="18" />
+      </button>
+      <ContactBackupButton @busy="backupBusy = $event" />
+    </div>
+  </OverlayDialog>
   <ContactEditor
     :open="editorOpen"
     :contact="editing"
@@ -628,6 +662,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.contact-backups { display: flex; gap: 9px; align-items: center; margin: 6px 12px; padding: 10px 14px; color: var(--accent-strong); background: var(--accent-soft); border-radius: 12px; font-weight: 600; font-size: .85rem; }
+.contact-backups:hover { background: var(--surface-selected); }
+.backup-panel { overflow: auto; max-height: calc(100dvh - max(var(--mobile-nav-height), 60px)); }
+.backup-panel > button { display: flex; margin: 8px 8px 0 auto; }
+.backup-panel :deep(.homesim-contact-backup) { margin: 0; background: transparent; border: 0; padding-top: 0; }
+.backup-panel :deep(.homesim-contact-backup__pick) { width: 100%; flex-wrap: wrap; }
+.backup-panel :deep(.homesim-contact-backup__pick > *) { max-width: 100%; }
 /* This pane never held two sections before the nMobile block, so the shared
    .detail-section carries no vertical rhythm of its own. */
 .detail-section + .detail-section {
@@ -644,9 +685,6 @@ onBeforeUnmount(() => {
 
 .contact-favorite-mark {
   color: var(--favorite);
-}
-
-.contact-favorite-mark {
   flex: 0 0 auto;
 }
 

@@ -4,6 +4,25 @@ import fallback from './en-US'
 import { homesimEN } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "Thông tin cuộc trò chuyện",
+    lastMessage: "Tin nhắn mới nhất",
+    lineUsage: "Mức sử dụng tháng theo đường truyền",
+    settings: {
+      general: "Chung",
+      notifications: "Thông báo và chuyển tiếp",
+      calls: "Cuộc gọi và ghi âm",
+      security: "Tài khoản và bảo mật",
+      system: "Hệ thống và chẩn đoán"
+    },
+    communication: "Liên lạc",
+    network: "Mạng",
+    localDevices: "Thiết bị cục bộ",
+    attention: "Cần xử lý",
+    allClear: "Không có mục cần xử lý",
+    recentMessages: "Tin nhắn gần đây",
+    devicesAndServices: "Thiết bị và dịch vụ"
+  },
   serviceErrors: {
     invalidSession: "Phản hồi phiên không hợp lệ",
     incompleteSession: "Phản hồi phiên không đầy đủ",

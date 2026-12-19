@@ -2,8 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { LoaderCircle, LogIn, UserRoundPlus } from '@lucide/vue'
+import { ArrowRight, Eye, EyeOff, Globe2, LoaderCircle, LockKeyhole, ShieldCheck, UserRound, UserRoundPlus } from '@lucide/vue'
 import { gateway } from '../api/client'
+import SelectControl from '../components/SelectControl.vue'
+import SignalPlanet from '../components/SignalPlanet.vue'
+import { entryLabels } from '../i18n/entry'
+import { setSystemLanguage, type ResolvedLocale } from '../i18n'
 import AppearanceToggle from '../components/AppearanceToggle.vue'
 import { login, sessionState, setup as setupAdministrator } from '../state/session'
 import {
@@ -13,9 +17,25 @@ import {
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const copy = computed(() => entryLabels(locale.value))
+const languages = computed(() =>
+  ['zh-CN','zh-TW','en-US','ja-JP','vi-VN','de-DE','fr-FR','es-ES','pt-BR'].map(value => ({
+    value, label: t('language.' + value.replace('-', ''))
+  }))
+)
+const confirmVisible = ref(false)
+async function selectLanguage(value: string) {
+  try {
+    await setSystemLanguage(value as ResolvedLocale)
+    submitError.value = ''
+  } catch {
+    submitError.value = t('settings.languageSaveFailed')
+  }
+}
 const username = ref('')
 const password = ref('')
+const reveal = ref(false)
 const confirmation = ref('')
 const submitting = ref(false)
 const submitError = ref('')
@@ -83,10 +103,11 @@ function destination(): string {
   ) {
     return redirect
   }
-  return '/contacts'
+  return '/'
 }
 
 async function submit(): Promise<void> {
+  if (submitting.value) return
   const normalizedUsername = username.value.trim()
   if (!normalizedUsername || !password.value) {
     submitError.value = isSetup.value
@@ -131,14 +152,26 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <main class="login-page">
-    <header class="login-brand" aria-label="NasSimHub">
-      <span><img src="/favicon.svg" width="54" height="54" alt="" /></span>
-      <strong>{{ t('homesim.brand') }}</strong>
-    </header>
-    <div class="login-appearance"><AppearanceToggle /></div>
-
-    <section class="login-panel" aria-labelledby="login-title">
+  <main class="entry">
+    <div class="entry-inner">
+      <header class="entry-bar">
+        <div class="wordmark"><img src="/favicon.svg" width="40" height="40" alt="" />NasSimHub</div>
+        <div class="entry-tools">
+          <div class="language">
+            <Globe2 :size="17" aria-hidden="true" />
+            <SelectControl :label="t('settings.systemLanguage')" :model-value="locale"
+              :options="languages" compact @change="selectLanguage" />
+          </div>
+          <AppearanceToggle />
+        </div>
+      </header>
+      <div class="stage" :class="{ recovery: needsProvisioning }">
+        <aside v-if="!needsProvisioning" class="welcome">
+          <h2>{{ copy.first }}<em>{{ copy.second }}</em></h2>
+          <p>{{ copy.intro }}</p>
+          <SignalPlanet />
+        </aside>
+        <section class="access" aria-labelledby="login-title">
       <template v-if="needsProvisioning">
         <header>
           <h1 id="login-title">{{ t('auth.provision.title') }}</h1>
@@ -195,75 +228,70 @@ async function submit(): Promise<void> {
       </template>
 
       <template v-else>
-      <header>
-        <h1 id="login-title">{{ isSetup ? t('auth.quickStart') : t('auth.title') }}</h1>
-        <p v-if="isSetup">{{ t('auth.quickStartDescription') }}</p>
-      </header>
-
-      <aside v-if="isSetup" class="setup-guard-notice" role="note">
-        <strong>{{ t('homesim.fraudGuard.setupTitle') }}</strong>
-        <p>{{ t('homesim.fraudGuard.body') }}</p>
-        <p>{{ t('homesim.fraudGuard.detail') }}</p>
-      </aside>
-
-      <form class="login-form" @submit.prevent="submit">
-        <label class="field">
-          <span>{{ t('auth.username') }}</span>
-          <input
-            v-model="username"
-            name="username"
-            type="text"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-            autofocus
-            :disabled="submitting"
-          />
-        </label>
-
-        <label class="field">
-          <span>{{ t('auth.password') }}</span>
-          <input
-            v-model="password"
-            name="password"
-            type="password"
-            :autocomplete="isSetup ? 'new-password' : 'current-password'"
-            :disabled="submitting"
-          />
-        </label>
-
-        <label v-if="isSetup" class="field">
-          <span>{{ t('auth.confirmPassword') }}</span>
-          <input
-            v-model="confirmation"
-            name="password-confirmation"
-            type="password"
-            autocomplete="new-password"
-            :disabled="submitting"
-          />
-        </label>
-
-        <p v-if="visibleError" class="login-error" role="alert">{{ visibleError }}</p>
-        <p v-else-if="visibleNotice" class="login-notice" role="status">
-          {{ visibleNotice }}
-        </p>
-
-        <button class="primary-button login-submit" type="submit" :disabled="submitting">
-          <LoaderCircle v-if="submitting" class="spin" :size="18" />
-          <UserRoundPlus v-else-if="isSetup" :size="18" />
-          <LogIn v-else :size="18" />
-          {{
-            submitting
-              ? isSetup
-                ? t('auth.settingUp')
-                : t('auth.loggingIn')
-              : isSetup
-                ? t('auth.completeSetup')
-                : t('auth.login')
-          }}
-        </button>
-      </form>
+        <header class="form-title">
+          <span class="signet">
+            <UserRoundPlus v-if="isSetup" :size="24" />
+            <LockKeyhole v-else :size="23" />
+          </span>
+          <h1 id="login-title">{{ isSetup ? t('auth.quickStart') : copy.welcome }}</h1>
+          <p>{{ isSetup ? t('auth.quickStartDescription') : copy.subtitle }}</p>
+        </header>
+        <form class="credentials" @submit.prevent="submit">
+          <div class="row">
+            <label for="account-username">{{ t('auth.username') }}</label>
+            <div class="control">
+              <UserRound :size="18" aria-hidden="true" />
+              <input id="account-username" v-model="username" name="username" type="text"
+                autocomplete="username" autocapitalize="none" spellcheck="false"
+                :placeholder="copy.user" :disabled="submitting" />
+            </div>
+          </div>
+          <div class="row">
+            <label for="account-password">{{ t('auth.password') }}</label>
+            <div class="control">
+              <LockKeyhole :size="18" aria-hidden="true" />
+              <input id="account-password" v-model="password" name="password"
+                :type="reveal ? 'text' : 'password'"
+                :placeholder="isSetup ? copy.minimum.replace('{n}', String(minimumPasswordCharacters)) : copy.pass"
+                :autocomplete="isSetup ? 'new-password' : 'current-password'" :disabled="submitting" />
+              <button type="button" :aria-label="t(reveal ? 'account.hidePassword' : 'account.showPassword')"
+                :aria-pressed="reveal" aria-controls="account-password" @click="reveal = !reveal">
+                <EyeOff v-if="reveal" :size="18" /><Eye v-else :size="18" />
+              </button>
+            </div>
+          </div>
+          <div v-if="isSetup" class="row">
+            <label for="confirm-password">{{ t('auth.confirmPassword') }}</label>
+            <div class="control">
+              <LockKeyhole :size="18" aria-hidden="true" />
+              <input id="confirm-password" v-model="confirmation" name="password-confirmation"
+                :type="confirmVisible ? 'text' : 'password'" :placeholder="copy.repeat"
+                autocomplete="new-password" :disabled="submitting" />
+              <button type="button" :aria-label="t(confirmVisible ? 'account.hidePassword' : 'account.showPassword')"
+                :aria-pressed="confirmVisible" aria-controls="confirm-password" @click="confirmVisible = !confirmVisible">
+                <EyeOff v-if="confirmVisible" :size="18" /><Eye v-else :size="18" />
+              </button>
+            </div>
+          </div>
+          <p v-if="visibleError" class="login-error" role="alert">{{ visibleError }}</p>
+          <p v-else-if="visibleNotice" class="login-notice" role="status">{{ visibleNotice }}</p>
+          <button class="enter" type="submit" :disabled="submitting">
+            {{ submitting
+              ? isSetup ? t('auth.settingUp') : t('auth.loggingIn')
+              : isSetup ? t('auth.completeSetup') : t('auth.login') }}
+            <LoaderCircle v-if="submitting" class="spin" :size="18" />
+            <ArrowRight v-else :size="19" />
+          </button>
+        </form>
+        <aside class="footnote" :class="{ guard: isSetup }" role="note">
+          <ShieldCheck :size="16" aria-hidden="true" />
+          <span>{{ isSetup ? copy.guard : copy.privacy }}</span>
+        </aside>
       </template>
-    </section>
+        </section>
+      </div>
+    </div>
   </main>
 </template>
+
+<style scoped src="./entry.css"></style>

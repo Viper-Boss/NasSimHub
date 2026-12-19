@@ -11,7 +11,7 @@ export function initializeAppearance(): void {
 
 function applyAppearance(): void {
   document.documentElement.dataset.theme = appearance.value
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appearance.value === 'dark' ? '#0b101b' : '#eef2f7')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', appearance.value === 'dark' ? '#090f1c' : '#f0f5fc')
 }
 
 export function toggleAppearance(): void {
