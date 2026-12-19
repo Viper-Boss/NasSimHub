@@ -298,6 +298,7 @@ type LineStatus struct {
 	Operator       string `json:"operator"`
 	Firmware       string `json:"firmware"`
 	SignalDBM      *int   `json:"signal_dbm"`
+	SignalPercent  *int   `json:"signal_percent"`
 }
 
 func (c *Client) Status(ctx context.Context) (LineStatus, error) {

@@ -373,6 +373,13 @@ const activeBars = computed(() => {
   return Math.ceil(Math.min(Math.max(signalQuality.value, 0), 100) / 25)
 })
 
+const signalDescription = computed(() => {
+  const value = signalQuality.value
+  if (value === null) return t('signal.unknown')
+  if (value === 0) return t('signal.none', { value })
+  return t('signal.level', { value, total: 4, active: activeBars.value })
+})
+
 // Plan quota rings: data green / SMS blue / voice amber; turns red when left <= 20%
 const QUOTA_RING = 2 * Math.PI * 5.5
 const RING_DISC = 2 * Math.PI * 24
@@ -456,13 +463,21 @@ onBeforeUnmount(() => {
         <div class="line-status__row">
           <span v-if="carrierName" class="line-status__carrier">{{ carrierName }}</span>
           <span class="line-status__divider" aria-hidden="true" />
-          <span class="line-status__bars" role="img" :aria-label="`${signalQuality ?? 0}%`">
-            <span
-              v-for="bar in 4"
-              :key="bar"
-              class="line-status__bar"
-              :class="{ 'is-active': registered && signalQuality !== null && bar <= activeBars }"
-            />
+          <span
+            class="line-status__bars"
+            role="img"
+            :aria-label="signalDescription"
+            :title="signalDescription"
+          >
+            <span v-if="signalQuality === null" class="line-status__unknown" aria-hidden="true">—</span>
+            <template v-else>
+              <span
+                v-for="bar in 4"
+                :key="bar"
+                class="line-status__bar"
+                :class="{ 'is-active': bar <= activeBars }"
+              />
+            </template>
           </span>
           <span v-if="networkLabel" class="line-status__tag">{{ networkLabel }}</span>
           <span
@@ -849,6 +864,13 @@ onBeforeUnmount(() => {
   align-self: stretch;
   width: 1px;
   background: var(--border);
+}
+
+.line-status__unknown {
+  min-width: 18px;
+  line-height: 11px;
+  text-align: center;
+  color: var(--muted);
 }
 
 .line-status__bar {

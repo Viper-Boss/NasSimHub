@@ -327,6 +327,19 @@ func (f *Fleet) owning(id string) (*managedPeer, error) {
 	}
 	return nil, &agentclient.OperationError{Code: "not_available", Message: "RustSimHub line is unavailable"}
 }
+func applyRadioSignal(line *agentclient.Line, status LineStatus) {
+	if percent := status.SignalPercent; percent != nil && *percent >= 0 && *percent <= 100 {
+		line.SignalQuality = uint32(*percent)
+		line.SignalQualityKnown = true
+		line.SignalQualityRecent = true
+	}
+	if status.SignalDBM != nil {
+		dbm := float64(*status.SignalDBM)
+		line.SignalDBM = &dbm
+		line.SignalMetricsRecent = true
+	}
+}
+
 func (p *managedPeer) poll(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -373,11 +386,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		line.State = "searching"
 		line.StateCode = 7
 	}
-	if status.SignalDBM != nil {
-		dbm := float64(*status.SignalDBM)
-		line.SignalDBM = &dbm
-		line.SignalMetricsRecent = true
-	}
+	applyRadioSignal(&line, status)
 	if media {
 		line.AudioPort = "rustsimhub:pcm"
 	}
@@ -470,6 +479,10 @@ func (f *Fleet) NodeSnapshot() ([]agentclient.Line, []agentclient.Message, []age
 		} else if time.Since(p.last) < 15*time.Second && len(p.call) > 0 {
 			// A transient transport failure does not prove the call ended.
 			stale := p.line
+			stale.SignalQualityKnown = false
+			stale.SignalQualityRecent = false
+			stale.SignalMetricsRecent = false
+			stale.SignalDBM = nil
 			stale.Capabilities = agentclient.LineCapabilities{}
 			lines = append(lines, stale)
 			calls = append(calls, p.call...)
