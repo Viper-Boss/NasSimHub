@@ -4,7 +4,13 @@
 # Never print raw modem replies, numbers, SIM identifiers or subscriber URIs.
 set -eu
 export LC_ALL=C
-read_ims() { timeout 6 qmicli -d qrtr://0 "$1" 2>/dev/null || true; }
+read_ims() {
+  if reply=$(timeout 6 qmicli -d qrtr://0 "$1" 2>/dev/null); then
+    printf '%s\n' "$reply"
+  elif [ -c /dev/wwan0qmi0 ]; then
+    timeout 6 qmicli -d /dev/wwan0qmi0 --device-open-proxy "$1" 2>/dev/null || true
+  fi
+}
 reg=$(read_ims --imsa-get-ims-registration-status)
 case "$reg" in
   *"Status: 'registered'"*) ;;
@@ -12,7 +18,7 @@ case "$reg" in
   *) echo unknown; exit ;;
 esac
 rat=$(read_ims --imsa-get-ims-services-status | awk '
-  /^[[:space:]]*Voice service[[:space:]]*$/ {voice=1; next}
+  /^[[:space:]]*Voice service[[:space:]]*$/ {voice=1; available=0; next}
   / service[[:space:]]*$/ {voice=0}
   voice && /Status:/ {available=($2=="\047available\047")}
   voice && available && /Technology:/ {print $2; exit}
