@@ -57,7 +57,7 @@ onBeforeUnmount(clearRemaskTimer)
   <span class="sensitive-value">
     <code>{{ displayValue }}</code>
     <button
-      v-if="value.trim().length > 8"
+      v-if="value.trim().length > 0"
       type="button"
       :title="
         t(
