@@ -13,6 +13,7 @@ export interface BluetoothCandidate {
 export interface BluetoothBinding {
   mac: string
   line_id: string
+  device_only?: boolean
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -34,7 +35,7 @@ function binding(value: unknown): BluetoothBinding {
   if (typeof result.line_id !== 'string' || !result.line_id) {
     throw new Error('Invalid Bluetooth binding')
   }
-  return { mac: macAddress(result.mac), line_id: result.line_id }
+  return { mac: macAddress(result.mac), line_id: result.line_id, device_only: result.device_only === true }
 }
 
 function optionalNumber(value: unknown): number | undefined {
@@ -59,14 +60,19 @@ function candidate(value: unknown): BluetoothCandidate {
   }
 }
 
-export async function getBluetoothBindings(): Promise<{ available: boolean; bindings: BluetoothBinding[] }> {
-  if (fixtureMode) return { available: false, bindings: [] }
+export async function getBluetoothBindings(): Promise<{ available: boolean; enabled: boolean; bindings: BluetoothBinding[] }> {
+  if (fixtureMode) return { available: false, enabled: false, bindings: [] }
   const result = object(await get(base))
-  if (result.available === false) return { available: false, bindings: [] }
-  if (result.available !== true || !Array.isArray(result.bindings)) {
+  if (result.available === false) return { available: false, enabled: false, bindings: [] }
+  if (result.available !== true || typeof result.enabled !== 'boolean' || !Array.isArray(result.bindings)) {
     throw new Error('Invalid Bluetooth settings')
   }
-  return { available: true, bindings: result.bindings.map(binding) }
+  return { available: true, enabled: result.enabled, bindings: result.bindings.map(binding) }
+}
+
+export async function setBluetoothEnabled(enabled: boolean, signal: AbortSignal): Promise<void> {
+  const result = object(await writeJSON(base + '/enabled', 'POST', { enabled }, 200, signal))
+  if (result.enabled !== enabled) throw new Error('Bluetooth setting not confirmed')
 }
 
 export async function scanBluetoothCandidates(signal: AbortSignal): Promise<BluetoothCandidate[]> {
@@ -76,10 +82,10 @@ export async function scanBluetoothCandidates(signal: AbortSignal): Promise<Blue
 }
 
 export async function pairBluetoothCandidate(stick: BluetoothCandidate, lineID: string, code: string, signal: AbortSignal, replaceExisting = false): Promise<BluetoothBinding> {
-  if (!/^[0-9]{6}$/.test(code) || !lineID) throw new Error('Invalid Bluetooth pairing input')
+  if (!/^[0-9]{6}$/.test(code)) throw new Error('Invalid Bluetooth pairing input')
   const result = binding(await writeJSON(base + '/pair', 'POST',
     { candidate: stick, line_id: lineID, code, ...(replaceExisting ? { replace_existing: true } : {}) }, 201, signal))
-  if (result.mac !== stick.mac || result.line_id !== lineID) {
+  if (result.mac !== stick.mac || (lineID ? result.line_id !== lineID : !result.device_only)) {
     throw new Error('Pairing receipt did not match the chosen stick or line')
   }
   return result

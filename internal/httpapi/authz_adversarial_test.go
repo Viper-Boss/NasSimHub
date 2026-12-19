@@ -141,10 +141,11 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/airsim/pairing":        advAdmin,
 	"/api/v1/settings/airsim/devices/revoke": advAdmin,
 
-	"/api/v1/settings/rustsimhub-bluetooth":        advAdmin,
-	"/api/v1/settings/rustsimhub-bluetooth/scan":   advAdmin,
-	"/api/v1/settings/rustsimhub-bluetooth/pair":   advAdmin,
-	"/api/v1/settings/rustsimhub-bluetooth/verify": advAdmin,
+	"/api/v1/settings/rustsimhub-bluetooth":         advAdmin,
+	"/api/v1/settings/rustsimhub-bluetooth/enabled": advAdmin,
+	"/api/v1/settings/rustsimhub-bluetooth/scan":    advAdmin,
+	"/api/v1/settings/rustsimhub-bluetooth/pair":    advAdmin,
+	"/api/v1/settings/rustsimhub-bluetooth/verify":  advAdmin,
 
 	"/api/v1/settings/homesim/forwarders/test":  advAdmin,
 	"/api/v1/settings/homesim/network-switches": advAdmin,
