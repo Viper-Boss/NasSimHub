@@ -111,12 +111,6 @@ export const homesimEN = {
     noteHint: 'The name is stored on this NAS and replaces the address everywhere in nMobile. Clear both fields to go back to the raw address.',
     linkedAddress: 'nMobile address', openConversation: 'Open this conversation',
   },
-  sponsor: {
-    title: 'Sponsor', subtitle: 'This app is built with AI tokens — and tokens are bought with real money. If you feel like it, a little tip keeps the tokens (and the updates) flowing. Thank you!',
-    wechat: 'WeChat Pay', alipay: 'Alipay',
-    replaceHint: 'Drop your QR image at web/public/sponsor/ (wechat.png / alipay.png).',
-    thanks: 'Thank you for supporting independent development!',
-  },
   fraudGuard: {
     title: 'Why was this call blocked?',
     body: 'Our software was built to receive verification codes and to help students abroad save roaming fees. If you mean to harass people or run phone scams — sorry, this software is not for you.',
@@ -292,12 +286,6 @@ export const homesimZH = {
     linkContact: '关联联系人', noContact: '不关联',
     noteHint: '备注保存在本机 NAS，nMobile 里所有地方都会用它代替地址显示。两项都清空即可恢复显示原始地址。',
     linkedAddress: 'nMobile 地址', openConversation: '打开该会话',
-  },
-  sponsor: {
-    title: '赞助', subtitle: '软件是用 token 开发的，token 是用软妹币买的。如果可以，感谢打赏，让我有更多的 token 开发更新的版本。',
-    wechat: '微信支付', alipay: '支付宝',
-    replaceHint: '把收款码图片放到 web/public/sponsor/（wechat.png / alipay.png）。',
-    thanks: '感谢支持独立开发！',
   },
   fraudGuard: {
     title: '这次呼叫为什么被拦下？',

@@ -36,7 +36,6 @@ import {
   TestTube2,
   UsersRound,
   X,
-  HeartHandshake,
   MessageCircleHeart
 } from '@lucide/vue'
 import { communicationParent, communicationParents, deviceSections, networkSections, routeSection, workspacePath, settingsParentRoute, visibleSettingsSectionIDs } from './settings/settingsNavigation'
@@ -298,7 +297,6 @@ const centerName = computed(() => String(locale.value).startsWith('zh') ? center
 const mobileSecondaryNav = computed(() => [
   { name: 'center', label: centerName.value, icon: PanelsTopLeft, to: { name: 'center' } },
   { name: 'settings', label: t('shell.settings'), icon: Settings, to: { name: 'settings', params: { section: '' } } },
-  { name: 'sponsor', label: t('homesim.sponsor.title'), icon: HeartHandshake, to: { name: 'sponsor' } }
 ])
 const sectionLabels = computed<Record<string, string>>(() => ({
     preferences: t('settings.system'),
@@ -403,7 +401,6 @@ const mobilePageTitle = computed(() => {
   if (route.name === 'dashboard') return route.query.item ? t('dashboard.activity') : t('homesim.brand')
   if (route.name === 'settings' || route.name === 'device-home') return mobileSettingsSection.value || t('shell.settings')
   if (inCommunication.value) return communicationNav.value.find(item => item.name === route.name)?.label || t('workspaceRedesign.communication')
-  if (route.name === 'sponsor') return t('homesim.sponsor.title')
   return primaryNav.value.find(item => item.name === route.name)?.label || ''
 })
 
@@ -650,9 +647,6 @@ onBeforeUnmount(() => {
           <Settings :size="22" />
           <span>{{ t('shell.settings') }}</span>
         </RouterLink>
-        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'sponsor' }" :to="{ name: 'sponsor' }" :title="t('homesim.sponsor.title')">
-          <HeartHandshake :size="22" /><span>{{ t('homesim.sponsor.title') }}</span>
-        </RouterLink>
       </nav>
     </aside>
 
@@ -785,7 +779,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             class="icon-button mobile-nav__more"
-            :class="{ 'is-current': inSettings || route.name === 'sponsor' }"
+            :class="{ 'is-current': inSettings }"
             type="button"
             :title="t('common.more')"
             :aria-label="t('common.more')"
