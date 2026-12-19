@@ -1027,6 +1027,16 @@ func (f *Fleet) observeRenewal(ctx context.Context, pin nodetrust.Pin, baseURL s
 	if err != nil {
 		return nil, err
 	}
+	// Retain the mandatory key binding and any transport security policy.
+	previous := config.VerifyConnection
+	config.VerifyConnection = func(state tls.ConnectionState) error {
+		if previous != nil {
+			if err := previous(state); err != nil {
+				return err
+			}
+		}
+		return verifyRenewalLeaf(state.PeerCertificates, proto.DeviceHostname(pin.DeviceID), time.Now())
+	}
 	roundTripper := nodetrust.Transport(config)
 	roundTripper.DisableKeepAlives = true
 	defer roundTripper.CloseIdleConnections()
@@ -1339,4 +1349,21 @@ func normalizeTristate(value proto.Tristate) proto.Tristate {
 	default:
 		return proto.TriUnknown
 	}
+}
+
+// verifyRenewalLeaf checks the replacement before sending the discovery
+// request. RepinConfig authenticates its identity against the stored key.
+func verifyRenewalLeaf(chain []*x509.Certificate, hostname string, now time.Time) error {
+	if len(chain) != 1 || chain[0] == nil || hostname == "" {
+		return errors.New("expected one node certificate and a device hostname")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(chain[0])
+	_, err := chain[0].Verify(x509.VerifyOptions{
+		Roots:       roots,
+		DNSName:     hostname,
+		CurrentTime: now,
+		KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return err
 }
