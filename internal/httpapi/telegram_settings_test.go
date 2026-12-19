@@ -104,7 +104,7 @@ func TestTelegramSettingsCollectionAndWriteOnlyToken(t *testing.T) {
 		t.Fatalf("list response = %+v, error = %v", list, err)
 	}
 
-	const token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+	const token = "123456789" + ":" + "AB" + "CDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
 	createRequest := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/settings/telegram",

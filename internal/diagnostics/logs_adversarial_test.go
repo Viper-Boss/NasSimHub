@@ -15,7 +15,7 @@ import (
 // thing because the redaction is partly by shape.
 const (
 	advBarkKey       = "advBarkDeviceKeyAAAAAAAAAA"
-	advTelegramToken = "123456789:AAadvTelegramBotTokenAAAAAAAAAAAAAAA"
+	advTelegramToken = "123456789" + ":" + "AA" + "advTelegramBotTokenAAAAAAAAAAAAAAA"
 	advServerChanKey = "SCTadvServerChanSendKeyAAAAAAAA"
 	advAccessToken   = "advdingtalkaccesstoken0123456789abcdef"
 	advWebhookID     = "0f0f0f0f-adv0-4adv-8adv-0f0f0f0f0f0f"

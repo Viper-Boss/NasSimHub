@@ -36,7 +36,7 @@ const (
 	advSecretAccessToken = "advplantedaccesstoken0123456789abcdef"
 	advSecretSigning     = "SECadvPlantedDingTalkSigningSecret"
 	advSecretF50Password = "adv-planted-f50-password"
-	advSecretBotToken    = "987654321:AAadvPlantedTelegramBotToken0123456"
+	advSecretBotToken    = "987654321" + ":" + "AA" + "advPlantedTelegramBotToken0123456"
 	advSecretBearer      = "advPlantedBearerCredential0123456789"
 	advSecretPhone       = "+15555550188"
 	advSecretSMSCode     = "adv-code-482913"

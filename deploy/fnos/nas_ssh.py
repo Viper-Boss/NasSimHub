@@ -7,6 +7,12 @@
     export NAS_USER=你的登录名
     export NAS_PASS='你的密码'
 
+可选主机密钥校验环境变量（默认读取系统及 ~/.ssh/known_hosts，拒绝未知主机密钥）：
+
+    export NAS_PORT=22                                  # 可选 SSH 端口
+    export NAS_SSH_KNOWN_HOSTS=~/.ssh/known_hosts       # 可选自定义 known_hosts 路径
+    export NAS_SSH_HOST_KEY_SHA256=SHA256:...           # 可选服务器主机密钥指纹固定
+
 用法：
 
     python3 deploy/fnos/nas_ssh.py run  "uname -a"          # 普通执行
@@ -18,12 +24,17 @@
 """
 
 import os
+from pathlib import Path
 import shlex
 import sys
 import time
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
 try:
-    import paramiko
+    from ssh_host_key import connect_ssh
 except ImportError:
     sys.exit("需要 paramiko：pip install paramiko")
 
@@ -35,10 +46,14 @@ PASS = os.environ.get("NAS_PASS", "")
 def client():
     if not (HOST and USER and PASS):
         sys.exit("请先设置 NAS_HOST / NAS_USER / NAS_PASS 三个环境变量")
-    c = paramiko.SSHClient()
-    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    c.connect(HOST, username=USER, password=PASS, timeout=20, allow_agent=False, look_for_keys=False)
-    return c
+    return connect_ssh(
+        HOST,
+        USER,
+        PASS,
+        timeout=20,
+        allow_agent=False,
+        look_for_keys=False,
+    )
 
 
 def run(cmd, sudo=False, timeout=120):
