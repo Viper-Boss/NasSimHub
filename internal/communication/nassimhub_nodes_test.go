@@ -81,6 +81,56 @@ func onlineNodes(now time.Time) *fakeNodeSource {
 	}
 }
 
+func TestNodeConfigurationRoutesByEndpoint(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	s, err := New(connectedAgent(now), &fakeRepository{}, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fleet := &fakeNodeSource{nodes: 4, revision: "v1"}
+	for i := 0; i < 4; i++ {
+		line := nodeLine()
+		line.ID = fmt.Sprintf("nsh:rsh-test%d:1", i)
+		line.EquipmentIdentifier = fmt.Sprintf("stick%d", i)
+		line.DeviceIdentifier = line.EquipmentIdentifier
+		line.SIMIdentifier = fmt.Sprintf("rsh:test%d:1", i)
+		line.Revision = "197"
+		line.Capabilities.VoiceInterface = i != 0
+		fleet.lines = append(fleet.lines, line)
+	}
+	if err = s.SetNodeSource(fleet); err != nil {
+		t.Fatal(err)
+	}
+	status, err := s.Refresh(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range status.Lines {
+		if !fleet.OwnsEndpoint(line.EndpointID) {
+			continue
+		}
+		count++
+		h, err := s.DeviceConfiguration(ctx, line.ID)
+		if err != nil || validateDeviceConfiguration(h, line.ID) != nil || h.Identity.EquipmentIdentifier != line.DeviceIMEI || h.Identity.Firmware != "197" || h.Capabilities.Radio.Writable || h.Capabilities.Voice.Supported != line.Capabilities.Voice || h.DataConnections == nil || h.VoLTE.Provisioning.Backend != "nassimhub-node" {
+			t.Fatalf("wrong node details: %+v err=%v", h, err)
+		}
+		if _, err = s.ApplyDeviceConfiguration(ctx, line.ID, agentclient.ApplyDeviceConfigurationRequest{Operation: agentclient.DeviceConfigurationRestartModem}); !errors.Is(err, ErrNotSupported) {
+			t.Fatalf("node reset: %v", err)
+		}
+		if _, err = s.SIMStatus(ctx, line.ID); !errors.Is(err, ErrNotSupported) {
+			t.Fatalf("host SIM access: %v", err)
+		}
+	}
+	if count != 4 {
+		t.Fatalf("got %d nodes", count)
+	}
+	if _, err = s.DeviceConfiguration(ctx, "unknown"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
 func TestNodeMergeLeavesHostSnapshotUntouchedWithoutNodes(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.September, 27, 8, 0, 0, 0, time.UTC)

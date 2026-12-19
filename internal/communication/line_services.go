@@ -487,6 +487,9 @@ func (s *Service) resolveLineService(
 	if err != nil {
 		return store.LineSummary{}, nil, fmt.Errorf("%s: %w", operation, err)
 	}
+	if s.nodeOwnsEndpoint(line.EndpointID) {
+		return store.LineSummary{}, nil, operationError(CodeNotSupported, operation, "node hardware is managed on the device", nil)
+	}
 	agent, ok := s.agent.(lineServiceAgent)
 	if !ok {
 		return store.LineSummary{}, nil, operationError(

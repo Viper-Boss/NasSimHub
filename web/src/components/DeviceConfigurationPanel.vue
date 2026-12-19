@@ -99,6 +99,7 @@ import {
   updateLineLabel
 } from '../state/workspace'
 import { operatorFacts } from '../utils/operatorNetwork'
+import { deviceGroupLabels } from '../i18n/deviceGroupLabels'
 import { LINE_TONE_PRESETS, lineTonePreset } from '../utils/lineTone'
 import {
   accessTechnologyLabel,
@@ -325,6 +326,9 @@ const selectedNetworkSelection = computed(() =>
 )
 const configuration = computed(() => selectedResource.value?.data || null)
 const hardware = computed(() => configuration.value?.hardware)
+const isRemoteNode = computed(() => hardware.value?.capabilities.radio.backend === 'nassimhub-node')
+const equipmentLabel = computed(() => isRemoteNode.value ? deviceGroupLabels(String(locale.value)).deviceId : 'IMEI')
+const nodeLabels = computed(() => deviceGroupLabels(String(locale.value)))
 const selectedOperatorFacts = computed(() => {
   const line = selectedLine.value
   const flightMode =
@@ -805,6 +809,11 @@ watch(
 )
 
 watch(activeTab, tab => void loadActiveLineService(tab))
+// A cached module can open its active tab immediately. A new one first needs
+// its backend identified so no host-only requests are sent for remote lines.
+watch(() => hardware.value?.line_id, (id, previous) => {
+  if (!previous && id && id === selectedLineID.value) void loadActiveLineService()
+})
 
 function selectLine(line: LineSummary, openDetail = true): void {
   if (!line.id || line.module_only) return
@@ -820,7 +829,7 @@ function selectLine(line: LineSummary, openDetail = true): void {
   resetLineServices()
   activateNetworkSelection(line.id)
   selectDeviceConfiguration(line.id)
-  void loadActiveLineService()
+  if (hardware.value?.line_id === line.id) void loadActiveLineService()
 }
 
 function updateDeviceRoute(lineID: string, replace = false): void {
@@ -855,6 +864,11 @@ function resetLineServices(): void {
 }
 
 async function loadActiveLineService(tab = activeTab.value): Promise<void> {
+  if (!hardware.value || hardware.value.line_id !== selectedLineID.value) return
+  if (isRemoteNode.value) {
+    if (tab === 'ussd') activeTab.value = 'overview'
+    return
+  }
   if (tab === 'sim') {
     const lineID = selectedLineID.value
     await Promise.all([
@@ -1647,6 +1661,7 @@ const channelBandwidthLabel = computed(() => {
       <nav class="device-tabs" :aria-label="t('device.moduleSettings')">
         <button
           v-for="tab in tabs"
+          v-show="!isRemoteNode || tab.id !== 'ussd'"
           :key="tab.id"
           type="button"
           :class="{ 'is-selected': activeTab === tab.id }"
@@ -1858,11 +1873,11 @@ const channelBandwidthLabel = computed(() => {
                 <dd>{{ channelBandwidthLabel }}</dd>
               </div>
               <div>
-                <dt>IMEI</dt>
+                <dt>{{ equipmentLabel }}</dt>
                 <dd>
                   <SensitiveValue
                     :value="hardware.identity.equipment_identifier"
-                    label="IMEI"
+                    :label="equipmentLabel"
                   />
                 </dd>
               </div>
@@ -1870,11 +1885,11 @@ const channelBandwidthLabel = computed(() => {
                 <dt>{{ t('lines.firmware') }}</dt>
                 <dd>{{ hardware.identity.firmware || '—' }}</dd>
               </div>
-              <div>
+              <div v-if="!selectedLine?.iccid?.startsWith('rsh:')">
                 <dt>ICCID</dt>
                 <dd><SensitiveValue :value="selectedLine?.iccid" label="ICCID" /></dd>
               </div>
-              <div>
+              <div v-if="!isRemoteNode">
                 <dt>{{ t('device.primaryPort') }}</dt>
                 <dd>{{ hardware.details.primary_port || selectedDevice?.port || '—' }}</dd>
               </div>
@@ -1915,6 +1930,33 @@ const channelBandwidthLabel = computed(() => {
           </section>
         </template>
 
+        <template v-else-if="isRemoteNode && (activeTab === 'network' || activeTab === 'sim')">
+          <section class="configuration-section configuration-summary">
+            <header>
+              <Network v-if="activeTab === 'network'" :size="18" />
+              <CardSim v-else :size="18" />
+              <h4>{{ activeTab === 'network' ? t('device.network') : 'SIM' }}</h4>
+            </header>
+            <dl>
+              <div><dt>{{ equipmentLabel }}</dt><dd><SensitiveValue :value="hardware.identity.equipment_identifier" :label="equipmentLabel" /></dd></div>
+              <div v-for="fact in selectedOperatorFacts" :key="fact.id">
+                <dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>
+              </div>
+              <div v-if="activeTab === 'network'">
+                <dt>{{ t('lines.signal') }}</dt>
+                <dd>{{ selectedDevice?.signal_dbm != null ? selectedDevice.signal_dbm + ' dBm' : selectedLine?.signal_quality != null ? selectedLine.signal_quality + '%' : '—' }}</dd>
+              </div>
+              <div v-else>
+                <dt>{{ numberCopy.title }}</dt>
+                <dd><SensitiveValue :value="selectedLine?.phone_number" :label="numberCopy.title" /></dd>
+              </div>
+            </dl>
+            <p class="homesim-sim-notice">{{ nodeLabels.remoteHardwareHint }}</p>
+            <RouterLink v-if="sessionState.role === 'admin'" class="secondary-action" to="/sim-nodes">
+              {{ nodeLabels.nodePairing }}
+            </RouterLink>
+          </section>
+        </template>
         <template v-else-if="activeTab === 'network'">
           <section class="configuration-section">
             <header><Plane :size="18" /><h4>{{ t('device.radio') }}</h4></header>
@@ -2515,6 +2557,7 @@ const channelBandwidthLabel = computed(() => {
               <Phone :size="18" />
               <h4>{{ t('device.voice') }}</h4>
               <button
+                v-if="!isRemoteNode"
                 class="secondary-action voice-reprobe"
                 type="button"
                 :disabled="hardwareBusy"
@@ -2660,7 +2703,7 @@ const channelBandwidthLabel = computed(() => {
             </p>
           </section>
 
-          <section class="configuration-section">
+          <section v-if="!isRemoteNode" class="configuration-section">
             <header><RadioTower :size="18" /><h4>VoLTE</h4></header>
             <label class="configuration-toggle">
               <span>

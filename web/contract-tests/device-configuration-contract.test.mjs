@@ -265,7 +265,8 @@ test('capability evidence lives in diagnostics, not the device configuration sur
 })
 
 test('device identifiers are masked consistently and automatically re-mask', () => {
-  assert.match(devicePanelSource, /SensitiveValue[\s\S]*label="IMEI"/)
+  assert.match(devicePanelSource, /equipmentLabel = computed\(\(\) => isRemoteNode\.value \? .*\.deviceId : 'IMEI'/)
+  assert.match(devicePanelSource, /SensitiveValue\s+:value="hardware.identity.equipment_identifier"\s+:label="equipmentLabel"/)
   assert.match(devicePanelSource, /SensitiveValue[\s\S]*label="ICCID"/)
   assert.match(devicePanelSource, /SensitiveValue[\s\S]*label="IMSI"/)
   assert.match(
@@ -277,7 +278,7 @@ test('device identifiers are masked consistently and automatically re-mask', () 
   // an IMEI and is not called one.
   assert.match(
     moduleCardSource,
-    /equipmentIdentifier\.value\.startsWith\('NSH-'\)\s*\? deviceGroupLabels\(String\(locale\.value\)\)\.deviceId\s*: 'IMEI'/
+    /equipmentIdentifier\.value\.startsWith\('NSH-'\) \|\| props.line.iccid\?\.startsWith\('rsh:'\)\s*\? deviceGroupLabels\(String\(locale\.value\)\)\.deviceId\s*: 'IMEI'/
   )
   assert.doesNotMatch(moduleCardSource, /simIdentifier|>ICCID</)
   assert.match(moduleCardSource, /<dt>\{\{ identifierLabel \}\}<\/dt>/)

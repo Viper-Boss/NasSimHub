@@ -106,7 +106,7 @@ const equipmentIdentifier = computed(
 // A NasSimHub Node's line carries the Node's device ID where a modem's IMEI
 // goes. It is not an IMEI, so it is not labelled as one.
 const identifierLabel = computed(() =>
-  equipmentIdentifier.value.startsWith('NSH-')
+  equipmentIdentifier.value.startsWith('NSH-') || props.line.iccid?.startsWith('rsh:')
     ? deviceGroupLabels(String(locale.value)).deviceId
     : 'IMEI'
 )

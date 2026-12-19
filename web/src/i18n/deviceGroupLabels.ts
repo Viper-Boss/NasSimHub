@@ -27,6 +27,8 @@ export type DeviceGroupLabels = {
   globalTitle: string
   globalTag: string
   deviceId: string
+  remoteHardwareHint: string
+  nodePairing: string
   // Card-level reasons
   metricsFrozen: string
   netHostInterface: string
@@ -82,6 +84,8 @@ const english: DeviceGroupLabels = {
   globalTitle: 'NAS services',
   globalTag: 'NasSimHub',
   deviceId: 'Device ID',
+  remoteHardwareHint: 'Manage network, SIM security and USSD on the device. Adjust messaging and call permissions in SIM node pairing.',
+  nodePairing: 'SIM node pairing',
   metricsFrozen: 'This device cannot be read right now; these are the last figures received.',
   netHostInterface: 'NAS USB',
   noDataInterface: 'The device reported no cellular data interface.',
@@ -141,6 +145,8 @@ const chinese: DeviceGroupLabels = {
   globalTitle: 'NAS 全局服务',
   globalTag: 'NasSimHub',
   deviceId: '设备 ID',
+  remoteHardwareHint: '网络、SIM 卡安全和 USSD 请在棒子管理页设置。短信与通话权限可在「SIM 节点配对」中调整。',
+  nodePairing: 'SIM 节点配对',
   metricsFrozen: '暂时读不到本设备的数据，下面是最后一次收到的数据。',
   netHostInterface: 'NAS USB',
   noDataInterface: '设备没有上报蜂窝数据网卡。',
