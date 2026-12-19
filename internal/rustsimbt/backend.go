@@ -76,15 +76,30 @@ func WithUpdatedBluetooth(current airsimgw.Backend, config Config) (airsimgw.Bac
 			if err != nil {
 				return nil, err
 			}
+			replacement.(*backend).managed = node.managed
 			for i := len(before) - 1; i >= 0; i-- {
 				prior := before[i]
-				replacement = &backend{Backend: replacement, line: prior.line, client: prior.client, callState: prior.callState}
+				replacement = &backend{Backend: replacement, line: prior.line, client: prior.client, callState: prior.callState, managed: prior.managed}
 			}
 			return replacement, nil
 		}
 		before = append(before, node)
 	}
-	return WithBluetooth(current, config)
+	replacement, err := WithBluetooth(current, config)
+	if err == nil && len(before) > 0 {
+		replacement.(*backend).managed = before[0].managed
+	}
+	return replacement, err
+}
+
+// Use one controller for a migrated credential. Install before exposing a new
+// backend chain to the gateway, without mutating an existing shared chain.
+func WithManagedAgentFilter(current airsimgw.Backend, managed func(string) bool) airsimgw.Backend {
+	node, ok := current.(*backend)
+	if !ok {
+		return current
+	}
+	return &backend{Backend: WithManagedAgentFilter(node.Backend, managed), line: node.line, client: node.client, callState: node.callState, managed: managed}
 }
 
 // WithBluetoothPeers keeps each stick's call ownership and credentials separate.
@@ -130,9 +145,17 @@ func validLine(value string) bool {
 // pairing so another signed-in phone cannot control, renew, or hear it.
 type backend struct {
 	airsimgw.Backend
-	line   string
-	client *Client
+	line    string
+	client  *Client
+	managed func(string) bool
 	*callState
+}
+
+func (b *backend) Authorize(ctx context.Context, id airsimgw.Identity) error {
+	if id.LineID == b.line && b.managed != nil && b.managed(b.client.credential.Agent) {
+		return airsimgw.ErrForbidden
+	}
+	return b.Backend.Authorize(ctx, id)
 }
 
 type callState struct {

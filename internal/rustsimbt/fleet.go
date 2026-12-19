@@ -1,0 +1,762 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package rustsimbt
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/human-agent65535/modemdeck/internal/agentclient"
+	"github.com/human-agent65535/modemdeck/internal/callmedia"
+)
+
+const fleetPrefix = "nsh:rsh-"
+const messagePrefix = "rsh-message:"
+const profileAAD = "rustsimhub-multipath/v1"
+
+type ProfileSecrets interface {
+	Seal([]byte, []byte) ([]byte, []byte, error)
+	Open([]byte, []byte, []byte) ([]byte, error)
+}
+type Profile struct {
+	Credential Credential
+	Paths      Paths
+}
+type DeviceView struct {
+	ID        string `json:"id"`
+	Paths     Paths  `json:"paths"`
+	Transport string `json:"transport"`
+	Online    bool   `json:"online"`
+	LineEpoch uint64 `json:"line_epoch"`
+}
+type managedPeer struct {
+	mu       sync.Mutex
+	profile  Profile
+	client   *Client
+	routes   *SelectedPaths
+	line     agentclient.Line
+	messages []agentclient.Message
+	ids      map[string]string
+	call     []agentclient.Call
+	last     time.Time
+	epoch    uint64
+	online   bool
+}
+type Fleet struct {
+	mu      sync.RWMutex
+	edit    sync.Mutex
+	peers   map[string]*managedPeer
+	path    string
+	secrets ProfileSecrets
+	db      *sql.DB
+}
+
+func NewFleet(path string, secrets ProfileSecrets, db *sql.DB) (*Fleet, error) {
+	if secrets == nil || db == nil {
+		return nil, ErrInvalid
+	}
+	f := &Fleet{peers: map[string]*managedPeer{}, path: path, secrets: secrets, db: db}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return f, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var env struct{ Nonce, Data []byte }
+	if json.Unmarshal(raw, &env) != nil {
+		return nil, ErrInvalid
+	}
+	plain, err := secrets.Open(env.Nonce, env.Data, []byte(profileAAD))
+	if err != nil {
+		return nil, err
+	}
+	var profiles []Profile
+	if json.Unmarshal(plain, &profiles) != nil || len(profiles) > 16 {
+		return nil, ErrInvalid
+	}
+	for _, p := range profiles {
+		peer, err := buildPeer(p)
+		if err != nil || f.peers[p.Credential.Agent] != nil {
+			return nil, ErrInvalid
+		}
+		f.peers[p.Credential.Agent] = peer
+	}
+	return f, nil
+}
+func buildPeer(p Profile) (*managedPeer, error) {
+	if len(p.Credential.Agent) < 12 || len(p.Credential.Agent) > 128 {
+		return nil, ErrInvalid
+	}
+	for _, c := range p.Credential.Agent {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", c) {
+			return nil, ErrInvalid
+		}
+	}
+	client, routes, err := NewMultipath(p.Paths, p.Credential)
+	if err != nil {
+		return nil, err
+	}
+	return &managedPeer{profile: p, client: client, routes: routes}, nil
+}
+func (f *Fleet) save(profiles []Profile) error {
+	raw, err := json.Marshal(profiles)
+	if err != nil {
+		return err
+	}
+	nonce, data, err := f.secrets.Seal(raw, []byte(profileAAD))
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(f.path), 0700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(f.path), ".rsh-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if err = json.NewEncoder(file).Encode(struct{ Nonce, Data []byte }{nonce, data}); err != nil {
+		return err
+	}
+	if err = file.Sync(); err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), f.path)
+}
+func (f *Fleet) all() []*managedPeer {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	peers := make([]*managedPeer, 0, len(f.peers))
+	for _, p := range f.peers {
+		peers = append(peers, p)
+	}
+	sort.Slice(peers, func(i, j int) bool { return peers[i].profile.Credential.Agent < peers[j].profile.Credential.Agent })
+	return peers
+}
+func (f *Fleet) profiles(except string) []Profile {
+	out := []Profile{}
+	for _, p := range f.all() {
+		if p.profile.Credential.Agent != except {
+			p.mu.Lock()
+			out = append(out, p.profile)
+			p.mu.Unlock()
+		}
+	}
+	return out
+}
+func (f *Fleet) Add(ctx context.Context, paths Paths, code string, existing *Credential) (DeviceView, error) {
+	f.edit.Lock()
+	defer f.edit.Unlock()
+	if len(f.all()) >= 16 {
+		return DeviceView{}, ErrAlreadyPaired
+	}
+	if err := validatePaths(paths); err != nil {
+		return DeviceView{}, err
+	}
+	var credential Credential
+	var err error
+	if existing != nil {
+		credential = *existing
+	} else {
+		route := paths.WiFi
+		if paths.USB != nil {
+			route = paths.USB
+		}
+		if route != nil {
+			credential, err = PairNetwork(ctx, *route, code)
+		} else {
+			credential, err = Pair(ctx, paths.Bluetooth, code)
+		}
+		if err != nil {
+			return DeviceView{}, err
+		}
+	}
+	p := Profile{credential, paths}
+	peer, err := buildPeer(p)
+	if err != nil {
+		return DeviceView{}, err
+	}
+	f.mu.RLock()
+	old := f.peers[credential.Agent]
+	f.mu.RUnlock()
+	if old != nil {
+		return DeviceView{}, ErrAlreadyPaired
+	}
+	if _, err = peer.client.Device(ctx); err != nil {
+		return DeviceView{}, err
+	}
+	if existing != nil {
+		active, _, err := peer.client.Calls(ctx)
+		if err != nil {
+			return DeviceView{}, err
+		}
+		if active != nil {
+			return DeviceView{}, ErrDenied
+		}
+	}
+	if err = f.save(append(f.profiles(""), p)); err != nil {
+		return DeviceView{}, errors.Join(ErrUnknown, err)
+	}
+	f.mu.Lock()
+	f.peers[credential.Agent] = peer
+	f.mu.Unlock()
+	_ = peer.poll(ctx)
+	return peer.view(), nil
+}
+func (p *managedPeer) view() DeviceView {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return DeviceView{p.profile.Credential.Agent, p.profile.Paths, p.routes.Current(), p.online, p.epoch}
+}
+func (f *Fleet) List() []DeviceView {
+	out := []DeviceView{}
+	for _, p := range f.all() {
+		out = append(out, p.view())
+	}
+	return out
+}
+
+func (f *Fleet) ManagesAgent(id string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.peers[id] != nil
+}
+func (f *Fleet) Remove(id string) error {
+	f.edit.Lock()
+	defer f.edit.Unlock()
+	f.mu.RLock()
+	p := f.peers[id]
+	f.mu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.call) > 0 || p.client.OwnedCall() != "" {
+		return ErrDenied
+	}
+	if err := f.save(f.profiles(id)); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	delete(f.peers, id)
+	f.mu.Unlock()
+	return nil
+}
+func (f *Fleet) UpdatePaths(ctx context.Context, id string, paths Paths) (DeviceView, error) {
+	f.edit.Lock()
+	defer f.edit.Unlock()
+	f.mu.RLock()
+	p := f.peers[id]
+	f.mu.RUnlock()
+	if p == nil {
+		return DeviceView{}, ErrInvalid
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.client.OwnedCall() != "" || len(p.call) > 0 {
+		return DeviceView{}, ErrDenied
+	}
+	profile := Profile{Credential: p.profile.Credential, Paths: paths}
+	replacement, e := buildPeer(profile)
+	if e != nil {
+		return DeviceView{}, e
+	}
+	if _, e = replacement.client.Device(ctx); e != nil {
+		return DeviceView{}, e
+	}
+	if e = f.save(append(f.profiles(id), profile)); e != nil {
+		return DeviceView{}, e
+	}
+	f.mu.Lock()
+	f.peers[id] = replacement
+	f.mu.Unlock()
+	return replacement.view(), nil
+}
+func endpointID(agent string, epoch uint64) string {
+	return fmt.Sprintf("%s%s:%d", fleetPrefix, agent, epoch)
+}
+func (f *Fleet) OwnsEndpoint(id string) bool  { return strings.HasPrefix(id, fleetPrefix) }
+func (f *Fleet) OwnsMessageID(id string) bool { return strings.HasPrefix(id, messagePrefix) }
+func (f *Fleet) owning(id string) (*managedPeer, error) {
+	for _, p := range f.all() {
+		p.mu.Lock()
+		match := id == endpointID(p.profile.Credential.Agent, p.epoch) && p.epoch > 0
+		p.mu.Unlock()
+		if match {
+			return p, nil
+		}
+	}
+	return nil, &agentclient.OperationError{Code: "not_available", Message: "RustSimHub line is unavailable"}
+}
+func (p *managedPeer) poll(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	d, err := p.client.Device(ctx)
+	if err != nil {
+		p.online = false
+		return err
+	}
+	status, err := p.client.Status(ctx)
+	if err != nil || status.LineEpoch == 0 {
+		p.online = false
+		return errors.Join(ErrInvalid, err)
+	}
+	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
+	if p.epoch != status.LineEpoch {
+		p.client.ForgetCall(p.client.OwnedCall())
+		p.call = nil
+		p.messages = nil
+		p.ids = nil
+	}
+	p.epoch = status.LineEpoch
+	ready := status.CellularState == "registered"
+	media := status.CallsSupported && (status.PCMRate == 8000 || status.PCMRate == 16000)
+	// The Rust controller exports an opaque line epoch rather than ICCID.
+	// Keep identity namespaced to this device and epoch, never a fake phone number.
+	caps := agentclient.LineCapabilities{ModemInterface: true, SIMInterface: ready, VoiceInterface: status.CallsSupported, MessagingInterface: status.SMSSupported,
+		Dial: ready && media, AnswerCall: ready && media, HangupCall: status.CallsSupported, RejectCall: status.CallsSupported,
+		SendDTMF: status.CallsSupported, SendMessage: ready && status.SMSSupported, Media: ready && media}
+	line := agentclient.Line{ID: id, Manufacturer: d.Manufacturer, Model: d.Model, Revision: status.Firmware,
+		DeviceIdentifier: p.profile.Credential.Agent, EquipmentIdentifier: p.profile.Credential.Agent, IdentityPersistent: true, IdentitySource: "rustsimhub",
+		SIMPresent: ready, SIMIdentifier: fmt.Sprintf("rsh:%s:%d", p.profile.Credential.Agent, status.LineEpoch),
+		State: "registered", StateCode: 8, OperatorName: status.Operator, Capabilities: caps}
+	if d.Number != "" {
+		line.OwnNumbers = []string{d.Number}
+	}
+	if !ready {
+		line.State = "searching"
+		line.StateCode = 7
+	}
+	if status.SignalDBM != nil {
+		dbm := float64(*status.SignalDBM)
+		line.SignalDBM = &dbm
+		line.SignalMetricsRecent = true
+	}
+	if media {
+		line.AudioPort = "rustsimhub:pcm"
+	}
+	var calls []agentclient.Call
+	if status.CallsSupported {
+		active, _, callErr := p.client.Calls(ctx)
+		if callErr != nil {
+			p.online = false
+			return callErr
+		}
+		owned := p.client.OwnedCall()
+		if active == nil || active.ID != owned {
+			p.client.ForgetCall(owned)
+		} else if err = p.client.Keep(ctx, owned); err != nil {
+			p.online = false
+			return err
+		}
+		if active != nil {
+			state := active.State
+			switch state {
+			case "incoming", "waiting":
+				state = "ringing-in"
+			case "alerting":
+				state = "ringing-out"
+			}
+			call := agentclient.Call{ID: active.ID, LineID: id, Number: active.Number, Direction: active.Direction, State: state}
+			if media && state == "active" && owned == active.ID {
+				call.MediaAvailable = true
+				call.MediaConfigured = true
+				call.MediaActive = true
+				call.AudioPort = line.AudioPort
+				call.AudioFormat = &agentclient.CallAudioFormat{Encoding: "pcm", Resolution: "s16le", Rate: uint32(status.PCMRate)}
+			}
+			calls = append(calls, call)
+		}
+	}
+	var messages []agentclient.Message
+	ids := map[string]string{}
+	if status.SMSSupported {
+		incoming, e := p.client.Messages(ctx)
+		if e != nil {
+			p.online = false
+			return e
+		}
+		for _, m := range incoming {
+			if m.ID == "" || m.Sender == "" || m.Content == "" {
+				continue
+			}
+			if _, e = time.Parse(time.RFC3339Nano, m.Timestamp); e != nil {
+				continue
+			}
+			hash := sha256.Sum256([]byte(p.profile.Credential.Agent + "\x00" + m.ID))
+			endpoint := messagePrefix + hex.EncodeToString(hash[:])
+			ids[endpoint] = m.ID
+			messages = append(messages, agentclient.Message{ID: endpoint, LineID: id, Number: m.Sender, Text: m.Content, Timestamp: m.Timestamp, Direction: "incoming", State: "received", StateCode: 3})
+		}
+	}
+	// Verify SIM epoch again before exposing the combined snapshot.
+	latest, e := p.client.Status(ctx)
+	if e != nil || latest.LineEpoch != p.epoch {
+		p.online = false
+		return errors.Join(ErrUnknown, e)
+	}
+	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
+	p.online = true
+	p.last = time.Now()
+	return nil
+}
+func (f *Fleet) RefreshEndpoint(ctx context.Context, id string) error {
+	p, e := f.owning(id)
+	if e != nil {
+		return e
+	}
+	return p.poll(ctx)
+}
+func (f *Fleet) NodeSnapshot() ([]agentclient.Line, []agentclient.Message, []agentclient.Call, string, int) {
+	var lines []agentclient.Line
+	var messages []agentclient.Message
+	var calls []agentclient.Call
+	peers := f.all()
+	for _, p := range peers {
+		p.mu.Lock()
+		if p.online {
+			lines = append(lines, p.line)
+			messages = append(messages, p.messages...)
+			calls = append(calls, p.call...)
+		} else if time.Since(p.last) < 15*time.Second && len(p.call) > 0 {
+			// A transient transport failure does not prove the call ended.
+			stale := p.line
+			stale.Capabilities = agentclient.LineCapabilities{}
+			lines = append(lines, stale)
+			calls = append(calls, p.call...)
+		}
+		p.mu.Unlock()
+	}
+	raw, _ := json.Marshal([]any{lines, messages, calls})
+	digest := sha256.Sum256(raw)
+	return lines, messages, calls, hex.EncodeToString(digest[:12]), len(peers)
+}
+func (p *managedPeer) guard(ctx context.Context, id string, needRegistration bool) error {
+	status, e := p.client.Status(ctx)
+	if e != nil {
+		return e
+	}
+	if id != endpointID(p.profile.Credential.Agent, status.LineEpoch) || (needRegistration && status.CellularState != "registered") {
+		return &agentclient.OperationError{Code: "not_available", Message: "RustSimHub SIM or registration changed"}
+	}
+	p.client.expectedEpoch.Store(status.LineEpoch)
+	return nil
+}
+func (f *Fleet) SendMessage(ctx context.Context, r agentclient.SendMessageRequest) (agentclient.CommandReceipt, error) {
+	p, e := f.owning(r.LineID)
+	if e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e = p.guard(ctx, r.LineID, true); e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	if e = p.client.SendSMS(ctx, r.Number, r.Text, r.RequestID); e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	return agentclient.CommandReceipt{RequestID: r.RequestID, ResourceID: "rsh-sent:" + r.RequestID, DeliveryReportUnsupported: r.DeliveryReportRequested}, nil
+}
+func (f *Fleet) StartCall(ctx context.Context, r agentclient.StartCallRequest) (agentclient.CommandReceipt, error) {
+	p, e := f.owning(r.LineID)
+	if e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e = p.guard(ctx, r.LineID, true); e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	c, e := p.client.Dial(ctx, r.Number, r.RequestID)
+	return agentclient.CommandReceipt{RequestID: r.RequestID, ResourceID: c.ID}, e
+}
+func (f *Fleet) CallAction(ctx context.Context, line, id, action string, r agentclient.CallActionRequest) (agentclient.CommandReceipt, error) {
+	p, e := f.owning(line)
+	if e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e = p.guard(ctx, line, action != "hangup" && action != "reject"); e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	e = p.client.Action(ctx, id, action, "")
+	return agentclient.CommandReceipt{RequestID: r.RequestID, ResourceID: id}, e
+}
+func (f *Fleet) SendDTMF(ctx context.Context, line, id string, r agentclient.DTMFRequest) (agentclient.CommandReceipt, error) {
+	p, e := f.owning(line)
+	if e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e = p.guard(ctx, line, true); e != nil {
+		return agentclient.CommandReceipt{}, e
+	}
+	for _, digit := range r.Digits {
+		if e = p.client.Action(ctx, id, "dtmf", string(digit)); e != nil {
+			return agentclient.CommandReceipt{}, e
+		}
+	}
+	return agentclient.CommandReceipt{RequestID: r.RequestID, ResourceID: id}, nil
+}
+
+// Acknowledge only messages actually committed by the gateway. Repeated
+// snapshots are idempotent. No remote deletion occurs.
+func (f *Fleet) ack(ctx context.Context, p *managedPeer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.online {
+		return
+	}
+	ids := []string{}
+	for endpoint, remote := range p.ids {
+		var exists int
+		if f.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sms WHERE endpoint_line_id = ? AND endpoint_message_id = ?)", p.line.ID, endpoint).Scan(&exists) == nil && exists == 1 {
+			ids = append(ids, remote)
+		}
+	}
+	if len(ids) > 0 {
+		_ = p.client.AckMessages(ctx, ids)
+	}
+}
+func (f *Fleet) reconnectAddresses(ctx context.Context) {
+	if !f.edit.TryLock() {
+		return
+	}
+	defer f.edit.Unlock()
+	var offline []*managedPeer
+	for _, p := range f.all() {
+		p.mu.Lock()
+		eligible := ((!p.online || p.routes.Current() == "bluetooth") && p.profile.Paths.WiFi != nil) || (p.profile.Paths.WiFi == nil && p.profile.Paths.USB != nil)
+		p.mu.Unlock()
+		if eligible {
+			offline = append(offline, p)
+		}
+	}
+	if len(offline) == 0 {
+		return
+	}
+	scan, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	routes := DiscoverNetwork(scan)
+	for _, p := range offline {
+		p.mu.Lock()
+		current := p.profile.Paths.WiFi
+		if current == nil {
+			current = p.profile.Paths.USB
+		}
+		for _, route := range routes {
+			if !strings.EqualFold(route.Certificate, current.Certificate) || route.Address == current.Address || strings.HasPrefix(route.Address, "10.55.0.") {
+				continue
+			}
+			dial, e := networkDial(route)
+			if e != nil {
+				continue
+			}
+			verify, stop := context.WithTimeout(ctx, 4*time.Second)
+			_, e = newClient(dial, p.profile.Credential).Device(verify)
+			stop()
+			if e == nil {
+				updated := p.profile
+				updated.Paths.WiFi = &route
+				p.mu.Unlock()
+				if f.save(append(f.profiles(updated.Credential.Agent), updated)) == nil {
+					p.mu.Lock()
+					p.profile.Paths.WiFi = &route
+					_ = p.routes.SetWiFi(route)
+					p.mu.Unlock()
+				}
+				p.mu.Lock()
+				break
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	var previous string
+	searchDone := make(chan struct{})
+	go func() {
+		defer close(searchDone)
+		search := time.NewTicker(time.Minute)
+		defer search.Stop()
+		for ctx.Err() == nil {
+			f.reconnectAddresses(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-search.C:
+			}
+		}
+	}()
+	defer func() { <-searchDone }()
+	for ctx.Err() == nil {
+		peers := f.all()
+		var wg sync.WaitGroup
+		for _, p := range peers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				limit, cancel := context.WithTimeout(ctx, 12*time.Second)
+				defer cancel()
+				_ = p.poll(limit)
+			}()
+		}
+		wg.Wait()
+		_, _, _, revision, _ := f.NodeSnapshot()
+		if previous != revision && ctx.Err() == nil {
+			limit, cancel := context.WithTimeout(ctx, 25*time.Second)
+			if refresh(limit) == nil {
+				previous = revision
+			}
+			cancel()
+		}
+		// ACK is independently safe to retry: the SQL check proves the message
+		// reached the NAS database, even if the previous acknowledgement failed.
+		for _, p := range peers {
+			limit, cancel := context.WithTimeout(ctx, 4*time.Second)
+			f.ack(limit, p)
+			cancel()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (f *Fleet) OpenDirectMedia(ctx context.Context, line, id string, format callmedia.PCMFormat) (callmedia.MediaEndpoint, error) {
+	p, e := f.owning(line)
+	if e != nil {
+		return nil, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.online || len(p.call) != 1 || p.call[0].ID != id || p.call[0].State != "active" || p.client.OwnedCall() != id {
+		return nil, callmedia.ErrEndpointUnavailable
+	}
+	if e = format.Validate(); e != nil {
+		return nil, e
+	}
+	return &directPCM{peer: p, id: id, format: format}, nil
+}
+
+type directPCM struct {
+	mu     sync.Mutex
+	peer   *managedPeer
+	id     string
+	format callmedia.PCMFormat
+	pcm    *PCM
+	closed bool
+}
+
+func (d *directPCM) Format() callmedia.PCMFormat { return d.format }
+func (d *directPCM) stream(ctx context.Context) (*PCM, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, io.ErrClosedPipe
+	}
+	if d.pcm != nil {
+		select {
+		case <-d.pcm.Done():
+		default:
+			return d.pcm, nil
+		}
+	}
+	var pcm *PCM
+	var e error
+	attempts := 1
+	if d.pcm != nil {
+		attempts = 3
+	}
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		pcm, e = d.peer.client.OpenPCM(ctx, d.id)
+		if e == nil {
+			break
+		}
+	}
+	if e != nil {
+		return nil, e
+	}
+	if pcm.SampleRate() != d.format.SampleRate {
+		pcm.Close()
+		return nil, ErrInvalid
+	}
+	d.pcm = pcm
+	return pcm, nil
+}
+func (d *directPCM) Start(ctx context.Context) error { _, e := d.stream(ctx); return e }
+func (d *directPCM) ReadPCM(ctx context.Context, out []byte) error {
+	if len(out) != d.format.FrameBytes() {
+		return ErrInvalid
+	}
+	pcm, e := d.stream(ctx)
+	if e != nil {
+		return e
+	}
+	data, e := pcm.ReadDownlink(ctx)
+	if e != nil {
+		// Reopen only the already-owned active call. Never redial or replay audio.
+		pcm, e = d.stream(ctx)
+		if e != nil {
+			return e
+		}
+		data, e = pcm.ReadDownlink(ctx)
+	}
+	if e == nil {
+		copy(out, data)
+	}
+	return e
+}
+func (d *directPCM) WritePCM(ctx context.Context, frame []byte) error {
+	pcm, e := d.stream(ctx)
+	if e != nil {
+		return e
+	}
+	if e = pcm.WriteUplink(ctx, frame); e != nil {
+		// A partial or lost frame is dropped rather than delivered twice.
+		_, e = d.stream(ctx)
+	}
+	return e
+}
+func (d *directPCM) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.closed {
+		d.closed = true
+		if d.pcm != nil {
+			d.pcm.Close()
+		}
+	}
+	return nil
+}

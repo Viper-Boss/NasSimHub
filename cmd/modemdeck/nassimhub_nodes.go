@@ -109,9 +109,6 @@ func startNasSimHubNodes(
 	if err != nil {
 		return nil, fmt.Errorf("open NasSimHub nodes: %w", err)
 	}
-	if err := communications.SetNodeSource(fleet); err != nil {
-		return nil, err
-	}
 	releases, err := openNodeReleaseStore(filepath.Join(dataDirectory, nassimhubDirectoryName, "node-releases"),
 		os.Getenv("MODEMDECK_NASSIMHUB_OTA_KEYS"), level)
 	if err != nil {
