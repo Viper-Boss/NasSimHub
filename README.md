@@ -1,451 +1,111 @@
-# NAS猫窝 NasSimHub
+<div align="center">
 
-> NAS猫窝（NasSimHub）——部署在飞牛 NAS 上的家庭 SIM 卡窝：把手机 SIM 卡放进模组，
-> 网页收发短信、打电话（WebRTC）、看流量与套餐余量、Bark/Telegram/iOS 推送、
-> NKN 去中心化消息、AI 接听草稿、任务管理器式系统面板，多设备接入。
-> 已支持：百旺 QDC507（USB/AT + ADB 语音与模组监控，主线路）+ 中兴 F50 随身WiFi（HTTP，短信/流量/状态）。
+# NAS 猫窝 · NasSimHub
 
-**许可证（双轨）**：本仓库是 [ModemDeck](https://github.com/human-agent65535/ModemDeck) 的非商业衍生作品——
-ModemDeck 衍生部分沿用上游 **PolyForm Noncommercial 1.0.0**（[LICENSE](LICENSE)，仅限非商业用途）；
-NAS猫窝 原创新增部分（设备适配、家卡功能，清单见 [NOTICE.md](NOTICE.md)）以
-**GNU AGPL-3.0**（[LICENSE-AGPL.txt](LICENSE-AGPL.txt)）授权——以网络服务形式使用时必须开源对应源码。
-保留 [NOTICE.md](NOTICE.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与上游署名（[UPSTREAM.md](UPSTREAM.md)）。
+**一台 NAS 管理多张 SIM 卡，在浏览器里收短信、接电话、看线路状态。**
 
-## 快速开始（前端演示）
+[English](README.en.md) · [试用](#本地试用) · [部署](#部署到-nas) · [配对](#接入-rustsimhub) · [常见问题](#常见问题)
 
-```cmd
-cd web
-preview.cmd
-:: 打开 http://127.0.0.1:5174
-```
+[![CI](https://github.com/Viper-Boss/NasSimHub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/NasSimHub/actions/workflows/ci.yml)
+[![Linux](https://img.shields.io/badge/Linux-x86__64%20%2F%20ARM64-146782)](deploy/README.md)
+[![License](https://img.shields.io/badge/License-PolyForm%20NC%20%2B%20AGPLv3-6355b5)](NOTICE.md)
 
-## 主要能力
+<a href="docs/images/guide/zh-home.png"><img src="docs/images/guide/zh-home.png" alt="通信概览。四条线路的号码、信号和状态与最近短信、NAS 资源并排显示" width="100%"></a>
 
-- 短信收发与验证码识别（本地分类：验证码/银行/快递/运营商/营销）
-- 网页打电话（WebRTC，EG25-G 语音）+ 通话录音（NAS 保存）
-- 多设备：EG25-G USB 模组 / 中兴 F50 随身WiFi（HTTP）
-- 顶栏 SIM 状态条：信号/4G/VoLTE/套餐余量圆环/号码归属地
-- 转发渠道：Telegram（已接）、Bark 设置与测试（执行器待接）、拦截策略（待执行器）
-- 系统运维：模块管理、诊断、流量、录音库、NAS 预检
+<sub>四线路演示 · <a href="docs/images/guide/zh-mobile.png">手机布局</a> · <a href="docs/images/guide/zh-home.png">查看原图</a> · <a href="https://github.com/Viper-Boss/RustSimHub">棒子端 RustSimHub</a></sub>
 
----
+</div>
 
-以下为上游 ModemDeck 的原始说明：
+NasSimHub 是一套自托管的通信控制台。每根棒子负责自己的蜂窝连接，NAS 把不同线路的消息、通话和设备状态放在一起。你可以让一张卡只接收短信，另一张卡负责通话，再给家人分配他们能使用的线路。
 
-# ModemDeck（中文）
+**已经在棒子上配置了短信转发？** 保持「汇总短信」开启、「NAS 额外转发」关闭。你可以在 NAS 上读到短信，原来的通知仍由棒子发送。
 
-[![许可证：PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-blue.svg)](LICENSE)
+## 从一条短信开始
 
-ModemDeck 是一个管理蜂窝通话、短信、联系人、流量和多条线路的自托管控制台。
-项目受到 [VoHive](https://github.com/iniwex5/vohive) 启发，但与其没有官方关系。
-
-## 功能
-
-- 多线路仪表盘、自定义标签、默认线路和联系人首选线路。
-- 按线路管理联系人、短信、通话、录音和实时状态。
-- 分线路流量、连接状态以及 HTTP/SOCKS5 代理。
-- SIM/eSIM、卡槽、运营商、漫游和设备状态。
-- 管理员与成员账户、线路分配、个人通讯录和 Telegram 机器人。
-- Google Contacts 只读导入、vCard 导入/导出和九种界面语言。
-
-## 快速开始
-
-需要 Linux（x86_64 或 arm64）、Docker Engine 和 Docker Compose 插件。
-默认 simple 模式还需要 systemd，并会停用宿主 ModemManager、接管蜂窝模组。
-
-```sh
-git clone https://github.com/human-agent65535/ModemDeck.git
-cd ModemDeck
-sudo ./install.sh
-```
-
-默认安装使用发布镜像；从当前源码构建时使用 `sudo ./install.sh --git`。
-安装完成后，在宿主机打开 `https://localhost:7577` 并创建管理员。
-正式部署建议使用 [Releases](https://github.com/human-agent65535/ModemDeck/releases)
-中的稳定版本。advanced 模式、远程访问、Cloudflare Tunnel/TURN、证书和升级见
-[部署说明](deploy/README.md)。
-
-## 界面
-
-| 场景 | 桌面端 | 手机端 |
-| --- | --- | --- |
-| 多线路总览：在线状态、默认线路与流量 | ![桌面端多线路总览](docs/images/readme-dashboard.jpg) | ![手机端多线路活动列表](docs/images/readme-dashboard-mobile.jpg) |
-| 按线路消息：未读、收藏与联系人动作 | ![桌面端按线路短信会话](docs/images/readme-messages.jpg) | ![手机端短信会话与线路标签](docs/images/readme-messages-mobile.jpg) |
-| 通话记录：详情与录音片段 | ![桌面端通话详情与录音片段](docs/images/readme-calls.jpg) | ![手机端通话详情与录音片段](docs/images/readme-calls-mobile.jpg) |
-| 模拟来电：录音开关已开启 | ![桌面端模拟来电与录音开关](docs/images/readme-simulated-call.jpg) | ![手机端模拟来电与录音开关](docs/images/readme-simulated-call-mobile.jpg) |
-| 多路通话：两条线路同时占用与切换 | ![桌面端多路通话线路切换](docs/images/readme-multi-call.jpg) | ![手机端多路通话线路切换](docs/images/readme-multi-call-mobile.jpg) |
-
-## 路线图
-
-| 里程碑 | 状态 | 范围 |
-| --- | --- | --- |
-| M1 自托管多线路控制台 | ✅ 已实现 | 设备、线路、短信、联系人、流量、代理、设置和部署流程。 |
-| M2 单路通话 | ✅ 已实现 | 拨号、接听、拒接、挂断、DTMF、浏览器音频和通话录音。 |
-| M3 多路通话 | 🧪 已实现，未测试 | 每个 Modem 的独立通话会话、线路预占、占线显示和线路切换；待多模组实机验证。 |
-| M4 多用户 | ✅ 已实现 | 初始管理员、普通成员、线路分配、用户通讯录、个人偏好和 Telegram 绑定。 |
-| M5 iOS App + CallKit | 🧪 原生通话链路已实现，待实网 UAT | 已实现按用户配对、受限 Mobile Bearer API、APNs/PushKit、CallKit 接听与拨出、原生 WebRTC 音频、静音、DTMF、挂断及服务端测试来电。iOS 固定使用 Cloudflare HTTPS 并通过 TURN 中继通话媒体；Apple provider 凭据必须在服务器本地配置。 |
-
-只有安装并连接 Cloudflare Tunnel 后才能创建 iOS 配对。二维码包含自动发现的
-Cloudflare API HTTPS 地址和每用户凭据，不包含 LAN 地址，也没有过期时间；
-首次通过该凭据认证的 iOS API 请求会确认配对，关闭二维码不影响等待确认。
-凭据由用户或管理员撤销后才失效。iOS 通话复用现有 Call API、通话租约和 WebRTC
-媒体边界，并通过 Cloudflare TURN 强制中继；来电、拨出、接听、静音、DTMF 与
-挂断均由 CallKit 作为原生状态所有者。配对后的 iOS 客户端会把 APNs 与 PushKit
-token 注册到 `/api/v1/mobile/push`。服务端按用户线路权限发送新短信通知，并只为
-允许接听的新来电发送 VoIP push；客户端收到 VoIP payload 后交给 CallKit。
-“设置 → 配对”中的测试来电通过 `/api/v1/mobile/push/test-call` 发送一个不会创建
-调制解调器通话、通话记录或租约的短时合成 CallKit 来电。Apple Team ID、Key ID、
-`.p8` 密钥和 Bundle ID 只保存在服务器本地，
-配置方式见[部署说明](deploy/README.md#apple-push-apns-and-pushkit)。
-
-## 架构
-
-Web/API 业务服务与直接管理 ModemManager 和硬件的数据面相互隔离，并通过受限
-Unix 套接字协作；完整部署边界见[部署说明](deploy/README.md)。
-
-## 硬件兼容性
-
-### Quectel QCFG USB
-
-Linux 基线使用 Quectel USB、`qmi_wwan`、ModemManager 和 `usbnet=0`。
-命令定义见 Quectel
-[EC2x/EG2x/EG9x/EM05 QCFG AT 命令手册 V1.0](https://www.quectel.com/content/uploads/2024/02/Quectel_EC2xEG2xEG9xEM05_Series_QCFG_AT_Commands_Manual_V1.0.pdf)。
-
-实机验证过的 QDC507 语音运行时 USB 组合为：
-
-```text
-AT+QCFG="usbcfg",0x2C7C,0x0125,1,1,1,1,1,1,1
-                         |      | | | | | | |
-                         |      | | | | | | +-- USB 语音接口：启用
-                         |      | | | | | +---- ADB：启用
-                         |      | | | | +------ USB 网络接口：启用
-                         |      | | | +-------- Modem 端口：启用
-                         |      | | +---------- AT 端口：启用
-                         |      | +------------ NMEA 端口：启用
-                         |      +-------------- 诊断端口：启用
-                         +--------------------- VID:PID 2c7c:0125
-```
-
-该配置自动保存，重启模组后生效。换到另一台主机时配置仍然保留。它只改变 USB
-描述符和接口，不会安装驱动或改变硬件型号。
-
-配置私有 QDC507 语音运行时后，Agent 会在模组发现时检查实际 USB 描述符。仅当
-ADB/UAC 缺失、没有语音通话且没有用户数据 bearer 时，才读取并保留当前 VID/PID
-和其余五个功能位，只开启 ADB/UAC，严格回读后执行一次受控模组重启。已经正确的
-组合不会重写或重启；保存值已正确但描述符缺失时也不会循环重启。
-
-`usbcfg` 倒数第二位控制 ADB；网络协议由 `usbnet` 单独选择：
-
-```text
-AT+QCFG="usbnet",0   # RmNet/QMI
-AT+QCFG="usbnet",1   # ECM / USB 以太网
-AT+QCFG="usbnet",2   # MBIM
-AT+QCFG="usbnet",3   # RNDIS
-```
-
-Linux 已验证 `usbnet=0`。macOS 没有 Quectel QMI 驱动。要使用直连 USB
-以太网，先在支持 AT 命令的主机上改为 `usbnet=1`，再重启模组。第三方已验证
-QDC507 的 ECM 模式可用于 macOS 和 iPadOS。这只证明网络接口可用，不代表 AT、
-短信或语音功能。[Apple 文档](https://support.apple.com/zh-cn/108894)列出了
-iPadOS 的 USB 转以太网支持。Windows 是否可用取决于 QMI、ECM 或 MBIM 驱动。
-
-实测固件的呼叫控制需要最后一位 UAC 为 `1`；QDC507 常驻媒体运行时还需要
-倒数第二位 ADB 为 `1`：
-
-```text
-AT+QCFG="usbcfg",0x2C7C,0x0125,1,1,1,1,1,1,1
-```
-
-配置位本身不代表音频可用。只有 ADB root、匹配内核的驱动、模块侧 D4-to-UAC
-路由和主机 UAC 声卡均通过运行时验证后，Agent 才发布媒体能力。
-
-### Quectel 语音与 VoLTE
-
-可能适用的模组范围为 Quectel 官方 QCFG 手册列出的
-EC20/EC21/EC25、EG21/EG25、EG91/EG95、EM05，以及实机验证过的 QDC507。
-手册覆盖不代表已支持；当前实机验证仅限于下文的 EG25 和 QDC507。
-QCFG IMS 的启用和关闭分别写入
-`AT+QCFG="ims",1` 与 `AT+QCFG="ims",2`，重启后生效。配置成功不等于 IMS
-已注册，也不能证明通话承载或音频路径。
-
-呼叫控制和媒体能力单独探测。进入呼叫控制探测流程的设备以 AT 状态作为依据：
-可读的 `usbcfg` 末位 `0` 会明确禁用，末位 `1` 会确认控制；固件返回
-`ERROR` 时只标记为不可读，并由安全的 `AT+CLCC` 查询继续确认，不会把读取失败
-误判成禁用。ModemManager Voice 存在时作为优先控制接口，否则由 Agent 使用
-同一组 AT 呼叫命令。标准 Quectel 固件在通话接通后，只有
-`AT+QPCMV=1,2` 成功并回读为 `1,2` 才会发布 UAC PCM 路径。QDC507 不走
-QPCMV；它在模组启动后恢复并常驻 D4-to-UAC 路由，通话结束时不关闭。浏览器
-双向音频还需要主机声卡和已配置的媒体桥。
-
-实测 EG25 固件 `EG25GGCR07A02M1G_A0.301.A0.301` 可读写 `usbcfg`，并能
-启用及回读 `QPCMV: 1,2`。同一硬件上的 A0.302 会对 `usbcfg` 读写返回
-`ERROR`；系统将其报告为固件读取失败，而不是推断 USB 配置值。
-
-QDC507 是 EC25 系的定制变种，固件与标准 EC25/EG25 不互换。实机测试中，
-刷入标准 EC25/EG25 固件后 QDC507 无法启动。
-
-实测 QDC507 固件 `QDC507GLEFM21_02.004` 的
-`AT+QPCMV=1,2` 仍返回 `ERROR`，但已验证另一条路径：ADB/UAC 与 QMI
-同时枚举、ADB root、匹配 `3.18.44` 的语音驱动、ACDB 校准、D4-to-UAC
-常驻桥和主机双向 UAC 端点均就绪，Agent 会发布媒体能力。尚未执行授权的真实
-电话，所以运营商实网中的双向可懂度仍属于 UAT，而不是本次验证结论。
-
-### eSIM/eUICC
-
-Quectel
-[eSIM AT 命令手册 V1.0.0](https://forums.quectel.com/uploads/short-url/A4rEKqqtf17nlInpzz8jIhF06GN.pdf)
-定义了 profile 查询、启用、停用、删除、改名和下载。手册没有将 QDC507 列为
-适用型号。当前硬件的只读测试结果如下：
-
-| 指令或属性 | 结果 |
+| 查收消息 | 回拨电话 |
 | --- | --- |
-| `AT+QESIM=?` | `ERROR` |
-| `AT+QESIM="eid"` | `ERROR` |
-| `AT+QESIM="list"` 及卡槽参数 | `ERROR` |
-| `AT+QCCID` | 可读取，未记录号码 |
-| ModemManager 1.24.0 的 EID、SIM 类型和 eSIM 状态 | 未报告 |
+| [![短信会话、线路标签和顶部验证码列表](docs/images/guide/zh-messages.png)](docs/images/guide/zh-messages.png) | [![通话详情、来源线路和录音播放器](docs/images/guide/zh-calls.png)](docs/images/guide/zh-calls.png) |
+| 顶部查看最近验证码，按未读或线路筛选。回复前核对会话里的 SIM 标签。 | 从记录里确认来电线路与时间。启用录音后，在详情里回放对应片段。 |
 
-`AT+CMEE=2` 也未返回详细 eUICC 错误。测试没有修改任何 profile。当前固件没有
-可用的 `QESIM` 管理路径，QDC507 因此不支持 eSIM profile 管理。VoWiFi 尚未验证。
+截图取自 [3e338be](https://github.com/Viper-Boss/NasSimHub/commit/3e338be0ca5852db2f4e83a1c1522e7a48924fe0) 的网页，使用合成数据和遮罩号码。图中的短信、验证码、占用率和设备地址均为示例。
 
-## 构建
+## 本地试用
+
+只想先看看界面，可以用 Node.js 24 在电脑上启动演示。无需插卡，也不会向运营商发起呼叫或发送短信。
 
 ```sh
-make check
-make build
+git clone https://github.com/Viper-Boss/NasSimHub.git
+cd NasSimHub/web
+npm ci
+VITE_MODEMDECK_FIXTURE=1 npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 ```
 
-所有工具链都固定在 Docker 中；`make check` 运行完整检查，`make build` 输出到 `dist/`。
+在 Windows 的 PowerShell 中，完成 `npm ci` 后可直接运行 `.\preview.cmd` 代替最后一行。打开 [本地演示](http://127.0.0.1:5174/)，按 `Ctrl+C` 停止。
 
-## 许可证
+## 部署到 NAS
 
-ModemDeck 使用 [PolyForm Noncommercial License 1.0.0](LICENSE)。
-项目来源说明见 [NOTICE.md](NOTICE.md)。
+准备 Linux x86_64 或 ARM64、Docker Engine 和 Compose 插件。升级已有实例前，先备份数据库、配对配置、证书和密钥，确认有可用的旧版本。
 
----
+> [!IMPORTANT]
+> 默认的 `simple` 模式会停用宿主机的 ModemManager 等服务，接管本机蜂窝模组。共享主机请先阅读 [advanced 模式](deploy/README.md#advanced-mode)。飞牛用户先看 [fnOS 部署与预检](deploy/fnos/README.md)，尤其要核对数据和录音挂载目录。
 
-# ModemDeck (English)
+在仓库根目录先运行 `./install.sh --help`。确认是可独占模组的专用主机后，用 `sudo ./install.sh --git` 从当前源码构建安装。默认仅监听本机，首次在主机上打开 [HTTPS 控制台](https://localhost:7577) 创建管理员。局域网访问需要配置 `--bind-address` 和 `--tls-hosts`，并信任相应证书。
 
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-blue.svg)](LICENSE)
+## 接入 RustSimHub
 
-ModemDeck is a self-hosted console for cellular calls, messages, contacts,
-traffic, and multiple modem lines. It was inspired by
-[VoHive](https://github.com/iniwex5/vohive) but has no official relationship
-with that project.
+1. 在可信局域网内，先确认棒子控制台可以登录、SIM 已驻网，且设备支持 NAS TLS 服务。进入 **设备 → SIM 节点配对**。
+2. 选择自动发现的设备，或填写棒子的局域网 IPv4。核对地址后，输入**棒子管理员**的用户名和密码。新版未绑定设备支持一次验证完成配对。需要手动校验证书时，展开高级配对。
+3. 为这根棒子选择权限，点击 **验证并配对**。回到首页核对线路和号码，再继续添加下一根。
 
-## Features
+[![SIM 节点配对页，展示地址、管理员凭据和每台设备的四项权限](docs/images/guide/zh-sim-nodes.png)](docs/images/guide/zh-sim-nodes.png)
 
-- Multi-line dashboard, custom labels, a default line, and per-contact preferred
-  lines.
-- Line-aware contacts, messages, calls, recordings, and real-time status.
-- Per-line traffic, connection status, and HTTP/SOCKS5 proxies.
-- SIM/eSIM, slots, operators, roaming, and device status.
-- Administrator and member accounts, line assignments, personal address books,
-  and Telegram bots.
-- Read-only Google Contacts import, vCard import/export, and nine interface
-  languages.
-
-## Quick start
-
-Requires Linux on x86_64 or arm64, Docker Engine, and the Docker Compose plugin.
-The default simple mode also requires systemd, disables host ModemManager, and
-claims the cellular modems.
-
-```sh
-git clone https://github.com/human-agent65535/ModemDeck.git
-cd ModemDeck
-sudo ./install.sh
-```
-
-The default install uses published images; use `sudo ./install.sh --git` to
-build the current checkout.
-When installation finishes, open `https://localhost:7577` on the host and
-create the administrator account. For production, use a stable version from
-[Releases](https://github.com/human-agent65535/ModemDeck/releases). Advanced
-mode, remote access, Cloudflare Tunnel/TURN, certificates, and upgrades are
-covered in the [deployment guide](deploy/README.md).
-
-## Interface
-
-| Scene | Desktop | Mobile |
+| 每台设备独立设置 | 默认 | 作用 |
 | --- | --- | --- |
-| Multi-line overview: status, default line, and traffic | ![Desktop multi-line overview](docs/images/readme-dashboard.jpg) | ![Mobile multi-line activity](docs/images/readme-dashboard-mobile.jpg) |
-| Line-aware messages: unread state, favorites, and contact actions | ![Desktop line-aware message conversation](docs/images/readme-messages.jpg) | ![Mobile message conversation with line label](docs/images/readme-messages-mobile.jpg) |
-| Call history: details and recording segments | ![Desktop call details and recording segments](docs/images/readme-calls.jpg) | ![Mobile call details and recording segments](docs/images/readme-calls-mobile.jpg) |
-| Simulated incoming call: recording enabled | ![Desktop simulated incoming call with recording enabled](docs/images/readme-simulated-call.jpg) | ![Mobile simulated incoming call with recording enabled](docs/images/readme-simulated-call-mobile.jpg) |
-| Concurrent calls: two busy lines and call switching | ![Desktop concurrent-call line switcher](docs/images/readme-multi-call.jpg) | ![Mobile concurrent-call line switcher](docs/images/readme-multi-call-mobile.jpg) |
+| 汇总短信 | 开 | 新收到的短信同步到 NAS。关闭后保留历史，同时停止 NAS 额外转发。 |
+| 允许发短信 | 开 | 从 NAS 选择这张卡发短信。只收不发时可关闭。 |
+| 接管电话 | 开 | 允许 NAS 拨号、接听和挂断。变更前先结束通话。 |
+| NAS 额外转发 | 关 | 开启后，NAS 也会执行匹配的转发规则。若收件人相同，可能重复通知。 |
 
-## Roadmap
+一根棒子一次只授权一台 NAS。更换 NAS 时先核对原授权，从旧 NAS 列表移除记录不会自动撤销棒子端授权。不要把设备管理端口或 TLS 7602 映射到公网。
 
-| Milestone | Status | Scope |
+## 设备与能力
+
+| 接入方式 | 适用场景 | 说明 |
 | --- | --- | --- |
-| M1 Self-hosted multi-line console | ✅ Implemented | Devices, lines, messages, contacts, traffic, proxies, settings, and deployment. |
-| M2 Single-call flow | ✅ Implemented | Dial, answer, decline, hang up, DTMF, browser audio, and call recording. |
-| M3 Concurrent calls | 🧪 Implemented, not tested | Independent sessions per modem, line reservations, busy-state display, and line switching; pending multi-modem hardware validation. |
-| M4 Multi-user | ✅ Implemented | Initial administrator, members, line assignments, user address books, personal preferences, and Telegram bindings. |
-| M5 iOS app + CallKit | 🧪 Native call path implemented; carrier UAT pending | Per-user pairing, a constrained Mobile Bearer API, APNs/PushKit, CallKit incoming and outgoing calls, native WebRTC audio, mute, DTMF, hang-up, and a server-originated test call are implemented. iOS always uses Cloudflare HTTPS and relays call media through TURN; Apple provider credentials must be configured locally on the server. |
+| [RustSimHub](docs/RUSTSIMHUB-MANAGED.md) | 多根 UFI001C、UFI003_MB_V02 集中管理 | 可按设备设置权限，查看信号和运行状态。已配置的连接按 USB 网卡、Wi-Fi、蓝牙顺序选择。[多连接说明](docs/rustsimhub-multitransport.md) |
+| USB 蜂窝模组 | QDC507、EG25-G 等直连设备 | 语音取决于固件、音频接口和运营商。先验证呼叫控制，再验证双向声音。 |
+| 中兴 F50 | 查看状态、短信和流量 | 通过设备 HTTP 接口接入。可用功能随固件而异，不作为语音线路推荐。 |
+| [AirSIM iPhone](docs/AIRSIM-COMPAT.md) | 从手机使用已授权线路 | 每次配对最多选择 32 条线路。这个数字表示授权范围，不代表同时通话数。 |
 
-An iOS pairing can be created only while the installed Cloudflare Tunnel is
-connected. The QR payload contains the automatically discovered Cloudflare API
-HTTPS origin and a per-device credential; it contains no LAN address and has no
-expiry. Each account can retain up to three paired Apple devices and one pending
-QR request. Creating a new QR replaces only that pending request, never an
-already paired device. The first authenticated iOS API request confirms the
-pairing; closing the QR does not cancel the pending credential. Each paired
-device remains valid until the user or an administrator revokes it. iOS calls
-reuse the Call API, call lease, and WebRTC media boundaries with Cloudflare TURN
-relay-only configuration. CallKit
-owns incoming and outgoing call state, answering, mute, DTMF, and hang-up.
-After pairing, the client registers APNs and PushKit tokens through
-`/api/v1/mobile/push`. The server sends new-message alerts according to each
-user's line access and sends VoIP pushes only for incoming calls whose effective
-policy permits receiving; the client hands those VoIP payloads to CallKit.
-Each device row under Settings → Pairing has its own Test Call action, which posts to
-`/api/v1/mobile/push/test-call`; it creates a short-lived synthetic CallKit call
-without a modem call, call record, or lease. Apple Team ID, Key ID, `.p8`
-key, and Bundle ID remain server-local. See the [deployment guide](deploy/README.md#apple-push-apns-and-pushkit).
+**实机记录 · 2026-12-19**　ARM64 飞牛 NAS 更新后，原有的四根棒子均重新上线并注册。四条线路都返回了号码、信号和通话、短信能力，原有权限保持不变。此次没有实拨、发送短信或测试并发通话。[核验范围](docs/guide/field-check.md)
 
-## Architecture
+## 常见问题
 
-The Web/API business service is isolated from the data plane that directly owns
-ModemManager and hardware, and they cooperate through a restricted Unix socket.
-See the [deployment guide](deploy/README.md) for the complete boundary.
+<details>
+<summary><strong>为什么能看到号码，却没有信号格？</strong></summary>
 
-## Hardware compatibility
+号码可以来自 NAS 保存的线路设置。信号格需要棒子上报当前 SIM 的有效采样。先检查设备在线和蜂窝注册状态，再确认两端支持信号上报。缺少读数时不能据此判断信号为零。
 
-### Quectel QCFG USB
+</details>
 
-The Linux baseline uses Quectel USB, `qmi_wwan`, ModemManager, and `usbnet=0`.
-Command definitions are in Quectel's
-[EC2x/EG2x/EG9x/EM05 QCFG AT Commands Manual V1.0](https://www.quectel.com/content/uploads/2024/02/Quectel_EC2xEG2xEG9xEM05_Series_QCFG_AT_Commands_Manual_V1.0.pdf).
+<details>
+<summary><strong>两根棒子的型号一样，怎样避免拨错卡？</strong></summary>
 
-The field-validated QDC507 voice-runtime USB composition is:
+在设备页给线路设置不同的名称和颜色。号码缺失时，在 **设备 → 选中棒子 → SIM → 本机号码** 填写带国家或地区码的号码。它只保存在 NAS，换卡后需重新核对。[号码与 IMS 检查](docs/node-voice-and-number.md)
 
-```text
-AT+QCFG="usbcfg",0x2C7C,0x0125,1,1,1,1,1,1,1
-                         |      | | | | | | |
-                         |      | | | | | | +-- USB voice interface: enabled
-                         |      | | | | | +---- ADB: enabled
-                         |      | | | | +------ USB network: enabled
-                         |      | | | +-------- modem port: enabled
-                         |      | | +---------- AT port: enabled
-                         |      | +------------ NMEA port: enabled
-                         |      +-------------- diagnostic port: enabled
-                         +--------------------- VID:PID 2c7c:0125
-```
+</details>
 
-This setting is saved automatically and takes effect after a module restart. It
-stays with the module when moved to another host. It changes USB descriptors
-and interfaces only; it does not install drivers or change the hardware model.
+<details>
+<summary><strong>电话接通但没有声音，先查什么？</strong></summary>
 
-When the private QDC507 voice runtime is configured, the Agent checks live USB
-descriptors on modem discovery. Only when ADB/UAC is missing and there is no
-voice call or user data bearer does it preserve the current VID/PID and other
-five function bits, enable only ADB/UAC, require exact readback, and perform one
-controlled module restart. A correct composition is neither rewritten nor
-restarted; a saved-correct but descriptor-incomplete state also cannot enter a
-reboot loop.
+先确认浏览器已信任 HTTPS 证书，允许麦克风，输出设备选择正确。再检查模组音频通道、该线路的通话权限与媒体连接。4G 注册或信号格不能证明 VoLTE、VoWiFi 或双向音频已经可用。[通话控制说明](docs/call-ownership-and-convergence.md)
 
-The penultimate `usbcfg` value controls ADB. `usbnet` selects the network
-protocol separately:
+</details>
 
-```text
-AT+QCFG="usbnet",0   # RmNet/QMI
-AT+QCFG="usbnet",1   # ECM / USB Ethernet
-AT+QCFG="usbnet",2   # MBIM
-AT+QCFG="usbnet",3   # RNDIS
-```
+## 开发与许可
 
-Linux is validated with `usbnet=0`. macOS has no Quectel QMI driver. For direct
-USB Ethernet, change the module to `usbnet=1` on an AT-capable host, then
-restart it. A third party has validated QDC507 ECM networking on macOS and
-iPadOS. This confirms the network interface only, not AT, messaging, or voice.
-[Apple documents](https://support.apple.com/en-us/108894) iPadOS USB Ethernet
-support. Windows support depends on its QMI, ECM, or MBIM driver.
+在 `web/` 运行 `npm test`、`npm run lint` 和 `npm run build`。后端在仓库根目录和 `agent/` 分别运行 `go test ./...`。完整环境见 [CI 工作流](.github/workflows/ci.yml)。
 
-Call control on the tested firmware requires the final UAC bit to be `1`;
-the resident QDC507 media runtime also requires the penultimate ADB bit to be
-`1`:
+本项目基于 [ModemDeck](https://github.com/human-agent65535/ModemDeck)。衍生部分沿用 [PolyForm Noncommercial 1.0.0](LICENSE)，仅限非商业用途。NasSimHub 原创新增部分按 [GNU AGPL v3](LICENSE-AGPL.txt) 授权。请按 [许可范围](NOTICE.md) 核对具体文件，分发时保留 [第三方声明](THIRD_PARTY_NOTICES.md) 与 [上游署名](UPSTREAM.md)。
 
-```text
-AT+QCFG="usbcfg",0x2C7C,0x0125,1,1,1,1,1,1,1
-```
-
-Configuration bits alone do not prove audio availability. The Agent publishes
-media only after validating ADB root, kernel-matched drivers, the module-side
-D4-to-UAC route, and the host UAC sound device.
-
-### Quectel voice and VoLTE
-
-The potentially applicable module range is EC20/EC21/EC25, EG21/EG25,
-EG91/EG95, and EM05 from Quectel's QCFG manual, plus the field-verified QDC507
-family. Manual coverage does not imply support; current hardware validation is
-limited to the EG25 and QDC507 results below. QCFG IMS enable and disable write
-`AT+QCFG="ims",1` and `AT+QCFG="ims",2` respectively and take effect after
-restart. A successful configuration does not prove IMS registration, the
-live-call bearer, or an audio path.
-
-Call control and media are probed separately. For modules that enter the
-call-control probe, AT state is authoritative for capability. A readable final
-`usbcfg` value of `0` disables control and `1` confirms it. A firmware
-`ERROR` is reported as unreadable and followed by the safe `AT+CLCC` query
-instead of being misclassified as disabled. ModemManager Voice is the
-preferred control interface when present; otherwise the Agent uses the same
-AT call commands directly. On standard Quectel firmware, an active call's UAC
-PCM route is published only when `AT+QPCMV=1,2` succeeds and reads back as
-`1,2`. QDC507 does not use QPCMV: its D4-to-UAC route is restored after
-module startup, remains resident, and is not closed after hangup. Browser
-bidirectional audio additionally requires a host sound device and a configured
-media bridge.
-
-The tested EG25 release `EG25GGCR07A02M1G_A0.301.A0.301` reads and writes
-`usbcfg` and enables and reads back `QPCMV: 1,2`. A0.302 on the same hardware
-returns `ERROR` for both `usbcfg` reads and writes; ModemDeck reports that as a
-firmware read failure instead of inferring a USB configuration value.
-
-QDC507 is a customized EC25-family derivative, and its firmware is not
-interchangeable with standard EC25/EG25 releases. In a hardware test, the
-QDC507 did not boot after a standard EC25/EG25 release was flashed.
-
-The tested QDC507 firmware `QDC507GLEFM21_02.004` still rejects
-`AT+QPCMV=1,2`, but a separate path is now validated: ADB/UAC and QMI
-enumerate together, root ADB works, the kernel-`3.18.44` voice drivers and
-ACDB calibration load, the resident D4-to-UAC bridge runs, and the host exposes
-both UAC directions, so the Agent publishes media capability. No authorized
-live carrier call was placed in this validation; bidirectional intelligibility
-on a real call remains UAT.
-
-### eSIM/eUICC
-
-Quectel's
-[eSIM AT Commands Manual V1.0.0](https://forums.quectel.com/uploads/short-url/A4rEKqqtf17nlInpzz8jIhF06GN.pdf)
-defines profile listing, enabling, disabling, deletion, renaming, and download.
-It does not list QDC507 as an applicable model. Read-only results on the current
-hardware are:
-
-| Command or property | Result |
-| --- | --- |
-| `AT+QESIM=?` | `ERROR` |
-| `AT+QESIM="eid"` | `ERROR` |
-| `AT+QESIM="list"` and slot variants | `ERROR` |
-| `AT+QCCID` | readable; identifier not recorded |
-| EID, SIM type, and eSIM state from ModemManager 1.24.0 | not reported |
-
-`AT+CMEE=2` did not return a detailed eUICC error. The test changed no profile.
-The current firmware has no usable `QESIM` management path, so QDC507 eSIM
-profile management is unsupported. VoWiFi is not yet validated.
-
-## Build
-
-```sh
-make check
-make build
-```
-
-All toolchains are pinned in Docker. `make check` runs the complete checks, and
-`make build` writes artifacts to `dist/`.
-
-## License
-
-ModemDeck uses the [PolyForm Noncommercial License 1.0.0](LICENSE).
-See [NOTICE.md](NOTICE.md) for project provenance.
+[上游硬件与构建参考（历史版本）](https://github.com/Viper-Boss/NasSimHub/blob/3e338be0ca5852db2f4e83a1c1522e7a48924fe0/README.md) · [部署说明](deploy/README.md) · [问题反馈](https://github.com/Viper-Boss/NasSimHub/issues)
