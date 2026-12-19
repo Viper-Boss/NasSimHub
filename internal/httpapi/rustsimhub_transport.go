@@ -52,6 +52,17 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "restore_paths":
+		if !secureManagementRequest(r) {
+			writeError(w, 403, "rsh_https", "HTTPS required", "")
+			return
+		}
+		d, e := api.rustTransport.RestorePaths(ctx, in.ID, in.Revision)
+		if e != nil {
+			writeError(w, 409, "rsh_pair_failed", "Path restore not confirmed", "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
 	case "restore_policy":
 		if !secureManagementRequest(r) {
 			writeError(w, 403, "rsh_https", "HTTPS required", "")
@@ -63,6 +74,8 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"device": d})
+	case "release_list", "release_fetch":
+		api.rustStickCatalog(w, r, in.Action == "release_fetch", in.ID)
 	case "voice_check":
 		if !secureManagementRequest(r) || in.VoiceCheck == nil || api.rustTransport.RecordVoiceCheck(in.ID, *in.VoiceCheck) != nil {
 			writeError(w, 409, "rsh_voice_check", "Voice sample not accepted", "")

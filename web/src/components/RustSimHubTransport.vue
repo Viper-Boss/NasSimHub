@@ -5,7 +5,7 @@ import { Radio, Activity, Smartphone, Phone, Send, MessagesSquare, ArrowUpRight,
 import SelectControl from './SelectControl.vue'
 import { issues } from '../i18n/fleetHealth'
 import { ApiError } from '../api/types'
-import { fixtureMode, writeJSON, submitStickPackage } from '../api/client'
+import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '../api/client'
 import { useI18n } from 'vue-i18n'
 import { requestConfirmation } from '../state/confirmation'
 import { transportWords } from '../i18n/rustSimHubTransport'
@@ -18,7 +18,7 @@ type Point = Record<Metric,number|null> & {at:string;uptime:number}
 type Diagnostics={alerts:string[];signal:number|null;voice:string;switches:number;restarts:number;pcm:number;pending:number;history:Point[]|null}
 type Health = { app_storage_total_bytes?:number;app_storage_free_bytes?:number;data_storage_free_bytes?:number;access_technologies?:string[]; firmware_epoch:number; build_epoch:number; temperature_c:number|null; cpu_percent:number|null; memory_total_bytes:number; memory_available_bytes:number|null; uptime_seconds:number }
 type Backup={revision:number;policy:Policy}
-type Device = { diagnostics?:Diagnostics;backups?:Backup[]; policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
+type Device = { route_revisions?:number[];diagnostics?:Diagnostics;backups?:Backup[]; policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
 type Response = { routes?: Route[]; devices?: Device[]; device?: Device }
 const { locale } = useI18n()
 const words = computed(() => transportWords(locale.value))
@@ -63,6 +63,11 @@ function points(d:Device){
     return {at:p.at,label:new Date(p.at).toLocaleTimeString()+' · '+value,height:v==null?0:Math.max(2,Math.min(100,v/scale*100))}
   })
 }
+async function restorePaths(device:Device,revision:number){
+  if(await requestConfirmation({title:fleetWord(locale.value,'routeRestore')+' · '+(networkIP(device)||device.id),message:new Date(revision).toLocaleString()+' · '+fleetWord(locale.value,'routeInfo')})){
+    if(!disposed && !upgrading.value && !busy.value)await run('restore_paths',{id:device.id,revision})
+  }
+}
 function policyLabel(p:Policy){
   return options.value.filter(o=>p[o.key]).map(o=>o.name).join(' · ')||(fleetWord(locale.value,'allOff'))
 }
@@ -79,12 +84,52 @@ const upgrading=ref(false)
 const stopAfter=ref(false)
 const notes=ref<Record<string,string>>({})
 const eligible=computed(()=>devices.value.filter(d=>d.online && !d.in_call && networkIP(d)))
+type ReleasePackage={key:string;tag:string;name:string;size:number;digest:string}
+const catalog=ref<ReleasePackage[]>([])
+const catalogStatus=ref('')
+const catalogBusy=ref(false)
+const packageInput=ref<HTMLInputElement>()
+const catalogAbort=new AbortController()
+onUnmounted(()=>catalogAbort.abort())
+async function checkReleases(){
+  if(fixtureMode||upgrading.value||catalogBusy.value||busy.value)return
+  catalogBusy.value=true
+  catalog.value=[]
+  catalogStatus.value=words.value.checkingCatalog
+  try {
+    const result=await writeJSON(endpoint,'POST',{action:'release_list'},200,catalogAbort.signal,30000) as {packages:ReleasePackage[]}
+    if(!Array.isArray(result.packages))throw Error()
+    catalog.value=result.packages
+    catalogStatus.value=result.packages.length?words.value.selectRelease:words.value.noRelease
+  }catch{
+    catalogStatus.value=words.value.catalogError
+  }finally{catalogBusy.value=false}
+}
+async function chooseRelease(item:ReleasePackage){
+  if(fixtureMode||upgrading.value||catalogBusy.value||busy.value||!catalog.value.includes(item))return
+  catalogBusy.value=true
+  catalogStatus.value=words.value.downloading
+  file.value=undefined
+  if(packageInput.value)packageInput.value.value=''
+  try{
+    const blob=await fetchStickRelease(item.key,catalogAbort.signal)
+    if(blob.size!==item.size || blob.size<76 || blob.size>24*1024*1024+8192+76)throw Error()
+    const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+    const hex=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+    if(disposed||'sha256:'+hex!==item.digest||await blob.slice(0,8).text()!=='RSHAPP01')throw Error()
+    file.value=new File([blob],item.name,{type:'application/octet-stream'})
+    catalogStatus.value=words.value.downloadReady
+  }catch{
+    catalogStatus.value=words.value.catalogError
+  }finally{catalogBusy.value=false}
+}
 function chooseFile(e:Event){
+  catalogStatus.value=''
   file.value=(e.target as HTMLInputElement).files?.[0]
 }
 async function upgrade(){
   const pkg=file.value
-  if(!pkg || stale.value || busy.value || upgrading.value || fixtureMode) return
+  if(!pkg || stale.value || busy.value || upgrading.value || fixtureMode || catalogBusy.value) return
   const targets=eligible.value.filter(d=>selected.value.includes(d.id))
   if(!targets.length || targets.length!==selected.value.length){
     error.value=words.value.changedTarget
@@ -374,6 +419,14 @@ onUnmounted(() => {
     <details v-if="devices.length || upgrading || Object.keys(notes).length">
       <summary class="ui-disclosure-summary">{{ words.upgrade }}</summary>
       <p>{{words.batch}}</p>
+      <div class="rsh-row">
+        <button class="check-releases" type="button" :disabled="fixtureMode||busy||catalogBusy||upgrading" @click="checkReleases">{{words.checkCatalog}}</button>
+        <small role="status">{{catalogStatus}}</small>
+      </div>
+      <div v-if="catalog.length" class="found">
+        <button v-for="entry in catalog" :key="entry.key" class="get-release" type="button" :disabled="busy||catalogBusy||upgrading" @click="chooseRelease(entry)">{{entry.tag}} · {{entry.name}} · {{mib(entry.size)}}</button>
+      </div>
+      <p v-if="file">{{words.selectedPackage}} · {{file.name}} · {{mib(file.size)}}</p>
       <p>{{fleetWord(locale,'eachDeviceVerifiesTheSignature')}}</p>
       <button type="button" :disabled="upgrading" @click="selected=eligible.filter(d=>visible.includes(d)).map(d=>d.id)">{{fleetWord(locale,'selectVisibleIdleDevices')}} · {{selected.length}}</button>
       <form autocomplete="off" @submit.prevent="upgrade">
@@ -387,11 +440,11 @@ onUnmounted(() => {
         <div class="rsh-grid">
           <label>{{ words.username }}<input v-model.trim="ownerName" required autocomplete="off" maxlength="32" :disabled="upgrading"/></label>
           <label>{{ words.password }}<input v-model="ownerPass" type="password" required minlength="8" maxlength="64" autocomplete="new-password" :disabled="upgrading"/></label>
-          <label>.rshapp<input type="file" accept=".rshapp" required :disabled="upgrading" @change="chooseFile"/></label>
+          <label>.rshapp<input ref="packageInput" type="file" accept=".rshapp" :required="!file" :disabled="upgrading||catalogBusy" @change="chooseFile"/></label>
         </div>
         <div class="rsh-row">
           <button v-if="upgrading" type="button" :disabled="stopAfter" @click="stopAfter=true">{{words.cancelBatch}}</button>
-          <button v-else type="submit" :disabled="busy || stale || !file || !eligible.some(d=>selected.includes(d.id))">{{words.check}}</button>
+          <button v-else type="submit" :disabled="busy || catalogBusy || stale || !file || !eligible.some(d=>selected.includes(d.id))">{{words.check}}</button>
         </div>
         <p v-for="(note,id) in notes" :key="id" role="status">{{id}} · {{note}}</p>
       </form>
@@ -432,6 +485,14 @@ onUnmounted(() => {
           <summary class="ui-disclosure-summary">{{fleetWord(locale,'copy')}}</summary>
           <p>{{fleetWord(locale,'copyInfo')}}</p>
           <button v-for="src in devices.filter(other=>other.id!==device.id && other.policy)" :key="src.id" type="button" :disabled="busy||stale||upgrading||device.in_call" @click="migrate(device,src.id)">{{networkIP(src)||src.id}} · {{policyLabel(src.policy)}}</button>
+        </details>
+        <details v-if="device.route_revisions?.length">
+          <summary class="ui-disclosure-summary">{{fleetWord(locale,'routeHistory')}} · {{device.route_revisions.length}}</summary>
+          <small>{{fleetWord(locale,'routeInfo')}}</small>
+          <div class="rsh-row" v-for="rev in device.route_revisions" :key="rev">
+            <small>{{new Date(rev).toLocaleString()}}</small>
+            <button type="button" :disabled="busy||upgrading||device.in_call||stale" @click="restorePaths(device,rev)">{{fleetWord(locale,'routeRestore')}}</button>
+          </div>
         </details>
         <details v-if="device.backups?.length">
           <summary class="ui-disclosure-summary">{{fleetWord(locale,'policyHistory')}} · {{device.backups.length}}</summary>

@@ -30,26 +30,28 @@ type ProfileSecrets interface {
 	Open([]byte, []byte, []byte) ([]byte, error)
 }
 type Profile struct {
-	Backups    []PolicyBackup `json:"backups,omitempty"`
-	VoiceCheck *VoiceCheck    `json:"voice_check,omitempty"`
-	Policy     *Policy        `json:"policy,omitempty"`
-	Credential Credential
-	Paths      Paths
+	RouteHistory []RouteSnapshot `json:"route_history,omitempty"`
+	Backups      []PolicyBackup  `json:"backups,omitempty"`
+	VoiceCheck   *VoiceCheck     `json:"voice_check,omitempty"`
+	Policy       *Policy         `json:"policy,omitempty"`
+	Credential   Credential
+	Paths        Paths
 }
 type DeviceView struct {
-	Diagnostics Diagnostics    `json:"diagnostics"`
-	Backups     []PolicyBackup `json:"backups,omitempty"`
-	Policy      Policy         `json:"policy"`
-	Resources   Resources      `json:"resources"`
-	Operator    string         `json:"operator"`
-	Registered  bool           `json:"registered"`
-	InCall      bool           `json:"in_call"`
-	Seen        time.Time      `json:"last_seen"`
-	ID          string         `json:"id"`
-	Paths       Paths          `json:"paths"`
-	Transport   string         `json:"transport"`
-	Online      bool           `json:"online"`
-	LineEpoch   uint64         `json:"line_epoch"`
+	RouteRevisions []int64        `json:"route_revisions,omitempty"`
+	Diagnostics    Diagnostics    `json:"diagnostics"`
+	Backups        []PolicyBackup `json:"backups,omitempty"`
+	Policy         Policy         `json:"policy"`
+	Resources      Resources      `json:"resources"`
+	Operator       string         `json:"operator"`
+	Registered     bool           `json:"registered"`
+	InCall         bool           `json:"in_call"`
+	Seen           time.Time      `json:"last_seen"`
+	ID             string         `json:"id"`
+	Paths          Paths          `json:"paths"`
+	Transport      string         `json:"transport"`
+	Online         bool           `json:"online"`
+	LineEpoch      uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
 	diagnostics Diagnostics
@@ -248,7 +250,7 @@ func (p *managedPeer) view() DeviceView {
 	return p.viewLocked()
 }
 func (p *managedPeer) viewLocked() DeviceView {
-	return DeviceView{Diagnostics: p.diagnostics.view(p), Backups: p.profile.Backups, ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
+	return DeviceView{RouteRevisions: p.profile.routeRevisions(), Diagnostics: p.diagnostics.view(p), Backups: p.profile.Backups, ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
 }
 func (f *Fleet) List() []DeviceView {
 	out := []DeviceView{}
@@ -286,6 +288,17 @@ func (f *Fleet) Remove(id string) error {
 	return nil
 }
 func (f *Fleet) UpdatePaths(ctx context.Context, id string, paths Paths) (DeviceView, error) {
+	return f.replacePaths(ctx, id, paths, 0)
+}
+
+func (f *Fleet) RestorePaths(ctx context.Context, id string, revision int64) (DeviceView, error) {
+	if revision <= 0 {
+		return DeviceView{}, ErrInvalid
+	}
+	return f.replacePaths(ctx, id, Paths{}, revision)
+}
+
+func (f *Fleet) replacePaths(ctx context.Context, id string, paths Paths, revision int64) (DeviceView, error) {
 	f.edit.Lock()
 	defer f.edit.Unlock()
 	f.mu.RLock()
@@ -299,8 +312,14 @@ func (f *Fleet) UpdatePaths(ctx context.Context, id string, paths Paths) (Device
 	if p.updating || p.client.OwnedCall() != "" || len(p.call) > 0 {
 		return DeviceView{}, ErrDenied
 	}
-	profile := p.profile
-	profile.Paths = paths
+	if revision != 0 {
+		saved, ok := p.profile.previousPaths(revision)
+		if !ok {
+			return DeviceView{}, ErrInvalid
+		}
+		paths = saved
+	}
+	profile := p.profile.withPaths(paths, time.Now())
 	replacement, e := buildPeer(profile)
 	if e != nil {
 		return DeviceView{}, e
@@ -637,11 +656,13 @@ func (f *Fleet) reconnectAddresses(ctx context.Context) {
 			_, e = newClient(dial, p.profile.Credential).Device(verify)
 			stop()
 			if e == nil {
-				updated := p.profile
-				updated.Paths.WiFi = &route
+				paths := p.profile.Paths
+				paths.WiFi = &route
+				updated := p.profile.withPaths(paths, time.Now())
 				p.mu.Unlock()
 				if f.save(append(f.profiles(updated.Credential.Agent), updated)) == nil {
 					p.mu.Lock()
+					p.profile.RouteHistory = updated.RouteHistory
 					p.profile.Paths.WiFi = &route
 					_ = p.routes.SetWiFi(route)
 					p.mu.Unlock()

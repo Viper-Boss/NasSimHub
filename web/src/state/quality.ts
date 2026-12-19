@@ -2,7 +2,7 @@ import { adaptiveAudio } from './linkQuality'
 import { reactive, ref } from 'vue'
 import { sessionState } from './session'
 
-type Sample = { rx:number|null; tx:number|null; lost:number; level:number|null; delay:number|null; jitter:number|null; codec:string; path:string }
+type Sample = { uplink?:{at:number;loss:number|null;jitter:number|null;delay:number|null}; rx:number|null; tx:number|null; lost:number; level:number|null; delay:number|null; jitter:number|null; codec:string; path:string }
 export type Report = { at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; issue:string; interruptions:number }
 function blank():Sample { return { rx:null, tx:null, lost:0, level:null, delay:null, jitter:null, codec:'', path:'' } }
 const ms=(v?:number)=>Number.isFinite(v)?Math.round(v!*1000):null
@@ -21,7 +21,11 @@ export function decodeStats(stats:RTCStatsReport):Sample {
       codec=r.codecId||codec
     }
     if(r.type==='outbound-rtp'){s.tx=r.packetsSent??null;codec=codec||r.codecId}
-    if(r.type==='remote-inbound-rtp') s.delay=ms(r.roundTripTime)
+    if(r.type==='remote-inbound-rtp'){
+      s.delay=ms(r.roundTripTime)
+      if(Number.isFinite(r.timestamp))s.uplink={at:r.timestamp,delay:s.delay,jitter:ms(r.jitter),
+        loss:Number.isFinite(r.fractionLost)&&r.fractionLost>=0&&r.fractionLost<=1?100*r.fractionLost:null}
+    }
   })
   const link=stats.get(pair||chosen)
   if(link){
@@ -79,8 +83,9 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
       const issue=diagnose(current,m,noRx,noTx,r+l?100*l/(r+l):null)
       if(issue)worst=issue
       Object.assign(quality,current,{loss:received+lost?100*lost/(received+lost):null,issue})
+      const feedback=current.uplink?.at!==old?.uplink?.at?current.uplink:undefined
       old=current
-      await adapt(pc,{delay:current.delay,jitter:current.jitter,loss:r+l?100*l/(r+l):null}).catch(()=>{})
+      await adapt(pc,{delay:current.delay,jitter:current.jitter,loss:r+l?100*l/(r+l):null},feedback).catch(()=>{})
     }catch{if(!stopped)quality.issue='浏览器暂未提供媒体统计'}finally{busy=false}
   }
   void sample()

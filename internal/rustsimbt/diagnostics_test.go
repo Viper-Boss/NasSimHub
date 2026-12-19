@@ -93,3 +93,37 @@ func TestHealthBoundaries(t *testing.T) {
 		t.Fatal("offline alert")
 	}
 }
+
+func TestRouteHistory(t *testing.T) {
+	a := Paths{WiFi: &NetworkRoute{"10.0.0.5", strings.Repeat("af", 32)}}
+	b := Paths{WiFi: &NetworkRoute{"10.0.0.6", strings.Repeat("af", 32)}}
+	p := Profile{Paths: a}
+	now := time.Now()
+	q := p.withPaths(b, now)
+	if len(p.RouteHistory) != 0 || len(q.routeRevisions()) != 1 || q.Paths.WiFi.Address != b.WiFi.Address {
+		t.Fatal("snapshot not isolated")
+	}
+	restored, ok := q.previousPaths(q.routeRevisions()[0])
+	if !ok || *restored.WiFi != *a.WiFi {
+		t.Fatal("wrong route")
+	}
+	if _, ok := p.previousPaths(q.routeRevisions()[0]); ok {
+		t.Fatal("revision crossed profiles")
+	}
+	if len(q.withPaths(b, now).RouteHistory) != 1 {
+		t.Fatal("duplicate backup")
+	}
+	for range 5 {
+		q = q.withPaths(a, now).withPaths(b, now)
+	}
+	if len(q.RouteHistory) != 8 {
+		t.Fatal("unbounded history")
+	}
+	if _, ok := q.previousPaths(now.UnixMilli()); ok {
+		t.Fatal("expired revision")
+	}
+	q.RouteHistory[0].Paths = Paths{}
+	if _, ok := q.previousPaths(q.RouteHistory[0].Revision); ok {
+		t.Fatal("invalid route")
+	}
+}

@@ -233,8 +233,17 @@ function applyForegroundSession(session: CallSession): void {
   callState.session = session
   callState.owned = owned
   if (newCall && (owned || incomingAvailable)) showCallSurface()
+  // A quiet foreground line must not silence an allowed parallel call.
+  // Keep the selected controls on the same session, independent of sound.
+  const audible = incomingAvailable && !allowAlert(session.remote_number)
+    ? callState.sessions.find(other =>
+        other.id !== session.id && other.control_state === 'available' &&
+        other.direction === 'incoming' && other.phase === 'ringing' &&
+        allowAlert(other.remote_number)
+      ) ?? null
+    : session
   syncCallSounds(
-    (owned && !claimedIncomingRinging) || (incomingAvailable && allowAlert(session.remote_number)) ? session : null
+    owned && !claimedIncomingRinging ? session : incomingAvailable ? audible : null
   )
   syncCallMedia(owned ? session : null)
   syncCallRecording(owned || incomingAvailable ? session : null)

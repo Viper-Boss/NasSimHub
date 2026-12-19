@@ -13,37 +13,52 @@ export function safeQuality(rows:Link[]){
     return {...sample,score:rating(sample)}
   })
 }
-export function adaptiveAudio(){
-  let poor=0,clear=0,limited=false
-  let bitrate:number|undefined
-  let target:number|null|undefined
-  return async(pc:RTCPeerConnection,s:Link)=>{
+function windowState(){
+  let poor=0,clear=0
+  return (s:Link,limited:boolean)=>{
     const bad=(s.loss??0)>3||(s.jitter??0)>40||(s.delay??0)>300
-    const good=s.loss!=null&&s.loss<1&&s.jitter!=null&&s.jitter<25&&s.delay!=null&&s.delay<200
+    const good=s.loss!=null&&s.loss<1&&s.jitter!=null&&s.jitter<25&&(s.delay==null||s.delay<200)
     poor=bad?poor+1:0
     clear=good?clear+1:0
-    if(limited?clear<10:poor<3)return
-    const reduce=!limited
+    return limited?clear>=10:poor>=3
+  }
+}
+
+// Remote receiver feedback describes our uplink. Local receive statistics
+// control playout latency only, never the unrelated microphone bitrate.
+export function adaptiveAudio(){
+  const sendWindow=windowState(),receiveWindow=windowState()
+  let limited=false,buffered=false
+  let bitrate:number|undefined
+  let target:number|null|undefined
+  return async(pc:RTCPeerConnection,down:Link,up?:Link)=>{
+    if(receiveWindow({...down,delay:null},buffered)){
+      const receiver=pc.getReceivers?.().find(x=>x.track?.kind==='audio') as (RTCRtpReceiver & {jitterBufferTarget?:number|null})|undefined
+      if(receiver&&'jitterBufferTarget' in receiver){
+        try{
+          if(!buffered)target=receiver.jitterBufferTarget
+          receiver.jitterBufferTarget=buffered?target??null:Math.max(80,target??0)
+          buffered=!buffered
+        }catch{/* Browser retains its adaptive jitter buffer. */}
+      }
+    }
+    if(!up||!sendWindow(up,limited))return
     const sender=pc.getSenders?.().find(x=>x.track?.kind==='audio')
-    const receiver=pc.getReceivers?.().find(x=>x.track?.kind==='audio') as (RTCRtpReceiver & {jitterBufferTarget?:number|null})|undefined
-    if(!sender||!sender.getParameters||!sender.setParameters)return
+    if(!sender?.getParameters||!sender.setParameters)return
     const parameters=sender.getParameters()
     if(parameters.encodings?.length!==1)return
     const encoding=parameters.encodings[0]
     if(!encoding)return
-    if(reduce){
+    if(!limited){
       bitrate=encoding.maxBitrate
-      encoding.maxBitrate=Math.min(bitrate??24000,24000)
+      if(bitrate!=null&&bitrate<=24000)return
+      encoding.maxBitrate=24000
+    }else if(encoding.maxBitrate!==24000){
+      limited=false
+      return
     }else if(bitrate==null)delete encoding.maxBitrate
     else encoding.maxBitrate=bitrate
     try{await sender.setParameters(parameters)}catch{return}
-    limited=reduce
-    poor=clear=0
-    if(receiver&&'jitterBufferTarget' in receiver){
-      try{
-        if(reduce)target=receiver.jitterBufferTarget
-        receiver.jitterBufferTarget=reduce?Math.max(80,target??0):target??null
-      }catch{/* Browser retains its adaptive jitter buffer. */}
-    }
+    limited=!limited
   }
 }

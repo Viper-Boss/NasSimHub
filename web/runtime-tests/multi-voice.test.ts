@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { syncCallSounds } from '../src/state/browserSounds'
 import { gateway } from '../src/api/client'
 import type { CallSession } from '../src/api/types'
 import {
@@ -9,6 +10,7 @@ import {
 vi.mock('../src/state/callMedia', () => ({
   shutdownCallMedia: vi.fn(), syncCallMedia: vi.fn(), retryCallMedia: vi.fn()
 }))
+vi.mock('../src/state/hubLayout', () => ({ allowAlert: (number: string) => number !== 'quiet' }))
 vi.mock('../src/state/browserSounds', () => ({ syncCallSounds: vi.fn() }))
 vi.mock('../src/state/recording', () => ({
   syncCallRecording: vi.fn(), preferredCallRecording: () => false
@@ -80,4 +82,16 @@ it('ignores a late answer after shutdown and blocks switching during an operatio
   expect(callState.session).toBeNull()
   expect(callState.owned).toBe(false)
   expect(gateway.renewCallLease).not.toHaveBeenCalled()
+})
+
+it('rings for an allowed second caller without switching the quiet foreground line', async () => {
+  const quiet = { ...ring(1), remote_number: 'quiet' }
+  const allowed = ring(2)
+  await start([quiet])
+  expect(syncCallSounds).toHaveBeenLastCalledWith(null)
+  acceptRuntimeActiveCalls({ calls: [quiet, allowed], reservations: [] })
+  expect(callState.session?.id).toBe(quiet.id)
+  expect(syncCallSounds).toHaveBeenLastCalledWith(allowed)
+  acceptRuntimeActiveCalls({ calls: [quiet], reservations: [] })
+  expect(syncCallSounds).toHaveBeenLastCalledWith(null)
 })

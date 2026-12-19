@@ -4,6 +4,9 @@ export const issues:Record<string,[string,string]>={
   storage_error:['写入异常','Storage error'], sms:['短信同步重试中','Retrying SMS sync'], restart:['设备已重启','Restart detected']
 }
 const words = {
+  routeHistory:['连接配置历史','Connection history'],
+  routeRestore:['恢复连接配置','Restore connections'],
+  routeInfo:['验证原设备身份后恢复其连接路径。接管策略另行管理。','The original device must authenticate before restoring its transport paths. Policies are managed separately.'],
   inspect:['一键自检','Check all'],
   copy:['从其他设备复制策略','Copy policy from another device'],
   copyInfo:['只复制通话和短信接管开关。不会复制配对密钥、账号、地址或短信内容。','Copies call and SMS switches only. Credentials, addresses and message content stay on the original device.'],

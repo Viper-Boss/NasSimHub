@@ -1,4 +1,12 @@
 const zh = {
+  checkCatalog:'检查 GitHub 正式版',
+  checkingCatalog:'正在查询 RustSimHub 正式发布记录…',
+  selectRelease:'选择适合板型的签名包。下载后仍需逐台验证与确认。',
+  selectedPackage:'已选升级包',
+  downloading:'正在下载并核对文件摘要…',
+  downloadReady:'文件摘要匹配，请选择设备验证签名。',
+  noRelease:'最近 30 条发布记录中暂无可用的正式版签名包。可手动选择 .rshapp 文件。',
+  catalogError:'查询或文件校验失败。请检查 NAS 网络与 GitHub 限额，也可手动选择签名包。',
   "upgrade": "统一升级",
   "clearSelection": "清空选择",
   "badPackage": "请选择大小符合要求的 .rshapp 应用签名包。",
@@ -71,6 +79,14 @@ const zh = {
  links:{usb:'USB','wifi':'Wi-Fi',bluetooth:'蓝牙'} as Record<string,string>
 }
 const en:typeof zh={
+  checkCatalog:'Check stable GitHub releases',
+  checkingCatalog:'Checking RustSimHub releases…',
+  selectRelease:'Choose a package for your board. Each device must verify it and receive approval.',
+  selectedPackage:'Selected package',
+  downloading:'Downloading and checking the digest…',
+  downloadReady:'File digest matched. Select devices to verify signatures.',
+  noRelease:'No eligible stable packages in the last 30 releases. You can still select a local .rshapp file.',
+  catalogError:'Could not check releases or verify the file. Check NAS connectivity and GitHub rate limits, or select a local package.',
   "clearSelection": "Clear selection",
   "badPackage": "Choose a signed .rshapp file within the allowed size range.",
   "changedTarget": "Device, line, version or path changed. Refresh and reselect idle devices.",
