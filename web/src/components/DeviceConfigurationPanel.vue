@@ -109,6 +109,7 @@ import {
 import LineTag from './LineTag.vue'
 import ModuleCard from './ModuleCard.vue'
 import SensitiveValue from './SensitiveValue.vue'
+import { maskIdentifier } from '../utils/privacy'
 import SelectControl from './SelectControl.vue'
 import SignalBars from './SignalBars.vue'
 import StatePanel from './StatePanel.vue'
@@ -122,7 +123,23 @@ type AsyncStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 const { t, locale } = useI18n()
 const numberCopy = computed(() => ownNumberCopy(locale.value))
+const ownNumberEditing = ref(false)
 const ownNumberDraft = ref('')
+let ownNumberRevision = 0
+
+function closeNumberEditor(): void {
+  ownNumberRevision++
+  ownNumberEditing.value = false
+  ownNumberDraft.value = ''
+  ownNumberError.value = ''
+}
+
+function editOwnNumber(): void {
+  closeNumberEditor()
+  ownNumberDraft.value = selectedLine.value?.phone_number || ''
+  ownNumberEditing.value = true
+}
+
 const ownNumberSaving = ref(false)
 const ownNumberError = ref('')
 
@@ -130,6 +147,9 @@ async function applyOwnNumber(): Promise<void> {
   const lineID = selectedLine.value?.id
   const iccid = selectedLine.value?.iccid
   if (!lineID || !iccid || ownNumberSaving.value || sessionState.role !== 'admin') return
+  if (!ownNumberEditing.value) return
+  const revision = ownNumberRevision
+  const submitted = ownNumberDraft.value
   ownNumberSaving.value = true
   ownNumberError.value = ''
   try {
@@ -137,10 +157,14 @@ async function applyOwnNumber(): Promise<void> {
     if (selectedLine.value?.id !== lineID || selectedLine.value?.iccid !== iccid) {
       throw new Error(numberCopy.value.changed)
     }
-    await saveOwnNumber(lineID, iccid, ownNumberDraft.value)
+    if (revision !== ownNumberRevision) return
+    await saveOwnNumber(lineID, iccid, submitted)
+    if (revision === ownNumberRevision) closeNumberEditor()
     await Promise.all([loadBootstrap(true), loadDevices(true)])
   } catch (error) {
-    ownNumberError.value = error instanceof Error ? error.message : String(error)
+    if (revision === ownNumberRevision) {
+      ownNumberError.value = error instanceof Error ? error.message : String(error)
+    }
   } finally { ownNumberSaving.value = false }
 }
 const route = useRoute()
@@ -297,17 +321,20 @@ const selectedExplicitLineLabel = computed(() => {
   const label = selectedLine.value?.line_label.trim() || ''
   return label.toLocaleLowerCase() === selectedModuleName.value.toLocaleLowerCase() ? '' : label
 })
-watch(() => `${selectedLine.value?.id || ''}|${selectedLine.value?.iccid || ''}`, () => {
-  ownNumberDraft.value = selectedLine.value?.phone_number || ''
-  ownNumberError.value = ''
-}, { immediate: true })
+watch(
+  [() => selectedLine.value?.id, () => selectedLine.value?.iccid, activeTab, () => sessionState.role],
+  closeNumberEditor
+)
 const currentSIMIdentity = computed(() => {
   const line = selectedLine.value
   if (!line) return ''
   const label = lineLabel(line).trim()
   const number = line.phone_number.trim()
-  if (label && number && label !== number) return `${label} · ${number}`
-  if (label || number) return label || number
+  if (number) {
+    const masked = maskIdentifier(number)
+    return label && !label.includes(number) ? [label, masked].join(' · ') : masked
+  }
+  if (label) return label
   const identifier = simStatus.value?.identifier.trim()
   return identifier ? t('device.iccidSuffix', { suffix: identifier.slice(-4) }) : ''
 })
@@ -2806,14 +2833,21 @@ const channelBandwidthLabel = computed(() => {
           <section v-if="activeTab === 'sim' && sessionState.role === 'admin' && selectedLine?.iccid" class="configuration-section">
             <header><Phone :size="18" /><h4>{{ numberCopy.title }}</h4></header>
             <p class="homesim-sim-notice">{{ numberCopy.hint }}</p>
-            <form class="sim-form" @submit.prevent="applyOwnNumber">
+            <div v-if="!ownNumberEditing" class="line-label-form__actions">
+              <SensitiveValue :value="selectedLine.phone_number" :label="numberCopy.title" />
+              <button type="button" class="secondary-action" :disabled="ownNumberSaving" @click="editOwnNumber">
+                <Pencil :size="16" />{{ numberCopy.edit }}
+              </button>
+            </div>
+            <form v-else class="sim-form" @submit.prevent="applyOwnNumber" @keydown.esc.prevent="closeNumberEditor">
               <label class="field"><span>{{ numberCopy.title }}</span>
-                <input v-model="ownNumberDraft" type="tel" maxlength="64" autocomplete="tel" :disabled="ownNumberSaving" />
+                <input v-model="ownNumberDraft" type="tel" maxlength="64" autocomplete="off" :disabled="ownNumberSaving" />
               </label>
               <p v-if="ownNumberError" class="inline-error sim-form__operation" role="alert">{{ ownNumberError }}</p>
               <div class="line-label-form__actions sim-form__apply">
                 <button type="submit" class="primary-action" :disabled="ownNumberSaving"><Save :size="16" />{{ numberCopy.save }}</button>
                 <button type="button" class="secondary-action" :disabled="ownNumberSaving" @click="ownNumberDraft = ''">{{ numberCopy.clear }}</button>
+                <button type="button" class="secondary-action" :disabled="ownNumberSaving" @click="closeNumberEditor">{{ t('common.cancel') }}</button>
               </div>
             </form>
           </section>
