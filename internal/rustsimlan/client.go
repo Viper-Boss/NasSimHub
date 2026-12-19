@@ -79,9 +79,9 @@ func validHex(value string, size int) bool {
 }
 
 type client struct {
-	http     *http.Client
-	target   Target
-	endpoint string
+	transport *http.Transport
+	target    Target
+	authority string
 }
 
 func newClient(target Target) (*client, func(), error) {
@@ -111,9 +111,7 @@ func newClient(target Target) (*client, func(), error) {
 			return conn, nil
 		}
 	}
-	httpClient := &http.Client{Transport: transport, Timeout: 6 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &client{httpClient, target, target.Origin + "/api/v2"}, transport.CloseIdleConnections, nil
+	return &client{transport, target, strings.TrimPrefix(target.Origin, "https://")}, transport.CloseIdleConnections, nil
 }
 
 func (c *client) command(ctx context.Context, command map[string]any, result any) error {
@@ -122,14 +120,18 @@ func (c *client) command(ctx context.Context, command map[string]any, result any
 	if err != nil {
 		return ErrInvalid
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/v2", bytes.NewReader(body))
 	if err != nil {
 		return ErrInvalid
 	}
+	req.URL.Scheme, req.URL.Host, req.Host = "https", c.authority, c.authority
 	req.Header.Set("Origin", c.target.Origin)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-RustSimHub-Request", "2")
-	res, err := c.http.Do(req)
+	// A device may only answer this command, never redirect it.
+	res, err := c.transport.RoundTrip(req)
 	if err != nil {
 		return err
 	}

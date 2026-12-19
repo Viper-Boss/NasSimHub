@@ -95,17 +95,20 @@ func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target 
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(encoded))
+	ctx, cancel := context.WithTimeout(ctx, forwarderRequestTimeout)
+	defer cancel()
+	// Keep the validated URL intact, including the provider's escaped path.
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader(encoded))
 	if err != nil {
 		return &forwardFailure{reason: "invalid"}
 	}
+	request.URL, request.Host = endpoint, endpoint.Host
 	request.Header.Set("Content-Type", "application/json; charset=utf-8")
 	if id, ok := ctx.Value(forwardDeliveryKey{}).(string); ok && provider == "webhook" {
 		request.Header.Set("Idempotency-Key", id)
 	}
-	// A redirect must not forward the SMS to another destination.
-	client := &http.Client{Timeout: forwarderRequestTimeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(request)
+	// Exactly one exchange. Never process Location headers for a message delivery.
+	resp, err := transport.RoundTrip(request)
 	if err != nil {
 		var op *net.OpError
 		var dns *net.DNSError

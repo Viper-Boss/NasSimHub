@@ -178,19 +178,19 @@ func (api *API) fleetSnapshot(ctx context.Context, msg, contacts bool) fleetView
 
 // Only intentional HTTPS gateway connections. Resolve once and pin the
 // dialled IP for this connection. Never follow redirects or send cookies.
-func fleetURL(origin string) (string, error) {
+func fleetURL(origin string) (*url.URL, error) {
 	u, e := url.Parse(origin)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Path != "" && u.Path != "/") || strings.Contains(u.Host, "%") {
-		return "", errors.New("invalid gateway")
+		return nil, errors.New("invalid gateway")
 	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ip.Unmap().IsGlobalUnicast() {
-		return "", errors.New("invalid address")
+		return nil, errors.New("invalid address")
 	}
 	authority, err := outboundAuthority(u)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return "https://" + authority, nil
+	return &url.URL{Scheme: "https", Host: authority}, nil
 }
 func fleetDial(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, e := net.SplitHostPort(address)
@@ -226,16 +226,20 @@ func fetchFleet(ctx context.Context, p fleetPeer, content string) (*fleetView, e
 			return nil, errors.New("invalid ca")
 		}
 	}
-	client := http.Client{Timeout: 7 * time.Second, Transport: &http.Transport{DialContext: fleetDial, TLSClientConfig: config, DisableKeepAlives: true, MaxResponseHeaderBytes: 32768}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	r, err := http.NewRequestWithContext(ctx, "GET", base+sharePath, nil)
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	transport := &http.Transport{DialContext: fleetDial, TLSClientConfig: config, DisableKeepAlives: true, MaxResponseHeaderBytes: 32768}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, sharePath, nil)
 	if err != nil {
 		return nil, err
 	}
+	r.URL.Scheme, r.URL.Host, r.Host = base.Scheme, base.Host, base.Host
 	r.Header.Set("Authorization", "NasHub "+p.Token)
 	if content != "" {
 		r.Header.Set("X-NasHub-Content", content)
 	}
-	res, e := client.Do(r)
+	// Never redirect a snapshot request carrying a peer secret.
+	res, e := transport.RoundTrip(r)
 	if e != nil {
 		return nil, e
 	}
@@ -297,13 +301,13 @@ func (api *API) fleetAdmin(w http.ResponseWriter, r *http.Request) {
 	h := &api.hub
 	if in.Action == "add" {
 		p := &in.Peer
-		url, e := fleetURL(strings.TrimSpace(p.URL))
+		origin, e := fleetURL(strings.TrimSpace(p.URL))
 		p.Name = strings.TrimSpace(p.Name)
-		if e != nil || p.Name == "" || len(p.Name) > 100 || !strings.HasPrefix(p.Token, "nsh1_") || len(p.Token) > 128 || len(p.CA) > 16384 || strings.EqualFold(strings.TrimPrefix(url, "https://"), r.Host) {
+		if e != nil || p.Name == "" || len(p.Name) > 100 || !strings.HasPrefix(p.Token, "nsh1_") || len(p.Token) > 128 || len(p.CA) > 16384 || strings.EqualFold(origin.Host, r.Host) {
 			writeError(w, 400, "invalid_peer", "检查名称、地址和共享密钥", "")
 			return
 		}
-		p.URL = url
+		p.URL = origin.String()
 		if _, e = fetchFleet(r.Context(), *p, ""); e != nil {
 			writeError(w, 422, "peer_unavailable", "连接失败，请核对地址、共享密钥、证书和对端版本", "")
 			return

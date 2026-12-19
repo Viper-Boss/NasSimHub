@@ -85,7 +85,12 @@ func TestDialForwarderRejectsNonPublicDestinationBeforeCallingTransport(t *testi
 func TestPostForwarderJSONRejectsRedirectsAndUsesValidatedURL(t *testing.T) {
 	t.Parallel()
 
+	calls := 0
 	redirectTransport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if _, ok := req.Context().Deadline(); !ok || req.Host != "hooks.example.com" {
+			t.Fatal("missing delivery deadline or invalid destination")
+		}
 		return &http.Response{
 			StatusCode: http.StatusFound,
 			Header:     http.Header{"Location": {"https://127.0.0.1/secret"}},
@@ -95,9 +100,12 @@ func TestPostForwarderJSONRejectsRedirectsAndUsesValidatedURL(t *testing.T) {
 	if err := postForwarderJSON(context.Background(), redirectTransport, "https://hooks.example.com/test", "webhook", map[string]any{"k": "v"}); err == nil {
 		t.Fatal("expected redirect to be rejected")
 	}
+	if calls != 1 {
+		t.Fatal("unexpected redirect request")
+	}
 
 	okTransport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://hooks.example.com/test" {
+		if req.URL.String() != "https://hooks.example.com/test%2Fpath?q=%2F" {
 			t.Errorf("unexpected URL: %s", req.URL.String())
 		}
 		return &http.Response{
@@ -105,7 +113,7 @@ func TestPostForwarderJSONRejectsRedirectsAndUsesValidatedURL(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("{}")),
 		}, nil
 	})
-	if err := postForwarderJSON(context.Background(), okTransport, "https://hooks.example.com/test", "webhook", map[string]any{"k": "v"}); err != nil {
+	if err := postForwarderJSON(context.Background(), okTransport, "https://HOOKS.example.com/test%2Fpath?q=%2F", "webhook", map[string]any{"k": "v"}); err != nil {
 		t.Fatalf("unexpected error for valid URL: %v", err)
 	}
 }
