@@ -74,11 +74,6 @@ const router = createRouter({
           redirect: { name: 'dashboard' }
         },
         {
-          path: 'sponsor',
-          name: 'sponsor',
-          component: () => import('../views/SponsorView.vue')
-        },
-        {
           path: 'devices',
           name: 'device-home',
           component: () => import('../views/SettingsView.vue')

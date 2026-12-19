@@ -197,7 +197,7 @@ input:not(.credentials input):not([type="checkbox"]):not([type="radio"]):not([ty
 
 /* Dashboard/content cards. */
 .dashboard-workspace, .dashboard-detail-scroll, .traffic-page, .traffic-page__scroll,
-.settings-workspace, .settings-detail, .sim-nodes-page, .nmobile-page, .sponsor-page { background: var(--background); }
+.settings-workspace, .settings-detail, .sim-nodes-page, .nmobile-page { background: var(--background); }
 .dashboard-overview-heading { padding: 30px 30px 18px; }
 .dashboard-overview-heading h1, .traffic-page__header h1, .settings-header h1 { font-size: 26px; font-weight: 800; letter-spacing: -.7px; }
 .dashboard-overview-heading p, .traffic-page__header p, .settings-header p { color: var(--muted); }

@@ -1,6 +1,6 @@
 // Only foreground application navigations use this network-only fallback.
 // Never touch API requests, media, assets, external origins or background sync.
-const appPath = /^\/(?:$|(?:login|contacts|messages|calls|recordings|traffic|sim-nodes|nmobile|links|sponsor|center|devices|network|communication|settings)(?:\/|$))/
+const appPath = /^\/(?:$|(?:login|contacts|messages|calls|recordings|traffic|sim-nodes|nmobile|links|center|devices|network|communication|settings)(?:\/|$))/
 self.addEventListener('fetch', event => {
   const request = event.request
   if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document') return
