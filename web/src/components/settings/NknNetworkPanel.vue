@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
         <Globe2 :size="22" />
         <h3>{{ t('homesim.advanced.text29') }}</h3>
         <p>{{ t('homesim.advanced.text30') }}</p>
-        <RouterLink :to="{ name: 'settings', params: { section: 'sms-forward' } }">{{ t('homesim.advanced.text31') }}</RouterLink>
+        <RouterLink :to="{ name: 'settings', params: { section: 'forwarding' } }">{{ t('homesim.advanced.text31') }}</RouterLink>
       </article>
     </div>
 

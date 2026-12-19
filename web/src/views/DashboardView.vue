@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tileStyle } from "../state/hubTileActions"
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -7,6 +8,9 @@ import {
   ArrowLeft,
   ChartNoAxesCombined,
   ChevronRight,
+  ArrowUpRight,
+  Send,
+  Smartphone,
   House,
   Inbox,
   Mail,
@@ -62,6 +66,7 @@ import {
   type DashboardDevice
 } from '../state/dashboardDevices'
 import { acquireNodeFleet, nodeFleetState, releaseNodeFleet } from '../state/nodeFleet'
+import { fixtureMode } from '../api/client'
 import { sessionState } from '../state/session'
 import {
   acquireSystemMetrics,
@@ -138,8 +143,10 @@ import {
   isRegisteredNetwork,
   isVoiceServiceReady
 } from '../utils/operatorNetwork'
-import { primaryPhone, primaryPhoneDestination } from '../utils/format'
+import { formatRelativeDate, primaryPhone, primaryPhoneDestination } from '../utils/format'
 import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
+import GatewayOverview from '../components/GatewayOverview.vue'
+import { accessTechnologyLabel } from '../utils/phoneRegion'
 
 const route = useRoute()
 const router = useRouter()
@@ -223,11 +230,14 @@ const selectionKey = computed(() =>
 const backLabel = computed(() =>
   route.query.from === 'settings' ? t('settings.back') : t('dashboard.backHome')
 )
-const hasSelection = computed(() => Boolean(selectionKey.value) || composingMessage.value)
+const showLanding = computed(() => !selectionKey.value && !composingMessage.value)
+const hasSelection = computed(() =>
+  composingMessage.value || Boolean(selectionKey.value && selectionKey.value !== 'activity')
+)
 const overviewSelected = computed(
   () =>
     !composingMessage.value &&
-    (!selectionKey.value || selectionKey.value === 'overview')
+    (!selectionKey.value || selectionKey.value === 'overview' || selectionKey.value === 'activity')
 )
 const dialUnavailable = computed(() => capabilityReason('dial'))
 const messageUnavailable = computed(() => capabilityReason('message'))
@@ -311,6 +321,9 @@ const {
   threads: threadsResource,
   recentIncomingThreadKeys
 })
+const recentMessages = computed(() =>
+  activities.value.filter(activity => activity.kind === 'message').slice(0, 4)
+)
 const batchActivities = computed(() => selection.selected(activities.value))
 const batchMessageActivities = computed(() =>
   batchActivities.value.filter(
@@ -662,7 +675,8 @@ function selectOverview(): void {
 
 function selectActivity(activity: CommunicationActivity): void {
   composingMessage.value = false
-  void router.push({ name: 'dashboard', query: { item: activity.key } })
+  const from = selectionKey.value === 'activity' ? 'activity' : undefined
+  void router.push({ name: 'dashboard', query: { item: activity.key, from } })
 }
 
 function backToList(): void {
@@ -670,7 +684,8 @@ function backToList(): void {
     void router.push({ name: 'settings' })
     return
   }
-  void router.push({ name: 'dashboard' })
+  const query = route.query.from === 'activity' ? { item: 'activity' } : {}
+  void router.push({ name: 'dashboard', query })
 }
 
 function callNumber(number: string, label = '', contextLineKey = ''): void {
@@ -693,7 +708,7 @@ function deviceFor(line: LineSummary) {
 function openLineSettings(line: LineSummary): void {
   if (line.module_only) return
   if (line.id) selectDeviceConfiguration(line.id)
-  void router.push({ name: 'settings', params: { section: 'devices' } })
+  void router.push({ path: '/devices', query: line.id ? { device: line.id } : {} })
 }
 
 function callContact(contact: Contact): void {
@@ -759,6 +774,10 @@ function retryActivities(): void {
   if (threadsResource.status === 'error') void loadThreads(true)
 }
 
+function refreshUsage() {
+  if (!document.hidden && showLanding.value) void loadNetwork(true, true)
+}
+let usageTimer: number | undefined
 function loadDashboard(): void {
   void waitForInitialLoad([
     () => loadBootstrap(),
@@ -767,7 +786,7 @@ function loadDashboard(): void {
     () => refreshContacts(),
     () => loadDevices(),
     () => refreshRecordingWorkspace(false),
-    () => loadNetwork()
+    () => networkState.snapshot ? loadNetwork(true, true) : loadNetwork()
   ])
 }
 
@@ -779,27 +798,116 @@ watch(activities, items => selection.reconcile(items))
 // goes away.
 let nodeFleetHeld = false
 function holdNodeFleet(wanted: boolean): void {
-  if (wanted === nodeFleetHeld) return
+  if (fixtureMode || wanted === nodeFleetHeld) return
   nodeFleetHeld = wanted
   if (wanted) acquireNodeFleet()
   else releaseNodeFleet()
 }
-watch(() => isAdmin.value && overviewSelected.value, holdNodeFleet)
-onMounted(() => { holdNodeFleet(isAdmin.value && overviewSelected.value) })
+const needsNodeFleet = computed(() => isAdmin.value && !showLanding.value && overviewSelected.value)
+watch(needsNodeFleet, holdNodeFleet)
+onMounted(() => { holdNodeFleet(needsNodeFleet.value) })
 onBeforeUnmount(() => { holdNodeFleet(false) })
 
 onMounted(() => {
   window.addEventListener('keydown', onSelectionKeydown)
   loadDashboard()
+  usageTimer = window.setInterval(refreshUsage, 60000)
+  document.addEventListener('visibilitychange',refreshUsage)
 })
 
 onBeforeUnmount(() => {
+  window.clearInterval(usageTimer)
+  document.removeEventListener('visibilitychange',refreshUsage)
   window.removeEventListener('keydown', onSelectionKeydown)
 })
 </script>
 
 <template>
+  <div v-if="showLanding" class="home-overview">
+    <div class="home-overview__content">
+      <header class="home-overview__heading">
+        <h1>{{ t('dashboard.overview') }}</h1>
+        <RouterLink class="secondary-button" :to="{ name: 'dashboard', query: { item: 'activity' } }">
+          {{ t('dashboard.activity') }}
+        </RouterLink>
+        <button type="button" class="primary-button" :disabled="Boolean(messageUnavailable)"
+          :title="messageUnavailable || t('dashboard.newMessage')" @click="composeMessage">
+          <MessageSquareText :size="17" />{{ t('dashboard.newMessage') }}
+        </button>
+      </header>
+      <GatewayOverview :style="tileStyle('metrics')" />
+      <nav :style="tileStyle('stats')" class="quick-stats"  :aria-label="t('workspaceRedesign.devicesAndServices')">
+        <RouterLink to="/messages?filter=unread">
+          <MessageSquareText /><div><span>{{ t('dashboard.unreadMessages') }}</span>
+          <b>{{ threadsResource.status === 'ready' ? unreadMessages : '—' }}</b></div><ArrowUpRight />
+        </RouterLink>
+        <RouterLink to="/calls?filter=missed">
+          <PhoneMissed /><div><span>{{ t('dashboard.missedCalls') }}</span>
+          <b>{{ callsResource.status === 'ready' ? missedCalls : '—' }}</b></div><ArrowUpRight />
+        </RouterLink>
+        <RouterLink to="/devices">
+          <RadioTower /><div><span>{{ t('dashboard.onlineModules') }}</span>
+          <b>{{ bootstrapResource.status === 'ready' ? onlineModules : '—' }}<small v-if="bootstrapResource.status === 'ready'"> / {{ presentModules.length }}</small></b></div><ArrowUpRight />
+        </RouterLink>
+        <RouterLink to="/traffic" :title="networkState.error || t('dashboard.viewTraffic')">
+          <ChartNoAxesCombined /><div><span>{{ t('dashboard.monthTraffic') }}</span>
+          <b>{{ trafficSnapshot?.available && !networkState.error ? formatBytes(monthTraffic) : '—' }}</b></div><ArrowUpRight />
+        </RouterLink>
+      </nav>
+      <p v-if="activityErrors.length || networkState.error" role="status" class="field-error">
+        {{ [...activityErrors,networkState.error].filter(Boolean).join(' · ') }}
+      </p>
+      <div :style="tileStyle('details')" class="home-overview__grid">
+        <section class="home-panel">
+          <header>
+            <h2>{{ t('workspaceRedesign.recentMessages') }}</h2>
+            <RouterLink to="/messages">{{ t('shell.messages') }}<ChevronRight :size="16" /></RouterLink>
+          </header>
+          <p v-if="!recentMessages.length" class="home-panel__state">
+            <Inbox :size="32" />
+            {{ threadsResource.error || (activityLoading ? t('dashboard.loadingActivities') : t('dashboard.noActivities')) }}
+          </p>
+          <button v-for="activity in recentMessages" :key="activity.key" type="button" class="home-message" @click="selectActivity(activity)">
+            <BaseAvatar :name="threadName(activity.thread)" :src="avatarForNumber(activity.thread.peer)" />
+            <span><strong><i v-if="threadIsUnread(activity.thread)" class="new-dot" />{{ threadName(activity.thread) }}</strong><small>{{ activity.thread.last_content }}</small></span>
+            <time :datetime="activity.timestamp">{{ formatRelativeDate(activity.timestamp) }}</time>
+          </button>
+          <footer>
+            <RouterLink to="/communication/forwarding"><Send :size="15" />{{ t('homesim.forwarder.title') }}<ChevronRight :size="15" /></RouterLink>
+          </footer>
+        </section>
+        <section class="home-panel">
+          <header>
+            <h2>{{ t('dashboard.moduleStatus') }}</h2>
+            <RouterLink to="/devices">{{ t('dashboard.manageDevices') }}<ChevronRight :size="16" /></RouterLink>
+          </header>
+          <div v-if="presentModules.length" class="home-lines">
+            <RouterLink v-for="line in presentModules" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
+              <span class="sim-symbol" :class="{ registered: isRegisteredNetwork(line) }"><Smartphone :size="21" /></span>
+              <span><strong>{{ line.line_label || line.model || line.device_name || t('lines.line') }}</strong>
+              <small>{{ [line.model !== line.line_label && line.line_label ? line.model : '', line.serving_operator_name || line.operator, line.firmware].filter(Boolean).join(' · ') || '—' }}</small></span>
+              <span class="signal"><b>{{ isRegisteredNetwork(line) ? accessTechnologyLabel(line.serving_radio?.access_technology) || '—' : '—' }}</b>
+                <small>{{ line.signal_quality == null ? '—' : line.signal_quality+'%' }}</small></span>
+            </RouterLink>
+          </div>
+          <p v-else class="home-panel__state"><RadioTower :size="32" />
+            {{ bootstrapResource.error || (initialLoading ? t('dashboard.loadingLines') : t('dashboard.noLines')) }}
+          </p>
+          <dl class="home-facts">
+            <div><dt>{{ t('dashboard.callReady') }}</dt><dd>{{ bootstrapResource.status === 'ready' ? callReadyLines : '—' }}</dd></div>
+            <div><dt>{{ t('dashboard.messageReady') }}</dt><dd>{{ bootstrapResource.status === 'ready' ? messageReadyLines : '—' }}</dd></div>
+            <div><dt>{{ t('traffic.todayTraffic') }}</dt><dd>{{ trafficSnapshot?.available && !networkState.error ? formatBytes(todayTraffic) : '—' }}</dd></div>
+          </dl>
+          <footer>
+            <RouterLink to="/?item=overview">{{ t('dashboard.overview') }}<ChevronRight :size="15" /></RouterLink>
+          </footer>
+        </section>
+      </div>
+    </div>
+  </div>
+
   <WorkspaceMasterDetail
+    v-else
     class="dashboard-workspace"
     :has-selection="hasSelection"
     :batch-selecting="selecting"
@@ -1351,7 +1459,7 @@ onBeforeUnmount(() => {
               </template>
               <!-- What belongs to the NAS rather than to any one device, drawn
                    once whatever the number of devices above. -->
-              <section class="dashboard-device-group dashboard-device-group--global">
+              <section v-if="isAdmin" class="dashboard-device-group dashboard-device-group--global">
                 <header class="dashboard-device-group__head"><h3>{{ deviceGroupCopy.globalTitle }}</h3><span>{{ deviceGroupCopy.globalTag }}</span></header>
                 <div class="dashboard-module-grid dashboard-module-grid--tall">
                   <NetworkGlobeCard />
@@ -1394,6 +1502,76 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.home-overview {
+  height:100%;overflow-y:auto;padding:clamp(14px,2.1vw,34px);
+  --purple:#ac9bff;font-variant-numeric:tabular-nums;
+}
+:global(html[data-theme="light"] .home-overview) {--purple:#7453dd}
+.home-overview__content {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;max-width:1480px;margin-inline:auto;container:dashboard / inline-size}
+.home-overview__heading,.home-panel header,.home-panel footer,.home-panel header a,.home-panel footer a {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.home-overview__heading {padding-bottom:4px}
+.home-overview__heading h1 {margin-right:auto;font-size:26px;letter-spacing:-.02em}
+.home-overview__heading button,.home-overview__heading a {min-height:38px;padding-inline:15px;font-size:13px}
+.quick-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.quick-stats a,.home-panel {min-width:0;border:1px solid var(--border);border-radius:var(--radius-surface);background:var(--surface);box-shadow:var(--panel-highlight)}
+.quick-stats a {--tone:var(--accent);display:flex;align-items:center;gap:14px;padding:18px;position:relative;transition:border-color .2s,background .2s}
+.quick-stats a:nth-child(2) {--tone:var(--danger)}
+.quick-stats a:nth-child(3) {--tone:var(--success)}
+.quick-stats a:nth-child(4) {--tone:var(--purple)}
+.quick-stats a:hover {border-color:var(--tone);background:var(--surface-subtle)}
+.quick-stats svg:first-child,.sim-symbol {width:42px;height:42px;padding:10px;flex:none;color:var(--tone);border-radius:13px;background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.quick-stats svg:last-child {width:16px;position:absolute;top:11px;right:12px;color:var(--faint)}
+.quick-stats span,.home-facts dt {color:var(--muted);font-size:13px}
+.quick-stats b {display:block;font-size:clamp(20px,2cqw,26px);font-weight:620;line-height:1.2;overflow-wrap:anywhere;margin-top:4px}
+.quick-stats small {font-size:16px;color:var(--muted);font-weight:500}
+.home-overview__grid {display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);gap:16px}
+.home-panel {display:flex;flex-direction:column;padding:0 21px}
+.home-panel header {justify-content:space-between;padding-block:18px 12px}
+.home-panel h2 {font-size:16px;font-weight:650}
+.home-panel header a,.home-panel footer a {gap:3px;color:var(--accent-strong);font-size:13px;min-height:28px}
+.home-panel footer {margin-top:auto;border-top:1px solid var(--border);padding-block:10px;justify-content:flex-end}
+.home-panel footer a {gap:7px;color:var(--muted-strong)}
+.home-panel footer a:hover,.home-panel header a:hover {color:var(--accent)}
+.home-panel__state {margin:auto;display:grid;gap:12px;text-align:center;justify-items:center;padding:40px 0;color:var(--muted);font-size:14px}
+.home-message,.home-line {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;min-height:66px;text-align:left;color:var(--text);background:none;padding:9px 0}
+.home-message+.home-message,.home-line+.home-line {border-top:1px solid var(--border)}
+.home-message:hover,.home-line:hover {background:var(--surface-subtle)}
+.home-panel :is(strong,small) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-panel strong {font-size:14px;font-weight:600}
+.home-panel :is(small,time) {margin-top:4px;color:var(--muted);font-size:12px}
+.home-message time {align-self:start}
+.new-dot {display:inline-block;background:var(--danger);border-radius:50%;width:7px;height:7px;vertical-align:2px;margin-right:7px}
+.home-lines {max-height:204px;overflow:auto}
+.sim-symbol {--tone:var(--muted);display:grid;place-items:center}
+.sim-symbol.registered {--tone:var(--success)}
+.signal {text-align:right;font-size:13px}
+.signal b {font-weight:600;color:var(--accent-strong)}
+.home-facts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 20px;padding:14px;border-radius:12px;background:var(--surface-subtle)}
+.home-facts dd {margin:5px 0 0;font-size:17px;font-weight:600}
+@container dashboard (max-width: 1000px) {
+  .quick-stats a {padding:14px;gap:10px}
+  .quick-stats svg:last-child {display:none}
+}
+@container dashboard (max-width: 890px) {
+  .home-overview__grid {grid-template-columns:minmax(0,1fr)}
+}
+@container dashboard (max-width: 720px) {
+  .quick-stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .quick-stats a {padding:12px 10px;gap:9px}
+  .quick-stats svg:first-child {width:34px;height:34px;padding:8px;border-radius:10px}
+  .quick-stats b {font-size:18px}
+  .quick-stats span {font-size:12px}
+  .home-panel {padding-inline:15px}
+  .home-overview__heading h1 {font-size:18px}
+  .home-overview__heading button,.home-overview__heading a {padding-inline:11px}
+}
+@container dashboard (max-width: 340px) {
+  .quick-stats svg:first-child {display:none}
+  .home-overview__heading h1 {font-size:16px}
+  .home-facts {padding:10px}
+  .home-facts dt {font-size:11px}
+  .home-facts dd {font-size:14px}
+}
 .dashboard-device-group { margin-top: 20px; padding: 20px; border: 1px solid var(--border); border-radius: 18px; background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
 .dashboard-device-group__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
 .dashboard-device-group__head h3 { margin: 0; font-size: 17px; color: var(--text); }

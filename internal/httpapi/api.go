@@ -25,6 +25,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/rtcconfig"
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/rustsimusb"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
 	"github.com/human-agent65535/modemdeck/internal/updatecheck"
@@ -332,6 +333,7 @@ type Options struct {
 	// read-only inventory and USB probe.
 	NasSimHubNodes        NasSimHubNodeService
 	RustSimHubTransport   *rustsimbt.Fleet
+	RustSimHubUSB         *rustsimusb.Service
 	IOSCallTests          IOSCallTestService
 	RTCConfiguration      rtcconfig.Provider
 	Authenticator         Authenticator
@@ -362,10 +364,16 @@ type Options struct {
 type API struct {
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
+	rustSimHubUSB              *rustsimusb.Service
+	rustSIMLANLock             sync.Mutex
 	contactBackupMu            sync.Mutex
 	homeSIMDraftMu             sync.Mutex
 	homeSIMQuotaMu             sync.Mutex
 	homeSIMBarkMu              sync.Mutex
+	forwardRuntime             forwardRuntime
+	scheduledSMSMu             sync.Mutex
+	scheduledSMSOnce           sync.Once
+	hub                        hubRuntime
 	homeSIMForwarderMu         sync.Mutex
 	homeSIMNKNMu               sync.Mutex
 	homeSIMNKNSettingsMu       sync.Mutex
@@ -483,6 +491,7 @@ func New(repository Repository, options Options) (*API, error) {
 		mobilePairingAvailability:  options.MobilePairing,
 		nodeFleet:                  options.NasSimHubNodes,
 		rustTransport:              options.RustSimHubTransport,
+		rustSimHubUSB:              options.RustSimHubUSB,
 		iosCallTests:               options.IOSCallTests,
 		rtcConfiguration:           options.RTCConfiguration,
 		authenticator:              options.Authenticator,
@@ -584,6 +593,10 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.exchangeMobileInvite)
 		return
 	}
+	if request.URL.Path == sharePath && strings.HasPrefix(request.Header.Get("Authorization"), "NasHub ") {
+		api.shareFleet(response, request)
+		return
+	}
 	if !api.authorizeAPI(response, request) {
 		return
 	}
@@ -606,6 +619,12 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.nassimhubDiscover)
 	case "/api/v1/nodes/rustsimhub-transport":
 		api.postOnly(response, request, api.rustSimHubTransport)
+	case "/api/v1/nodes/rustsimhub-usb":
+		api.getOnly(response, request, api.scanRustSimHubUSB)
+	case "/api/v1/nodes/rustsimhub-usb/bind":
+		api.postOnly(response, request, api.bindRustSimHubUSB)
+	case "/api/v1/nodes/rustsimhub-lan":
+		api.postOnly(response, request, api.rustSIMLAN)
 	case "/api/v1/nodes/pair":
 		api.postOnly(response, request, api.nassimhubPair)
 	case "/api/v1/nodes/unpair":
@@ -700,6 +719,26 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMNetworkSwitches(response, request)
 	case "/api/v1/settings/homesim/call-filter":
 		api.homeSIMCallFilter(response, request)
+	case "/api/v1/messages/scheduled":
+		api.scheduledSMS(response, request)
+	case "/api/v1/settings/homesim/forwarders/policy":
+		api.homeSIMForwarderPolicy(response, request)
+	case "/api/v1/settings/homesim/forwarders/history":
+		api.homeSIMForwarderHistory(response, request)
+	case "/api/v1/settings/homesim/forwarders/simulate":
+		api.postOnly(response, request, api.homeSIMForwarderSimulate)
+	case "/api/v1/settings/hub/upgrade":
+		api.postOnly(response, request, api.nativeUpdate)
+	case "/api/v1/settings/hub/fleet":
+		api.postOnly(response, request, api.fleetAdmin)
+	case "/api/v1/settings/hub/data":
+		api.hubData(response, request)
+	case "/api/v1/settings/hub/status":
+		api.getOnly(response, request, api.hubStatus)
+	case "/api/v1/settings/hub/action":
+		api.postOnly(response, request, api.hubAction)
+	case "/api/v1/settings/hub/assistant":
+		api.postOnly(response, request, api.hubAssistantAction)
 	case "/api/v1/settings/homesim/forwarders":
 		api.homeSIMForwarders(response, request)
 	case "/api/v1/settings/homesim/forwarders/test":

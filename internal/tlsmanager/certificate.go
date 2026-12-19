@@ -496,10 +496,10 @@ func createAutomaticServer(
 		Type:  "PRIVATE KEY",
 		Bytes: keyDER,
 	})
-	bundle := make([]byte, 0, len(certificatePEM)+len(caPEM)+len(keyPEM))
-	bundle = append(bundle, certificatePEM...)
-	bundle = append(bundle, caPEM...)
-	bundle = append(bundle, keyPEM...)
+	var bundle bytes.Buffer
+	bundle.Write(certificatePEM)
+	bundle.Write(caPEM)
+	bundle.Write(keyPEM)
 	return certificateMaterial{
 		certificate: tls.Certificate{
 			Certificate: [][]byte{
@@ -511,7 +511,7 @@ func createAutomaticServer(
 		},
 		chain:     []*x509.Certificate{certificate, ca.certificate},
 		key:       key,
-		bundlePEM: bundle,
+		bundlePEM: bundle.Bytes(),
 	}, nil
 }
 

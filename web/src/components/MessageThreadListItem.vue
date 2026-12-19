@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCommunicationLabels } from './workspace/communicationLabels'
 import type { MessageThread } from '../api/types'
 import type { LineTagLine } from '../utils/lineIdentity'
 import { formatRelativeDate } from '../utils/format'
@@ -11,9 +12,11 @@ import { Star } from '@lucide/vue'
 import { computed } from 'vue'
 import { analyzeSms } from '../utils/smsInsight'
 
+const copy = useCommunicationLabels()
 const props = withDefaults(
   defineProps<{
     thread: MessageThread
+    hasDraft?: boolean
     name: string
     peer: string
     avatar?: string
@@ -72,13 +75,15 @@ const insight = computed(() => analyzeSms(props.thread.last_content || ''))
       />
     </ListItemAvatarStatus>
     <span class="list-item__content">
-      <strong>{{ name }}</strong>
-      <span v-if="insight.category !== 'normal'" class="homesim-sms-category" :title="t('homesim.localAnalysis')">
-        {{ t(`homesim.category.${insight.category}`) }}
+      <span class="thread-label">
+        <strong>{{ name }}</strong>
+        <span v-if="insight.category !== 'normal'" class="homesim-sms-category" :title="t('homesim.localAnalysis')">
+          {{ t('homesim.category.' + insight.category) }}
+        </span>
       </span>
       <span class="message-thread-meta">
         <LineTag :line="line" :fallback="lineFallback" />
-        <small>{{ thread.last_content || peer }}</small>
+        <small><b v-if="hasDraft" class="draft-flag">{{ copy.draft }} · </b>{{ thread.last_content || peer }}</small>
       </span>
     </span>
     <ListItemStatusRail
@@ -123,6 +128,10 @@ const insight = computed(() => analyzeSms(props.thread.last_content || ''))
 </template>
 
 <style scoped>
+.thread-label { display: flex; gap: 7px; align-items: center; min-width: 0; }
+.thread-label strong { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.thread-label .homesim-sms-category { flex: 0 0 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .message-thread-meta {
   display: flex;
   width: 100%;
@@ -159,4 +168,8 @@ const insight = computed(() => analyzeSms(props.thread.last_content || ''))
 .message-thread-favorite-mark {
   flex: 0 0 auto;
 }
+</style>
+
+<style scoped>
+.draft-flag { color: var(--accent-strong); }
 </style>

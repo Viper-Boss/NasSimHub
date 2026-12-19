@@ -95,8 +95,33 @@ func readRegular(p string) ([]byte, error) {
 	}
 	return os.ReadFile(p)
 }
-func writeAtomic(p string, b []byte, mode os.FileMode) error {
-	f, e := os.CreateTemp(filepath.Dir(p), ".system-admin-")
+func safeChildPath(baseDir, name string) (string, error) {
+	if name == "" || name == "." || name == ".." ||
+		strings.ContainsAny(name, `/\`+"\x00") ||
+		filepath.Base(name) != name {
+		return "", errors.New("invalid path component")
+	}
+	base := filepath.Clean(baseDir)
+	target := filepath.Clean(filepath.Join(base, name))
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("path escapes base directory")
+	}
+	return target, nil
+}
+
+func writeAtomic(dir, name string, b []byte, mode os.FileMode) error {
+	cleanDir := filepath.Clean(dir)
+	_, e := safeChildPath(cleanDir, name)
+	if e != nil {
+		return e
+	}
+	dirfd, e := unix.Open(cleanDir, unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDONLY, 0)
+	if e != nil {
+		return e
+	}
+	defer unix.Close(dirfd)
+	f, e := os.CreateTemp(cleanDir, ".system-admin-")
 	if e != nil {
 		return e
 	}
@@ -114,7 +139,7 @@ func writeAtomic(p string, b []byte, mode os.FileMode) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), p)
+	return unix.Renameat(dirfd, filepath.Base(f.Name()), dirfd, name)
 }
 func (m *Manager) accounts() ([]Account, error) {
 	passwd, e := readRegular(m.path("/etc/passwd"))
@@ -268,7 +293,7 @@ func (m *Manager) applySSH(ctx context.Context, v SSHSettings) error {
 	}
 	conf := filepath.Join(m.dir(), "sshd_config")
 	candidate := conf + ".candidate"
-	if e = writeAtomic(candidate, []byte(sshConfig(v, m.dir(), accounts)), 0600); e != nil {
+	if e = writeAtomic(m.dir(), "sshd_config.candidate", []byte(sshConfig(v, m.dir(), accounts)), 0600); e != nil {
 		return e
 	}
 	defer os.Remove(candidate)
@@ -293,12 +318,12 @@ func (m *Manager) applySSH(ctx context.Context, v SSHSettings) error {
 	}
 	if e == nil {
 		b, _ := json.Marshal(v)
-		e = writeAtomic(filepath.Join(m.dir(), "settings.json"), b, 0600)
+		e = writeAtomic(m.dir(), "settings.json", b, 0600)
 	}
 	if e != nil {
 		var configRestoreErr error
 		if existed {
-			configRestoreErr = writeAtomic(conf, previous, 0600)
+			configRestoreErr = writeAtomic(m.dir(), "sshd_config", previous, 0600)
 		} else {
 			configRestoreErr = os.Remove(conf)
 			if os.IsNotExist(configRestoreErr) {
@@ -355,7 +380,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (Status, error) {
 		if account != nil {
 			return Status{}, errors.New("account already exists")
 		}
-		if _, e := os.Lstat(m.path("/home/" + r.User)); !os.IsNotExist(e) {
+		_, pathErr := safeChildPath(m.path("/home"), r.User)
+		if pathErr != nil {
+			return Status{}, pathErr
+		}
+		homes, err := os.OpenRoot(m.path("/home"))
+		if err != nil {
+			return Status{}, err
+		}
+		defer homes.Close()
+		if _, e := homes.Lstat(r.User); !os.IsNotExist(e) {
 			return Status{}, errors.New("home directory already exists or cannot be checked")
 		}
 		// No shell, inherited environment or caller-selected home/UID.
@@ -389,13 +423,23 @@ func (m *Manager) Execute(ctx context.Context, r Request) (Status, error) {
 		case "delete":
 			_, e = m.exec(ctx, "", "/usr/sbin/userdel", r.User)
 			if e == nil {
-				e = os.Remove(filepath.Join(m.dir(), "keys", r.User))
-				if os.IsNotExist(e) {
-					e = nil
+				_, pathErr := safeChildPath(filepath.Join(m.dir(), "keys"), r.User)
+				if pathErr != nil {
+					e = pathErr
+				} else {
+					keys, err := os.OpenRoot(filepath.Join(m.dir(), "keys"))
+					if err != nil {
+						return Status{}, err
+					}
+					defer keys.Close()
+					e = keys.Remove(r.User)
+					if os.IsNotExist(e) {
+						e = nil
+					}
 				}
 			}
 		case "keys":
-			e = writeAtomic(filepath.Join(m.dir(), "keys", r.User), []byte(strings.Join(r.Keys, "\n")+"\n"), 0644)
+			e = writeAtomic(filepath.Join(m.dir(), "keys"), r.User, []byte(strings.Join(r.Keys, "\n")+"\n"), 0644)
 		}
 		if e != nil {
 			return Status{}, e
@@ -423,14 +467,16 @@ func Serve() error {
 	if e != nil {
 		return e
 	}
-	uid, e := strconv.Atoi(account.Uid)
+	uid64, e := strconv.ParseUint(account.Uid, 10, 32)
 	if e != nil {
 		return e
 	}
-	gid, e := strconv.Atoi(account.Gid)
+	expectedUID := uint32(uid64)
+	gid64, e := strconv.ParseUint(account.Gid, 10, 31)
 	if e != nil {
 		return e
 	}
+	gid := int(gid64)
 	// RuntimeDirectory is supplied by the root-owned systemd service.
 	dir := filepath.Dir(Socket)
 	info, e := os.Lstat(dir)
@@ -470,7 +516,7 @@ func Serve() error {
 			if e == nil {
 				_ = raw.Control(func(fd uintptr) {
 					cred, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-					allowed = e == nil && cred.Uid == uint32(uid)
+					allowed = e == nil && cred.Uid == expectedUID
 				})
 			}
 		}

@@ -7,6 +7,8 @@ import {
   type BluetoothBinding, type BluetoothCandidate
 } from '../../api/rustSimHubBluetooth'
 import { ApiError } from '../../api/types'
+import { fixtureMode } from '../../api/client'
+import { rustSimHubPairing } from '../../i18n/rustSimHubPairing'
 import { rustSimHubBluetoothMessages } from '../../i18n/rustSimHubBluetoothMessages'
 import { bootstrapResource, devicesResource, displayModuleLines, lineKey } from '../../state/workspace'
 import SelectControl from '../SelectControl.vue'
@@ -14,6 +16,7 @@ import SettingsSection from './SettingsSection.vue'
 
 const { locale } = useI18n()
 const copy = computed(() => rustSimHubBluetoothMessages(locale.value))
+const pairingCopy = computed(() => rustSimHubPairing(locale.value))
 const available = ref<boolean | null>(null)
 const enabled = ref(false)
 const modeUnconfirmed = ref(false)
@@ -45,14 +48,14 @@ const lineOptions = computed(() => [
   }))
 ])
 const canPair = computed(() =>
-  enabled.value && !modeUnconfirmed.value && !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
+  available.value && enabled.value && !modeUnconfirmed.value && !running.value && !uncertain.value && !!selection.value && /^[0-9]{6}$/.test(code.value) &&
   lineOptions.value.some(option => option.value === selectedLine.value && !option.disabled)
 )
 
 watch([peer, line], () => { code.value = '' }, { flush: 'sync' })
 
 function start(kind: NonNullable<typeof running.value>): AbortController | undefined {
-  if (active) return
+  if (active || fixtureMode) return
   active = new AbortController()
   running.value = kind
   notice.value = ''
@@ -76,12 +79,20 @@ async function load(): Promise<void> {
     enabled.value = settings.enabled
     modeUnconfirmed.value = false
     bindings.value = settings.bindings
+    peer.value = ''
+    line.value = deviceOnlyLine
+    code.value = ''
+    candidates.value = []
+    scanned.value = false
     if (uncertain.value) {
       notice.value = copy.value.refreshed
       uncertain.value = false
     }
   } catch {
-    if (!operation.signal.aborted) error.value = copy.value.readFailed
+    if (!operation.signal.aborted) {
+      modeUnconfirmed.value = true
+      error.value = copy.value.readFailed
+    }
   } finally {
     finish(operation)
   }
@@ -211,14 +222,15 @@ onBeforeUnmount(() => {
         <button v-if="available && enabled" class="primary-button" type="button" :disabled="!!running || modeUnconfirmed" @click="scan">
           {{ copy.scan }}
         </button>
-        <button class="text-button" type="button" :disabled="!!running" @click="load">
+        <button class="text-button" type="button" :disabled="fixtureMode || !!running" @click="load">
           {{ copy.refresh }}
         </button>
         <span v-if="running" role="status" class="bluetooth-actions">
           <LoaderCircle class="spin" :size="16" aria-hidden="true" />{{ copy.working }}
         </span>
       </div>
-      <p v-if="available === false">{{ copy.unavailable }}</p>
+      <p v-if="fixtureMode">{{ pairingCopy.demo }}</p>
+      <p v-else-if="available === false">{{ copy.unavailable }}</p>
       <p v-else-if="available && !enabled">{{ copy.disabled }}</p>
       <p v-if="error" role="alert" class="field-error">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
@@ -248,6 +260,7 @@ onBeforeUnmount(() => {
               <input v-model="code" inputmode="numeric" type="text" maxlength="6" autocomplete="off"
                 spellcheck="false" :disabled="!!running || uncertain" />
             </label>
+            <p class="bluetooth-warning">{{ pairingCopy.bluetoothWrite }}</p>
             <button class="primary-button" type="submit" :disabled="!canPair">{{ existing ? copy.rebind : copy.confirm }}</button>
           </template>
         </form>
@@ -272,6 +285,7 @@ onBeforeUnmount(() => {
 .bluetooth-panel p, .bluetooth-bindings h4 { margin: 0; }
 .bluetooth-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; }
 .bluetooth-pair { justify-items: start; }
+.bluetooth-warning { color: var(--muted); font-size: .82rem; }
 .bluetooth-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 0.75rem; width: 100%; margin: 0; }
 .bluetooth-details dd, .bluetooth-bindings ul { margin: 0; }
 .bluetooth-details dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

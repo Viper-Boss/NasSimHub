@@ -83,11 +83,12 @@ export function modemInterface(
 }
 
 async function poll(): Promise<void> {
-  if (pollInFlight) return
+  if (pollInFlight || document.hidden) return
   pollInFlight = true
   try {
     const snapshot = await getSystemMetrics()
     if (!snapshot.available) {
+      previous = null
       systemMetricsState.available = false
       systemMetricsState.error = snapshot.error || ''
       pollInFlight = false
@@ -105,7 +106,7 @@ async function poll(): Promise<void> {
       if (
         previousIface &&
         previousIface.name === iface.name &&
-        seconds > 0 &&
+        seconds > 0 && seconds <= POLL_MS * 3 / 1000 &&
         iface.rx_bytes >= previousIface.rx_bytes
       ) {
         rxRate = (iface.rx_bytes - previousIface.rx_bytes) / seconds
@@ -133,6 +134,7 @@ async function poll(): Promise<void> {
     ].slice(-HISTORY)
     persistHistory(systemMetricsState.history)
   } catch (error) {
+    previous = null
     systemMetricsState.available = false
     systemMetricsState.error = error instanceof Error ? error.message : String(error)
   }
@@ -141,11 +143,14 @@ async function poll(): Promise<void> {
 
 function start(): void {
   if (timer) return
+  document.addEventListener('visibilitychange', poll)
   void poll()
   timer = setInterval(() => { void poll() }, POLL_MS)
 }
 
 function stop(): void {
+  document.removeEventListener('visibilitychange', poll)
+  previous = null
   if (timer) {
     clearInterval(timer)
     timer = undefined

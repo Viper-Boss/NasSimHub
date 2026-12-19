@@ -1,0 +1,124 @@
+import { reactive, ref } from 'vue'
+import { sessionState } from './session'
+
+type Sample = { rx:number|null; tx:number|null; lost:number; level:number|null; delay:number|null; jitter:number|null; codec:string; path:string }
+export type Report = { at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; issue:string; interruptions:number }
+function blank():Sample { return { rx:null, tx:null, lost:0, level:null, delay:null, jitter:null, codec:'', path:'' } }
+const ms=(v?:number)=>Number.isFinite(v)?Math.round(v!*1000):null
+export function decodeStats(stats:RTCStatsReport):Sample {
+  const s=blank()
+  let pair='', chosen='', codec=''
+  stats.forEach(r=>{
+    if (r.type==='transport' && r.selectedCandidatePairId) pair=r.selectedCandidatePairId
+    if (r.type==='candidate-pair' && r.nominated && r.state==='succeeded') chosen=r.id
+    if ((r.kind??r.mediaType)!=='audio') return
+    if(r.type==='inbound-rtp'){
+      s.rx=r.packetsReceived??null
+      s.lost=Math.max(0,r.packetsLost??0)
+      s.jitter=ms(r.jitter)
+      s.level=Number.isFinite(r.audioLevel)?Math.min(100,Math.round(100*r.audioLevel)):null
+      codec=r.codecId||codec
+    }
+    if(r.type==='outbound-rtp'){s.tx=r.packetsSent??null;codec=codec||r.codecId}
+    if(r.type==='remote-inbound-rtp') s.delay=ms(r.roundTripTime)
+  })
+  const link=stats.get(pair||chosen)
+  if(link){
+    const local=stats.get(link.localCandidateId)?.candidateType,remote=stats.get(link.remoteCandidateId)?.candidateType
+    s.path=local==='relay'||remote==='relay'?'TURN 中继':local&&remote?'点对点直连':''
+    s.delay=ms(link.currentRoundTripTime)??s.delay
+  }
+  const c=stats.get(codec)
+  if(c?.mimeType)s.codec=String(c.mimeType).split('/').pop()!.toUpperCase()+(c.clockRate?' · '+c.clockRate/1000+' kHz':'')
+  return s
+}
+export const quality=reactive({ ...blank(),active:false,muted:false,recording:false,blocked:false,issue:'',seconds:0,loss:null as number|null,up:[] as number[],down:[] as number[],interruptions:0 })
+export const reports=ref<Report[]>([])
+let owner=''
+function key(){return 'nsh.quality.v1.'+sessionState.userID}
+export function loadReports(){
+  owner=key()
+  try{const data=JSON.parse(sessionStorage.getItem(owner)??'[]');reports.value=Array.isArray(data)?data.filter(x=>x&&Number.isFinite(x.at)).slice(0,20):[]}catch{reports.value=[]}
+}
+export function clearReports(){reports.value=[];try{sessionStorage.removeItem(key())}catch{/* ephemeral */}}
+type AudioState={muted:boolean;inputLevel:number;inputRunning:boolean;playbackBlocked:boolean}
+export function diagnose(s:Sample,m:AudioState,noRx:number,noTx:number,loss:number|null){
+  if(m.playbackBlocked)return '浏览器暂停了声音，请点恢复播放'
+  if(!m.muted&&!m.inputRunning)return '麦克风音轨未运行，请检查输入设备'
+  if(noRx>=4&&noTx>=4&&!m.muted)return '双向媒体停滞，请检查网络'
+  if(noRx>=4)return '下行连续无新音频包，请检查远端或链路'
+  if(noTx>=4&&!m.muted&&m.inputLevel>1)return '有输入但上行无新包，请检查发送链路'
+  if((loss??0)>3||(s.jitter??0)>40||(s.delay??0)>300)return '链路波动，建议检查网络'
+  return ''
+}
+export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioState,remote:()=>[AudioContext|undefined,MediaStream|undefined]){
+  loadReports()
+  const user=owner, started=Date.now()
+  let stopped=false,busy=false,old:Sample|undefined,last:RTCPeerConnection|undefined
+  let noRx=0,noTx=0,received=0,lost=0,worst='',delay=0,n=0,maxJitter:number|null=null
+  Object.assign(quality,blank(),{active:true,muted:m.muted,recording:m.inputRunning,blocked:m.playbackBlocked,issue:'',up:[],down:[],loss:null,seconds:0,interruptions:0})
+  async function sample(){
+    const pc=getPeer()
+    if(stopped||busy||!pc||pc.connectionState!=='connected')return
+    busy=true
+    try{
+      const current=decodeStats(await pc.getStats())
+      if(stopped||pc!==getPeer())return
+      if(pc!==last){if(last)quality.interruptions++;last=pc;old=undefined;noTx=noRx=0}
+      if(current.delay!==null){delay+=current.delay;n++}
+      if(current.jitter!==null)maxJitter=Math.max(maxJitter??0,current.jitter)
+      const rx=current.rx,tx=current.tx
+      noRx=rx!==null&&rx===old?.rx?noRx+1:0
+      noTx=tx!==null&&tx===old?.tx?noTx+1:0
+      const reset=!old||rx===null||old.rx===null||rx<old.rx
+      const r=rx===null?0:Math.max(0,rx-(reset?0:old?.rx??0))
+      const l=rx===null?0:Math.max(0,current.lost-(reset?0:old?.lost??0))
+      received+=r;lost+=l
+      const issue=diagnose(current,m,noRx,noTx,r+l?100*l/(r+l):null)
+      if(issue)worst=issue
+      Object.assign(quality,current,{loss:received+lost?100*lost/(received+lost):null,issue})
+      old=current
+    }catch{if(!stopped)quality.issue='浏览器暂未提供媒体统计'}finally{busy=false}
+  }
+  void sample()
+  const timer=setInterval(sample,1000)
+  let source:MediaStreamAudioSourceNode|undefined,meter:AnalyserNode|undefined
+  const wave=new Float32Array(512)
+  const levels=setInterval(()=>{
+    const [context,stream]=remote()
+    if(source&&(source.context!==context||source.mediaStream!==stream)){
+      source.disconnect();source=undefined;meter=undefined
+    }
+    if(context&&stream&&context.state==='running'&&!source&&stream.getAudioTracks().length){
+      try{
+        // Measure the existing receive stream without opening a second playback path.
+        source=context.createMediaStreamSource(stream)
+        meter=context.createAnalyser();meter.fftSize=wave.length
+        source.connect(meter)
+      }catch{source?.disconnect();meter=undefined;source=undefined}
+    }
+    if(meter&&context?.state==='running'){
+      meter.getFloatTimeDomainData(wave)
+      let peak=0
+      for(const x of wave)peak=Math.max(peak,Math.abs(x))
+      quality.level=Math.min(100,Math.round(peak*100))
+    }
+    quality.muted=m.muted
+    quality.recording=m.inputRunning
+    quality.blocked=m.playbackBlocked
+    quality.seconds=Math.floor((Date.now()-started)/1000)
+    for(const [points,v] of [[quality.up,m.muted?0:m.inputLevel],[quality.down,quality.level??0]] as const){
+      points.push(v); if(points.length>50)points.shift()
+    }
+  },160)
+  return ()=>{
+    if(stopped)return
+    stopped=true;source?.disconnect();clearInterval(timer);clearInterval(levels)
+    quality.active=false
+    if(user!==key()||!old)return
+    const {codec,path,loss,interruptions}=quality
+    const report={codec,path,loss,interruptions,seconds:Math.round((Date.now()-started)/1000),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:worst}
+    reports.value=[report,...reports.value].slice(0,20)
+    try{sessionStorage.setItem(user,JSON.stringify(reports.value))}catch{/* session storage optional */}
+  }
+}

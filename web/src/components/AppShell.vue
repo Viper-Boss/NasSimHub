@@ -1,22 +1,37 @@
 <script setup lang="ts">
+import { hubLayout,loadHubLayout,setPrivacy } from '../state/hubLayout'
+import { EyeOff } from '@lucide/vue'
+import { centerLabel,privateText } from '../i18n/hubEntry'
 import { listenForHiddenCommands } from '../state/hiddenCommands'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, provide, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
+  PanelsTopLeft,
   AudioLines,
+  Send,
+  Bluetooth,
+  KeyRound,
+  Wifi,
+  RadioTower,
+  Network,
+  Waypoints,
+  Globe,
+  Shield,
+  Smartphone,
+  Link2,
+  Server,
+  Activity,
   ArrowLeft,
   BellOff,
   BellRing,
   ChartNoAxesCombined,
+  Cpu,
   House,
   Menu,
   MessageSquareText,
   Phone,
   PhoneCall,
-  Forward,
-  Server,
-  UserRound,
   Settings,
   TestTube2,
   UsersRound,
@@ -24,6 +39,10 @@ import {
   HeartHandshake,
   MessageCircleHeart
 } from '@lucide/vue'
+import { communicationParent, communicationParents, deviceSections, networkSections, routeSection, workspacePath, settingsParentRoute, visibleSettingsSectionIDs } from './settings/settingsNavigation'
+import { nknUnlockState } from '../state/nknUnlock'
+import { dhtUnlockState } from '../state/dhtUnlock'
+import { advancedNetworkVisible } from '../state/advancedNetwork'
 import { fixtureMode } from '../api/client'
 import {
   callState,
@@ -57,7 +76,6 @@ import {
   shutdownRuntimeEvents
 } from '../state/runtimeEvents'
 import { sessionState } from '../state/session'
-import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
 import {
   initializeApplicationVersionChecks
 } from '../state/staleAssetRecovery'
@@ -65,6 +83,8 @@ import { openDialer, showCallSurface, uiState } from '../state/ui'
 import {
   bootstrapResource,
   contactsResource,
+  threadsResource,
+  callsResource,
   loadBootstrap,
   loadContacts
 } from '../state/workspace'
@@ -84,10 +104,12 @@ import PopoverTransition from './PopoverTransition.vue'
 const RuntimeStatusCard = defineAsyncComponent(() => import('./RuntimeStatusCard.vue'))
 import { profileAvatarState } from '../state/profileAvatar'
 
+import type { NKNNetworkStatus } from '../api/client'
+provide('hubNetwork', ref<NKNNetworkStatus | null>(null))
+
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
-const simNodesTitle = computed(() => simNodeInventoryCopy(String(locale.value)).title)
 const permanentDialer = ref(false)
 const nonModalDialer = ref(false)
 const mobileMoreOpen = ref(false)
@@ -211,63 +233,98 @@ let nonModalDialerMediaQuery: MediaQueryList | undefined
 let mountGeneration = 0
 let stopApplicationVersionChecks: (() => void) | undefined
 let stopForegroundCommunicationRefresh: (() => void) | undefined
+const communicationNav = computed(() => [
+  { name: 'messages', label: t('shell.messages'), icon: MessageSquareText, to: { name: 'messages', params: { threadRef: '' } } },
+  { name: 'calls', label: t('shell.calls'), icon: Phone, to: { name: 'calls' } },
+  { name: 'recordings', label: t('shell.recordings'), icon: AudioLines, to: { name: 'recordings' } },
+  { name: 'contacts', label: t('shell.contacts'), icon: UsersRound, to: { name: 'contacts', params: { contactId: '' } } },
+  ...(sessionState.role === 'admin'
+    ? [{ name: 'nmobile', label: t('homesim.nmobile.title'), icon: MessageCircleHeart, to: { name: 'nmobile' } }]
+    : [])
+])
+const unread = computed(() => threadsResource.data.reduce((n, item) => n + Math.max(item.marked_unread ? 1 : 0, item.unread_count), 0))
+const missed = computed(() => callsResource.data.filter(item => item.missed && !item.read).length)
+const counts = computed<Record<string, number>>(() => ({ messages: unread.value, calls: missed.value }))
 const primaryNav = computed(() => [
   { name: 'dashboard', label: t('shell.home'), icon: House },
-  { name: 'contacts', label: t('shell.contacts'), icon: UsersRound },
-  { name: 'messages', label: t('shell.messages'), icon: MessageSquareText },
-  { name: 'calls', label: t('shell.calls'), icon: Phone },
-  { name: 'recordings', label: t('shell.recordings'), icon: AudioLines },
-  { name: 'traffic', label: t('shell.traffic'), icon: ChartNoAxesCombined }
+  { name: 'messages', label: t('workspaceRedesign.communication'), icon: MessageSquareText, params: { threadRef: '' } },
+  { name: 'settings', label: t('settings.devices'), icon: Cpu, params: { section: 'devices' } },
+  { name: 'traffic', label: t('workspaceRedesign.network'), icon: ChartNoAxesCombined }
 ])
-const mobileSettingsNavItem = computed(() => ({
-  name: 'settings',
-  label: t('shell.settings'),
-  icon: Settings,
-  to: { name: 'settings' }
+const currentSection = computed(() => (route.name === 'settings' || route.name === 'device-home') ? routeSection(route) : '')
+const visibleSections = computed(() => visibleSettingsSectionIDs({
+  isAdmin: sessionState.role === 'admin', canPairIOS: sessionState.iosPairingEnabled,
+  advancedNetwork: advancedNetworkVisible.value, nknUnlocked: nknUnlockState.unlocked, dhtUnlocked: dhtUnlockState.unlocked
 }))
-const mobileNavBeforeDial = computed(() =>
-  primaryNav.value
-    .filter(item => ['dashboard', 'contacts', 'messages'].includes(item.name))
-    .map(item => ({ ...item, to: { name: item.name } }))
-)
-const mobileNavAfterDial = computed(() =>
-  [
-    ...primaryNav.value
-      .filter(item => ['calls', 'recordings'].includes(item.name))
-      .map(item => ({ ...item, to: { name: item.name } })),
-    mobileSettingsNavItem.value
+const communicationPage = computed(() => communicationParent(currentSection.value, route.query.from) || route.name)
+const inCommunication = computed(() => communicationNav.value.some(item => item.name === communicationPage.value))
+const inDevices = computed(() => deviceSections.some(id => id === currentSection.value && visibleSections.value.includes(id)))
+const inNetwork = computed(() => route.name === 'traffic' || networkSections.some(id => id === currentSection.value && visibleSections.value.includes(id)))
+const inSettings = computed(() => route.name === 'settings' && !inDevices.value && !inNetwork.value && !inCommunication.value)
+const sectionIcons: Record<string, typeof Cpu> = {
+  devices: Cpu, f50: Wifi, pairing: KeyRound, airsim: Smartphone, 'node-pairing': RadioTower,
+  'rustsimhub-bluetooth': Bluetooth, diagnostics: Activity, 'net-switches': Waypoints,
+  connectivity: Link2, wireguard: Shield, 'nkn-node': Server, 'nkn-network': Globe, dht: Network
+}
+const sectionNav = computed(() => {
+  if (inCommunication.value) {
+    const page = communicationPage.value
+    const tools = (Object.keys(communicationParents) as (keyof typeof communicationParents)[])
+      .filter(id => visibleSections.value.includes(id) && communicationParent(id, page) === page)
+      .map(id => ({
+        name: 'tool-' + id, label: sectionLabels.value[id], icon: id === 'forwarding' ? BellRing : Settings,
+        to: { path: workspacePath(id)!, query: page === 'recordings' ? { from: 'recordings' } : {} }
+      }))
+    return [...communicationNav.value, ...tools]
+  }
+  const sections = inDevices.value ? deviceSections : inNetwork.value ? networkSections : []
+  const tabs = sections.filter(id => visibleSections.value.includes(id)).map(id => ({
+    name: id, label: id === 'devices' ? t('workspaceRedesign.localDevices') : sectionLabels.value[id],
+    icon: sectionIcons[id] ?? Cpu, to: { path: workspacePath(id)! }
+  }))
+  if (inNetwork.value) return [
+    { name: 'traffic', label: t('shell.traffic'), icon: ChartNoAxesCombined, to: { name: 'traffic' } }, ...tabs
   ]
-)
+  return tabs
+})
+watch(()=>sessionState.userID,id=>loadHubLayout(id),{immediate:true})
+const privateCopy=computed(()=>privateText(locale.value))
+function privacyKey(e: KeyboardEvent){
+  if(e.ctrlKey&&e.shiftKey&&e.code==='KeyL'){e.preventDefault();setPrivacy(!hubLayout.privacy)}
+}
+onMounted(()=>window.addEventListener('keydown',privacyKey))
+onBeforeUnmount(()=>{ window.removeEventListener('keydown',privacyKey);setPrivacy(false) })
+const centerName = computed(() => String(locale.value).startsWith('zh') ? centerLabel : 'Control center')
 const mobileSecondaryNav = computed(() => [
-  ...primaryNav.value
-    .filter(item => ['contacts', 'recordings'].includes(item.name))
-    .map(item => ({ ...item, to: { name: item.name } })),
-  mobileSettingsNavItem.value
+  { name: 'center', label: centerName.value, icon: PanelsTopLeft, to: { name: 'center' } },
+  { name: 'settings', label: t('shell.settings'), icon: Settings, to: { name: 'settings', params: { section: '' } } },
+  { name: 'sponsor', label: t('homesim.sponsor.title'), icon: HeartHandshake, to: { name: 'sponsor' } }
 ])
-const mobileMoreCurrent = computed(() =>
-  ['contacts', 'recordings', 'traffic', 'settings'].includes(String(route.name))
-)
-const mobileSettingsSection = computed(() => {
-  if (route.name !== 'settings') return ''
-  const section = String(route.params.section || '')
-  const labels: Record<string, string> = {
+const sectionLabels = computed<Record<string, string>>(() => ({
     preferences: t('settings.system'),
     security: t('settings.account'),
     users: t('settings.users'),
     contacts: t('settings.contactsSync'),
     audio: t('settings.audio'),
     pairing: t('settings.iosApp'),
+    'node-pairing': t('homesim.navigation.nodePairing'),
     devices: t('settings.devices'),
-    telegram: t('settings.telegram'),
-            bark: t('settings.bark'),
-            f50: t('settings.f50'),
-            'net-switches': t('settings.netSwitches'),
+    forwarding: t('homesim.navigation.forwarding'),
+    'call-services': t('settings.callServices'),
+    'call-integrations': t('homesim.navigation.callIntegrations'),
+    airsim: t('settings.airsim'),
+    'rustsimhub-bluetooth': t('homesim.navigation.bluetooth'),
+    'net-switches': t('settings.netSwitches'),
+    'nkn-node': t('settings.nknNode'),
+    'nkn-network': t('settings.nknNetwork'),
+    wireguard: 'WireGuard',
+    dht: 'DHT',
+    f50: t('settings.f50'),
     connectivity: t('settings.tls'),
     diagnostics: t('settings.diagnostics'),
     about: t('settings.about')
-  }
-  return labels[section] || ''
-})
+}))
+const mobileSettingsSection = computed(() => sectionLabels.value[currentSection.value] || '')
 const mobileOverviewFromSettings = computed(
   () => route.name === 'dashboard' && route.query.from === 'settings'
 )
@@ -280,16 +337,9 @@ const settingsUserDetailOpen = computed(
     route.params.section === 'users' &&
     (typeof route.query.user === 'string' || route.query.newUser === '1')
 )
-const settingsTelegramDetailOpen = computed(
-  () =>
-    route.name === 'settings' &&
-    route.params.section === 'telegram' &&
-    (typeof route.query.bot === 'string' || route.query.newBot === '1')
-)
 const settingsDeviceDetailOpen = computed(
   () =>
-    route.name === 'settings' &&
-    route.params.section === 'devices' &&
+    currentSection.value === 'devices' &&
     typeof route.query.device === 'string'
 )
 const mobileCommunicationDetailOpen = computed(() => {
@@ -297,10 +347,10 @@ const mobileCommunicationDetailOpen = computed(() => {
     case 'dashboard':
       return typeof route.query.item === 'string'
     case 'contacts':
-      return typeof route.params.contactId === 'string'
+      return Boolean(route.params.contactId)
     case 'messages':
       return (
-        typeof route.params.threadRef === 'string' ||
+        Boolean(route.params.threadRef) ||
         Object.prototype.hasOwnProperty.call(route.query, 'compose')
       )
     case 'calls':
@@ -312,14 +362,24 @@ const mobileCommunicationDetailOpen = computed(() => {
 })
 const mobileShellBackVisible = computed(
   () =>
-    Boolean(mobileSettingsSection.value) ||
+    (Boolean(mobileSettingsSection.value) && (!inDevices.value || currentSection.value !== 'devices' || route.query.from === 'settings' || settingsDeviceDetailOpen.value)) ||
     mobileOverviewFromSettings.value ||
     mobileTrafficFromSettings.value ||
     mobileCommunicationDetailOpen.value
 )
-const mobileDrilldownControlsHidden = computed(() => mobileShellBackVisible.value)
+const mobileDrilldownControlsHidden = computed(() =>
+  mobileShellBackVisible.value && (!(inDevices.value || inNetwork.value || inCommunication.value) || settingsDeviceDetailOpen.value)
+)
 const mobileBackTitle = computed(() => {
   if (settingsUserDetailOpen.value) return t('users.backToUsers')
+  if (currentSection.value) {
+    const parent = settingsParentRoute(currentSection.value, route.query.from)
+    const label = settingsDeviceDetailOpen.value ? t('settings.devices') :
+      parent.name === 'traffic' ? t('workspaceRedesign.network') :
+      communicationParent(currentSection.value, route.query.from) ? t('shell.' + parent.name) :
+      sectionLabels.value[parent.params?.section || ''] || t('settings.title')
+    return t('homesim.navigation.back', { page: label })
+  }
   if (mobileOverviewFromSettings.value || mobileTrafficFromSettings.value) {
     return t('settings.back')
   }
@@ -339,20 +399,26 @@ const mobileBackTitle = computed(() => {
   }
 })
 const mobilePageTitle = computed(() => {
-  if (route.name === 'dashboard') return t('dashboard.mobileOverview')
-  if (route.name === 'settings') return mobileSettingsSection.value || t('shell.settings')
-  if (route.name === 'sim-nodes') return simNodesTitle.value
-  if (route.name === 'nmobile') return t('homesim.nmobile.title')
+  if (route.name === 'center') return centerName.value
+  if (route.name === 'dashboard') return route.query.item ? t('dashboard.activity') : t('homesim.brand')
+  if (route.name === 'settings' || route.name === 'device-home') return mobileSettingsSection.value || t('shell.settings')
+  if (inCommunication.value) return communicationNav.value.find(item => item.name === route.name)?.label || t('workspaceRedesign.communication')
   if (route.name === 'sponsor') return t('homesim.sponsor.title')
   return primaryNav.value.find(item => item.name === route.name)?.label || ''
 })
 
-function mobileNavItemCurrent(name: string): boolean {
-  return (
-    route.name === name ||
-    (name === 'settings' && route.name === 'traffic')
-  )
+function primaryNavItemCurrent(name: string): boolean {
+  if (name === 'messages') return inCommunication.value
+  if (name === 'traffic') return inNetwork.value
+  if (name === 'settings') return inDevices.value
+  return route.name === name
 }
+
+watch(() => route.fullPath, async () => {
+  runtimeCardOpen.value = false
+  await nextTick()
+  document.querySelector('.route-stage > .workspace-section-nav .is-current')?.scrollIntoView({ block:'nearest', inline:'nearest' })
+}, { immediate: true })
 
 function toggleMobileMore(): void {
   if (mobileMoreOpen.value) {
@@ -413,18 +479,15 @@ function handleMobileBack(): void {
     })
     return
   }
-  if (settingsTelegramDetailOpen.value) {
-    void router.push({
-      name: 'settings',
-      params: { section: 'telegram' }
-    })
-    return
-  }
   if (settingsDeviceDetailOpen.value) {
     void router.push({
       name: 'settings',
-      params: { section: 'devices' }
+      params: { section: 'devices' }, query: route.query.from === 'settings' ? { from: 'settings' } : {}
     })
+    return
+  }
+  if (currentSection.value) {
+    void router.push(settingsParentRoute(currentSection.value, route.query.from))
     return
   }
   if (mobileOverviewFromSettings.value || mobileTrafficFromSettings.value) {
@@ -435,6 +498,10 @@ function handleMobileBack(): void {
   const query = { ...route.query }
   switch (route.name) {
     case 'dashboard':
+      if (route.query.from === 'activity') {
+        void router.push({ name: 'dashboard', query: { item: 'activity' } })
+        return
+      }
       delete query.item
       void router.push({ name: 'dashboard', query })
       return
@@ -509,7 +576,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <aside class="rail" :aria-label="t('shell.primaryNavigation')">
+    <OverlayDialog :open="hubLayout.privacy" layer="critical" placement="center" :close-on-backdrop="false" :close-on-escape="false" :label="privateCopy[0]" surface-class="privacy-surface">
+      <div class="privacy-curtain">
+        <EyeOff :size="34"/><strong>{{ privateCopy[1] }}</strong><small>{{ privateCopy[2] }}</small>
+        <button type="button" class="secondary-button" @click="setPrivacy(false)">{{ privateCopy[3] }}</button>
+      </div>
+    </OverlayDialog>
+    <aside class="rail"  :aria-label="t('shell.primaryNavigation')">
       <div ref="runtimeCardRoot" class="brand-mark-wrap">
         <button
           class="brand-mark"
@@ -519,6 +592,13 @@ onBeforeUnmount(() => {
           :title="t('runtimeStatus.title')"
           @click.stop="toggleRuntimeCard"
         >
+          <span class="brand-mark__logo" aria-hidden="true">
+            <img src="/favicon.svg" width="36" height="36" alt="" />
+          </span>
+          <span class="brand-mark__identity">
+            <strong class="brand-mark__name">{{ t('homesim.brand') }}</strong>
+            <small>NASSIMHUB</small>
+          </span>
           <span class="brand-mark__avatar">
             <BaseAvatar
               :name="profileContact?.display_name || sessionState.username"
@@ -527,51 +607,51 @@ onBeforeUnmount(() => {
               :palette-key="profileContact?.id || sessionState.userID"
             />
           </span>
-          <strong>{{ sessionState.username }}</strong>
         </button>
       </div>
 
-      <nav class="rail__primary">
-        <RouterLink
-          v-for="item in primaryNav"
-          :key="item.name"
-          class="rail-link"
-          :class="{ 'is-current': route.name === item.name }"
-          :to="{ name: item.name }"
-          :title="item.label"
-        >
-          <component :is="item.icon" :size="22" />
-          <span>{{ item.label }}</span>
+      <nav class="rail__primary" :aria-label="t('shell.primaryNavigation')">
+        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'dashboard' && !route.query.item }" to="/">
+          <House :size="19" /><span>{{ t('shell.home') }}</span>
+        </RouterLink>
+        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'dashboard' && route.query.item }" :to="{ name: 'dashboard', query: { item: 'activity' } }">
+          <Activity :size="19" /><span>{{ t('dashboard.activity') }}</span>
+        </RouterLink>
+        <div class="rail-category">{{ t('workspaceRedesign.communication') }}</div>
+        <RouterLink v-for="item in communicationNav" :key="item.name" class="rail-link"
+          :class="{ 'is-current': communicationPage === item.name && currentSection !== 'forwarding' }"
+          :to="item.to" :title="item.label">
+          <component :is="item.icon" :size="19" /><span>{{ item.label }}</span>
+          <span v-if="counts[item.name]" class="rail-count">{{ counts[item.name]! > 99 ? '99+' : counts[item.name] }}</span>
+        </RouterLink>
+        <RouterLink v-if="visibleSections.includes('forwarding')" class="rail-link" :class="{ 'is-current': currentSection === 'forwarding' }" to="/communication/forwarding">
+          <Send :size="19" /><span>{{ t('homesim.forwarder.title') }}</span>
+        </RouterLink>
+        <div class="rail-category">{{ t('workspaceRedesign.devicesAndServices') }}</div>
+        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'center' }" to="/center">
+          <PanelsTopLeft :size="19" /><span>{{ centerName }}</span>
+        </RouterLink>
+        <RouterLink class="rail-link" :class="{ 'is-current': inDevices }" to="/devices">
+          <Cpu :size="19" /><span>{{ t('settings.devices') }}</span>
+        </RouterLink>
+        <RouterLink class="rail-link" :class="{ 'is-current': inNetwork }" to="/traffic">
+          <ChartNoAxesCombined :size="19" /><span>{{ t('workspaceRedesign.network') }}</span>
         </RouterLink>
       </nav>
 
-      <nav class="rail__secondary">
-        <RouterLink v-if="sessionState.role === 'admin'" class="rail-link" :class="{ 'is-current': route.name === 'sim-nodes' }" :to="{ name: 'sim-nodes' }" :title="simNodesTitle">
-          <Server :size="22" /><span>{{ simNodesTitle }}</span>
-        </RouterLink>
-        <RouterLink v-if="sessionState.role === 'admin'" class="rail-link" :class="{ 'is-current': route.name === 'nmobile' }" :to="{ name: 'nmobile' }" :title="t('homesim.nmobile.title')">
-          <MessageCircleHeart :size="22" /><span>{{ t('homesim.nmobile.title') }}</span>
-        </RouterLink>
-        <RouterLink v-if="sessionState.role === 'admin'" class="rail-link" :class="{ 'is-current': route.name === 'settings' && route.params.section === 'sms-forward' }" :to="{ name: 'settings', params: { section: 'sms-forward' } }" :title="t('homesim.forward')">
-          <Forward :size="22" /><span>{{ t('homesim.forward') }}</span>
-        </RouterLink>
-        <RouterLink v-if="sessionState.role === 'admin'" class="rail-link" :class="{ 'is-current': route.name === 'settings' && ['devices', 'diagnostics', 'about'].includes(String(route.params.section)) }" :to="{ name: 'settings', params: { section: 'devices' } }" :title="t('homesim.system')">
-          <Server :size="22" /><span>{{ t('homesim.system') }}</span>
-        </RouterLink>
-        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'settings' && route.params.section === 'preferences' }" :to="{ name: 'settings', params: { section: 'preferences' } }" :title="t('homesim.profile')">
-          <UserRound :size="22" /><span>{{ t('homesim.profile') }}</span>
-        </RouterLink>
-        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'sponsor' }" :to="{ name: 'sponsor' }" :title="t('homesim.sponsor.title')">
-          <HeartHandshake :size="22" /><span>{{ t('homesim.sponsor.title') }}</span>
-        </RouterLink>
+      <button type="button" class="rail-link hub-private-button" :title="privateCopy[0]" @click="setPrivacy(true)"><EyeOff :size="18"/><span>{{ privateCopy[0] }}</span></button>
+      <nav class="rail__secondary"  :data-label="t('settings.system')">
         <RouterLink
           class="rail-link"
-          :class="{ 'is-current': route.name === 'settings' && !['devices', 'diagnostics', 'about', 'telegram', 'preferences'].includes(String(route.params.section)) }"
-          :to="{ name: 'settings' }"
+          :class="{ 'is-current': inSettings }"
+          :to="{ name: 'settings', params: { section: '' } }"
           :title="t('shell.settings')"
         >
           <Settings :size="22" />
           <span>{{ t('shell.settings') }}</span>
+        </RouterLink>
+        <RouterLink class="rail-link" :class="{ 'is-current': route.name === 'sponsor' }" :to="{ name: 'sponsor' }" :title="t('homesim.sponsor.title')">
+          <HeartHandshake :size="22" /><span>{{ t('homesim.sponsor.title') }}</span>
         </RouterLink>
       </nav>
     </aside>
@@ -605,7 +685,7 @@ onBeforeUnmount(() => {
     </PopoverTransition>
 
     <main class="shell-main">
-      <header class="shell-header">
+      <header class="shell-header" :class="{ 'has-fixture-badge': fixtureMode }">
         <button
           v-if="mobileShellBackVisible"
           class="icon-button mobile-shell-back"
@@ -624,15 +704,15 @@ onBeforeUnmount(() => {
           <LineStatusStrip />
         </div>
         <GlobalSearch />
+        <div
+          v-if="fixtureMode"
+          class="fixture-badge"
+          :title="t('shell.fixtureDataHint')"
+        >
+          <TestTube2 :size="15" />
+          {{ t('homesim.fixture') }}
+        </div>
         <div class="shell-header__right">
-          <div
-            v-if="fixtureMode"
-            class="fixture-badge"
-            :title="t('shell.fixtureDataHint')"
-          >
-            <TestTube2 :size="15" />
-            {{ t('homesim.fixture') }}
-          </div>
           <div
             class="shell-header__controls"
             :class="{ 'is-hidden-on-mobile': mobileDrilldownControlsHidden }"
@@ -669,6 +749,52 @@ onBeforeUnmount(() => {
               <PhoneCall :size="19" />
             </button>
           </div>
+          <button
+            class="icon-button mobile-nav__dial"
+            :class="{
+              'is-current': uiState.dialerOpen || activeCallPresent,
+              'is-ringing': minimizedIncomingCall,
+              'is-active-call': minimizedActiveCall
+            }"
+            type="button"
+            :title="mobileCallTitle"
+            :aria-label="mobileCallTitle"
+            :aria-pressed="uiState.dialerOpen || activeCallPresent"
+            @click="openMobileCall"
+          >
+            <span class="mobile-nav__dial-icon">
+              <span
+                v-if="minimizedIncomingCall"
+                class="mobile-nav__ring-wave mobile-nav__ring-wave--inner"
+                aria-hidden="true"
+              />
+              <span
+                v-if="minimizedIncomingCall"
+                class="mobile-nav__ring-wave mobile-nav__ring-wave--outer"
+                aria-hidden="true"
+              />
+              <PhoneCall :size="23" />
+              <span
+                v-if="occupiedLineCount > 0"
+                class="mobile-nav__call-count"
+                aria-hidden="true"
+              >
+                {{ occupiedLineCount }}
+              </span>
+            </span>
+          </button>
+          <button
+            class="icon-button mobile-nav__more"
+            :class="{ 'is-current': inSettings || route.name === 'sponsor' }"
+            type="button"
+            :title="t('common.more')"
+            :aria-label="t('common.more')"
+            aria-controls="mobile-more-menu"
+            :aria-expanded="mobileMoreOpen"
+            @click="toggleMobileMore"
+          >
+            <Menu :size="21" />
+          </button>
         </div>
       </header>
 
@@ -683,14 +809,28 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="route-stage">
-        <RouterView v-slot="{ Component }">
-          <Transition name="route-view">
-            <div :key="String(route.name || route.path)" class="route-view">
-              <component :is="Component" />
-            </div>
-          </Transition>
-        </RouterView>
+      <div class="route-stage" :class="{ 'route-stage--devices': inDevices, 'route-stage--network': inNetwork }">
+        <nav
+          v-if="sectionNav.length"
+          class="workspace-section-nav"
+          :class="{ 'is-hidden-on-mobile': mobileDrilldownControlsHidden,
+            'only-communication': inCommunication && !sectionNav.some(item => item.name.startsWith('tool-') && item.name !== 'tool-forwarding') }"
+          :aria-label="inCommunication ? t('workspaceRedesign.communication') : inNetwork ? t('workspaceRedesign.network') : t('settings.devices')"
+        >
+          <RouterLink v-for="item in sectionNav" :key="item.name" :to="item.to" :class="{ 'communication-tab': inCommunication && (!item.name.startsWith('tool-') || item.name === 'tool-forwarding'), 'is-current': (currentSection && inCommunication ? 'tool-' + currentSection : currentSection || route.name) === item.name }">
+            <component :is="item.icon" :size="17" />
+            <span>{{ item.label }}</span>
+          </RouterLink>
+        </nav>
+        <div class="workspace-route-content">
+          <RouterView v-slot="{ Component }">
+            <Transition name="route-view">
+              <div :key="String(route.name || route.path)" class="route-view">
+                <component :is="Component" />
+              </div>
+            </Transition>
+          </RouterView>
+        </div>
       </div>
     </main>
 
@@ -702,8 +842,15 @@ onBeforeUnmount(() => {
       @close="closeMobileMore"
     >
       <div id="mobile-more-menu" class="mobile-more-sheet">
+          <button type="button" class="secondary-button" @click="closeMobileMore();setPrivacy(true)"><EyeOff :size="18"/>{{ privateCopy[0] }}</button>
           <header class="mobile-more-sheet__header">
             <h2 id="mobile-more-title">{{ t('common.more') }}</h2>
+            <AppearanceToggle />
+            <button type="button" class="icon-button" :title="browserNotificationTitle" :aria-label="browserNotificationTitle"
+              :disabled="!browserNotificationState.secureContext || !browserNotificationState.supported || browserNotificationState.requesting || (browserNotificationState.permission === 'denied' && !browserNotificationState.preferenceEnabled)"
+              @click="toggleBrowserNotifications">
+              <BellRing v-if="browserNotificationState.active" :size="19" /><BellOff v-else :size="19" />
+            </button>
             <button
               class="icon-button"
               type="button"
@@ -715,10 +862,13 @@ onBeforeUnmount(() => {
             </button>
           </header>
           <nav class="mobile-more-links" :aria-label="t('common.more')">
+            <RouterLink v-if="visibleSections.includes('forwarding')" to="/communication/forwarding" @click="closeMobileMore">
+              <Send :size="21" /><span>{{ t('homesim.forwarder.title') }}</span>
+            </RouterLink>
             <RouterLink
               v-for="item in mobileSecondaryNav"
               :key="item.name"
-              :class="{ 'is-current': mobileNavItemCurrent(item.name) }"
+              :class="{ 'is-current': item.name === 'settings' ? inSettings : route.name === item.name }"
               :to="item.to"
               @click="closeMobileMore"
             >
@@ -731,81 +881,16 @@ onBeforeUnmount(() => {
 
     <nav class="mobile-nav" :aria-label="t('shell.mobileNavigation')">
       <RouterLink
-        v-for="item in mobileNavBeforeDial"
+        v-for="item in primaryNav"
         :key="item.name"
-        :class="{
-          'is-current': mobileNavItemCurrent(item.name),
-          'mobile-nav__overflow': item.name === 'contacts'
-        }"
-        :to="item.to"
+        :class="{ 'is-current': primaryNavItemCurrent(item.name) }"
+        :to="item.name === 'settings' ? '/devices' : { name: item.name, params: item.params }"
         :title="item.label"
         :aria-label="item.label"
       >
         <component :is="item.icon" :size="21" />
         <span class="mobile-nav__label">{{ item.label }}</span>
       </RouterLink>
-      <button
-        class="mobile-nav__dial"
-        :class="{
-          'is-current': uiState.dialerOpen || activeCallPresent,
-          'is-ringing': minimizedIncomingCall,
-          'is-active-call': minimizedActiveCall
-        }"
-        type="button"
-        :title="mobileCallTitle"
-        :aria-label="mobileCallTitle"
-        :aria-pressed="uiState.dialerOpen || activeCallPresent"
-        @click="openMobileCall"
-      >
-        <span class="mobile-nav__dial-icon">
-          <span
-            v-if="minimizedIncomingCall"
-            class="mobile-nav__ring-wave mobile-nav__ring-wave--inner"
-            aria-hidden="true"
-          />
-          <span
-            v-if="minimizedIncomingCall"
-            class="mobile-nav__ring-wave mobile-nav__ring-wave--outer"
-            aria-hidden="true"
-          />
-          <PhoneCall :size="23" />
-          <span
-            v-if="occupiedLineCount > 0"
-            class="mobile-nav__call-count"
-            aria-hidden="true"
-          >
-            {{ occupiedLineCount }}
-          </span>
-        </span>
-        <span class="mobile-nav__label">{{ t('shell.mobileCall') }}</span>
-      </button>
-      <RouterLink
-        v-for="item in mobileNavAfterDial"
-        :key="item.name"
-        :class="{
-          'is-current': mobileNavItemCurrent(item.name),
-          'mobile-nav__overflow': item.name !== 'calls'
-        }"
-        :to="item.to"
-        :title="item.label"
-        :aria-label="item.label"
-      >
-        <component :is="item.icon" :size="21" />
-        <span class="mobile-nav__label">{{ item.label }}</span>
-      </RouterLink>
-      <button
-        class="mobile-nav__more"
-        :class="{ 'is-current': mobileMoreCurrent }"
-        type="button"
-        :title="t('common.more')"
-        :aria-label="t('common.more')"
-        aria-controls="mobile-more-menu"
-        :aria-expanded="mobileMoreOpen"
-        @click="toggleMobileMore"
-      >
-        <Menu :size="21" />
-        <span class="mobile-nav__label">{{ t('common.more') }}</span>
-      </button>
     </nav>
 
     <DialerPanel :permanent="permanentDialer"

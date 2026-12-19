@@ -39,7 +39,7 @@ test('dashboard orders actions and usage before module maintenance', () => {
   assert.ok(linesIndex > trafficIndex)
 })
 
-test('dashboard keeps creation actions with activity and omits the duplicate overview header', () => {
+test('dashboard offers compose on the overview and keeps both activity actions', () => {
   const activityHeaderStart = dashboard.indexOf('<WorkspaceListHeader')
   const activityHeaderEnd = dashboard.indexOf(
     '</WorkspaceListHeader>',
@@ -47,7 +47,7 @@ test('dashboard keeps creation actions with activity and omits the duplicate ove
   )
   const activityHeader = dashboard.slice(activityHeaderStart, activityHeaderEnd)
 
-  assert.equal((dashboard.match(/@click="composeMessage"/g) || []).length, 1)
+  assert.match(dashboard, /class="home-overview__heading"[\s\S]*?@click="composeMessage"/)
   assert.match(activityHeader, /@click="composeMessage"/)
   assert.match(activityHeader, /@click="createContact"/)
   assert.match(activityHeader, /<MessageSquareText/)
@@ -63,7 +63,9 @@ test('dashboard keeps creation actions with activity and omits the duplicate ove
   )
 })
 
-test('mobile dashboard starts directly with activity while overview remains in settings', () => {
+test('mobile dashboard opens on the overview and keeps activity available', () => {
+  assert.match(dashboard, /v-if="showLanding" class="home-overview"/)
+  assert.match(dashboard, /query: \{ item: 'activity' \}/)
   assert.match(
     dashboard,
     /@media \(max-width: 860px\)[\s\S]*\.dashboard-overview-row,\s*\.dashboard-list-label \{\s*display: none;/

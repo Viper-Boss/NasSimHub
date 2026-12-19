@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SelectControl from './SelectControl.vue'
-const { t } = useI18n()
+import {legacyHint} from '../i18n/hubLabels'
+const { t,locale } = useI18n()
+const legacy=computed(()=>legacyHint(locale.value))
 import { Bot, ShieldCheck, RadioTower, Save, LoaderCircle } from '@lucide/vue'
 import { getCallFilter, getHomeSIMIntegrationDraft, saveCallFilter, saveHomeSIMIntegrationDraft, type CallFilterPolicy } from '../api/client'
 import { emptyIntegrationDraft, integrationDraftProblem } from '../api/homesim'
@@ -54,6 +56,9 @@ onMounted(() => { load(); loadCallFilter() })
 
 <template>
   <section id="homesim-services" class="homesim-services">
+    <RouterLink to="/center/voice" class="primary-button"><Bot :size="18"/>{{ legacy[0] }}</RouterLink>
+    <p>{{ legacy[2] }}</p>
+    <details><summary class="ui-disclosure-summary">{{ legacy[1] }}</summary>
     <header><div><h2>{{ t('homesim.services.title') }}</h2><p>{{ t('homesim.services.subtitle') }}</p></div><span class="homesim-service-state">{{ t('homesim.services.preparing') }}</span></header>
     <p class="homesim-service-warning">{{ t('homesim.services.warning') }}</p>
     <nav :aria-label="t('homesim.services.configuration')"><button v-for="item in tabs" :key="item.id" type="button" :class="{ active: tab === item.id }" :aria-pressed="tab === item.id" @click="tab = item.id"><component :is="item.icon" :size="18" />{{ item.title }}</button></nav>
@@ -91,6 +96,7 @@ onMounted(() => { load(); loadCallFilter() })
       <p v-if="saved" class="homesim-draft-saved" role="status">{{ t('homesim.services.saved') }}</p>
       <footer><button class="text-button" type="button" :disabled="busy" @click="load">{{ t('homesim.services.reload') }}</button><button class="primary-button" type="submit" :disabled="busy || !loaded"><LoaderCircle v-if="busy" class="spin" :size="16" /><Save v-else :size="16" />{{ t('homesim.services.save') }}</button></footer>
     </form>
+    </details>
   </section>
 </template>
 

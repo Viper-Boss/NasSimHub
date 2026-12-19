@@ -95,6 +95,9 @@ var errUnauthorized = errors.New("F50 session expired")
 
 func (c *Client) referer() string { return c.BaseURL + "/index.html" }
 
+// sha256Upper implements the ZTE F50 router login wire protocol digest
+// (SHA256(SHA256(plaintext).upper + LD).upper). This is NOT local password
+// storage; the router firmware requires this exact challenge-response format.
 func sha256Upper(text string) string {
 	digest := sha256.Sum256([]byte(text))
 	return strings.ToUpper(hex.EncodeToString(digest[:]))

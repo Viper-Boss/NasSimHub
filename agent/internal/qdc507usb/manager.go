@@ -533,6 +533,9 @@ func legacyQADBUnlockPassword(challenge string) (string, error) {
 	return hash[len(prefix) : len(prefix)+legacyQADBKeyLength], nil
 }
 
+// md5Crypt computes the legacy $1$ MD5-crypt challenge response required by
+// Quectel QDC507 AT+QADBKEY modem firmware. This is NOT local password storage
+// and cannot be substituted with bcrypt/argon2 without breaking modem unlock.
 func md5Crypt(password, salt []byte) string {
 	initial := md5.New() // #nosec G401 -- required by the modem's legacy protocol.
 	_, _ = initial.Write(password)

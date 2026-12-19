@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"html"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -22,6 +23,34 @@ var consoleID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type usbConsoleService interface {
 	USBAdministration(context.Context, string, *http.Request) (*http.Response, error)
+}
+
+var allowedConsoleContentTypes = map[string]bool{
+	"text/html":              true,
+	"application/json":       true,
+	"text/css":               true,
+	"application/javascript": true,
+	"text/javascript":        true,
+	"image/png":              true,
+	"image/svg+xml":          true,
+	"image/x-icon":           true,
+	"text/plain":             true,
+	"application/octet-stream": true,
+}
+
+func safeConsoleContentType(raw string) string {
+	mediaType, params, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "application/octet-stream"
+	}
+	mediaType = strings.ToLower(mediaType)
+	if !allowedConsoleContentTypes[mediaType] {
+		return "application/octet-stream"
+	}
+	if charset, ok := params["charset"]; ok && charset != "" {
+		return mime.FormatMediaType(mediaType, map[string]string{"charset": charset})
+	}
+	return mediaType
 }
 
 func consoleCookieName(id, session string) string {
@@ -110,22 +139,28 @@ func (api *API) nassimhubUSBConsole(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: c.Value, Path: base + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: c.MaxAge, Expires: c.Expires})
 	}
-	for _, h := range []string{"Content-Type", "Content-Disposition"} {
-		if v := response.Header.Get(h); v != "" {
-			w.Header().Set(h, v)
-		}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	isHTML := false
+	if v := response.Header.Get("Content-Type"); v != "" {
+		safeCT := safeConsoleContentType(v)
+		w.Header().Set("Content-Type", safeCT)
+		isHTML = safeCT == "text/html" || strings.HasPrefix(safeCT, "text/html;")
 	}
-	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/html") {
+	if v := response.Header.Get("Content-Disposition"); v != "" {
+		w.Header().Set("Content-Disposition", v)
+	}
+	if isHTML {
 		nasCSRF := ""
 		if c, e := r.Cookie(csrfCookieName); e == nil {
 			nasCSRF = c.Value
 		}
+		escapedBase := html.EscapeString(base)
 		text := string(payload)
 		text = strings.Replace(text, "</head>", "<meta name=\"airsimhub-nas-csrf\" content=\""+html.EscapeString(nasCSRF)+"\"></head>", 1)
-		text = strings.Replace(text, "</head>", "<meta name=\"airsimhub-proxy-base\" content=\""+html.EscapeString(base)+"\"></head>", 1)
-		text = strings.ReplaceAll(text, "href=\"/admin/", "href=\""+base+"/admin/")
-		text = strings.ReplaceAll(text, "src=\"/admin/", "src=\""+base+"/admin/")
-		text = strings.Replace(text, "class=\"brand\" href=\"/\"", "class=\"brand\" href=\""+base+"/\"", 1)
+		text = strings.Replace(text, "</head>", "<meta name=\"airsimhub-proxy-base\" content=\""+escapedBase+"\"></head>", 1)
+		text = strings.ReplaceAll(text, "href=\"/admin/", "href=\""+escapedBase+"/admin/")
+		text = strings.ReplaceAll(text, "src=\"/admin/", "src=\""+escapedBase+"/admin/")
+		text = strings.Replace(text, "class=\"brand\" href=\"/\"", "class=\"brand\" href=\""+escapedBase+"/\"", 1)
 		payload = []byte(text)
 	}
 	w.WriteHeader(response.StatusCode)

@@ -6,12 +6,12 @@ async function source(path) {
   return readFile(new URL(path, import.meta.url), 'utf8')
 }
 
-test('mobile shell uses page context and a dedicated central dial action', async () => {
+test('mobile shell uses page context and a dedicated header dial action', async () => {
   const shell = await source('../src/components/AppShell.vue')
 
   assert.match(shell, /const mobilePageTitle = computed/)
   assert.match(shell, /<div class="mobile-brand">\{\{ mobilePageTitle \}\}<\/div>/)
-  assert.match(shell, /class="mobile-nav__dial"/)
+  assert.match(shell, /class="icon-button mobile-nav__dial"/)
   assert.match(shell, /:aria-pressed="uiState\.dialerOpen \|\| activeCallPresent"/)
   assert.match(shell, /const occupiedLineCount = computed\(\(\) => occupiedLineIDs\(\)\.size\)/)
   assert.match(shell, /callState\.sessions\.some\(isLiveCallSession\)/)
@@ -21,53 +21,23 @@ test('mobile shell uses page context and a dedicated central dial action', async
     /function openMobileCall\(\)[\s\S]*if \(activeCallPresent\.value\) showCallSurface\(\)[\s\S]*else openDialer\(\)/
   )
   assert.match(shell, /@click="openDialer\(\)"/)
-  assert.match(
-    shell,
-    /<span class="mobile-nav__label">\{\{ t\('shell\.mobileCall'\) \}\}<\/span>/
-  )
-  assert.match(shell, /const mobileSecondaryNav = computed/)
-  assert.match(
-    shell,
-    /const mobileSettingsNavItem = computed\(\(\) => \(\{[\s\S]*name: 'settings',[\s\S]*to: \{ name: 'settings' \}/
-  )
+  assert.match(shell, /:aria-label="mobileCallTitle"/)
+  assert.match(shell, /const mobileSecondaryNav = computed[\s\S]*?name: 'settings'/)
   assert.match(shell, /<OverlayDialog[\s\S]*:open="mobileMoreOpen"/)
   assert.match(shell, /:aria-expanded="mobileMoreOpen"/)
 })
 
-test('mobile navigation exposes routes that fit and falls back to More on narrow phones', async () => {
+test('mobile navigation shows four destinations and keeps settings in the header menu', async () => {
   const shell = await source('../src/components/AppShell.vue')
   const styles = await source('../src/style.css')
-  const english = await source('../src/i18n/locales/en-US.ts')
 
+  assert.match(shell, /class="mobile-nav"[^>]*>\s*<RouterLink\s+v-for="item in primaryNav"/)
   assert.match(shell, /class="mobile-nav__label"/)
   assert.match(shell, /:aria-label="item\.label"/)
-  assert.match(
-    shell,
-    /\['dashboard', 'contacts', 'messages'\]\.includes\(item\.name\)/
-  )
-  assert.match(shell, /\['calls', 'recordings'\]\.includes\(item\.name\)/)
-  assert.match(shell, /const mobileSettingsNavItem = computed/)
+  assert.match(shell, /<header class="shell-header"[^>]*>[\s\S]*?class="icon-button mobile-nav__more"[\s\S]*?<\/header>/)
   assert.match(shell, /v-for="item in mobileSecondaryNav"/)
-  assert.match(
-    styles,
-    /\.mobile-nav :is\(a, button\) \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\) 14px;/
-  )
-  assert.match(
-    styles,
-    /\.mobile-nav \{[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\) 62px repeat\(3, minmax\(0, 1fr\)\);[\s\S]*?grid-template-rows: 100%;/
-  )
-  assert.match(
-    styles,
-    /@media \(max-width: 420px\) \{[\s\S]*?\.mobile-nav \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) 62px repeat\(2, minmax\(0, 1fr\)\);/
-  )
-  assert.match(styles, /\.mobile-nav \.mobile-nav__overflow \{\s*display: none;/)
-  assert.match(styles, /\.mobile-nav \.mobile-nav__more \{\s*display: grid;/)
-  assert.match(
-    styles,
-    /@media \(max-width: 860px\) \{[\s\S]*?\.mobile-nav__label \{\s*display: block;/
-  )
-  assert.match(english, /mobileCall: 'Dial'/)
-  assert.match(english, /more: 'More'/)
+  assert.match(styles, /\.mobile-nav \{[\s\S]*?grid-auto-columns: minmax\(0, 1fr\);/)
+  assert.match(styles, /\.mobile-nav :is\(a, button\) \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\) 14px;/)
 })
 
 test('mobile shell keeps navigation inside the structural viewport on iOS', async () => {
@@ -98,7 +68,7 @@ test('mobile shell keeps navigation inside the structural viewport on iOS', asyn
   )
 })
 
-test('ringing calls animate the central call action and remain restorable when minimized', async () => {
+test('ringing calls animate the header call action and remain restorable when minimized', async () => {
   const shell = await source('../src/components/AppShell.vue')
   const dialer = await source('../src/components/DialerPanel.vue')
   const callSurface = await source('../src/components/CallSurface.vue')
@@ -204,20 +174,14 @@ test('mobile list creation actions share one bottom-right floating treatment', a
   )
 })
 
-test('mobile settings starts with a live communication overview entry', async () => {
+test('mobile settings keeps workspace shortcuts in the shell and supports existing overview links', async () => {
   const settings = await source('../src/views/SettingsView.vue')
   const dashboard = await source('../src/views/DashboardView.vue')
   const shell = await source('../src/components/AppShell.vue')
   const styles = await source('../src/style.css')
 
-  assert.match(settings, /const overviewSummary = computed/)
-  assert.doesNotMatch(settings, /attentionCount|dashboard\.attention/)
-  assert.match(settings, /class="list-item settings-overview-link"/)
-  assert.match(settings, /\{\{ t\('dashboard\.mobileOverview'\) \}\}/)
-  assert.match(settings, /\{\{ overviewSummary \}\}/)
-  assert.match(settings, /query: \{ item: 'overview', from: 'settings' \}/)
-  assert.match(settings, /class="list-item settings-overview-link settings-traffic-link"/)
-  assert.match(settings, /name: 'traffic',[\s\S]*query: \{ from: 'settings' \}/)
+  assert.doesNotMatch(settings, /class="list-item settings-overview-link/)
+  assert.match(settings, /settingsParentRoute\(selectedSection.value, route.query.from\)/)
   assert.match(dashboard, /if \(route\.query\.from === 'settings'\)/)
   assert.match(dashboard, /route\.query\.from === 'settings' \? t\('settings\.back'\)/)
   assert.match(dashboard, /router\.push\(\{ name: 'settings' \}\)/)

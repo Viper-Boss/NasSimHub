@@ -273,16 +273,8 @@ test('desktop shell has one permanent dialer and dashboard renders each attached
   const lineSelector = await source('../src/components/LineSelector.vue')
   const styles = await source('../src/style.css')
 
-  const dashboardIndex = shell.indexOf("{ name: 'dashboard'")
-  const contactsIndex = shell.indexOf("{ name: 'contacts'")
-  const messagesIndex = shell.indexOf("{ name: 'messages'")
-  const callsIndex = shell.indexOf("{ name: 'calls'")
-  const recordingsIndex = shell.indexOf("{ name: 'recordings'")
-
-  assert.ok(dashboardIndex < contactsIndex)
-  assert.ok(contactsIndex < messagesIndex)
-  assert.ok(messagesIndex < callsIndex)
-  assert.ok(callsIndex < recordingsIndex)
+  assert.match(shell, /const primaryNav = computed\([\s\S]*?name: 'dashboard'[\s\S]*?name: 'messages'[\s\S]*?name: 'settings'[\s\S]*?name: 'traffic'/)
+  assert.match(shell, /const communicationNav = computed\([\s\S]*?name: 'messages'[\s\S]*?name: 'calls'[\s\S]*?name: 'recordings'[\s\S]*?name: 'contacts'/)
   assert.match(shell, /window\.matchMedia\('\(min-width: 1480px\)'\)/)
   assert.ok(
     shell.indexOf('<IncomingCallModeControl v-if="sessionState.role === \'admin\'" />') <

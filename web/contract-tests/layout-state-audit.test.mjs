@@ -94,8 +94,9 @@ test('long device IDs, fingerprints and sentences are allowed to wrap', () => {
   // Update centre rows: name, ID and facts each wrap; the button stacks under
   // them on a narrow card instead of being pushed off it.
   const agents = sources['components/NodeAgentUpdatesCard.vue']
+  const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   for (const selector of ['.node-agents__identity strong', '.node-agents__id', '.node-agents__facts dd', '.node-agents__state']) {
-    assert.match(agents, new RegExp(`${selector.replace(/\./g, '\\.')} \\{[^}]*overflow-wrap: anywhere`), selector)
+    assert.match(agents, new RegExp(`${escapeRegExp(selector)} \\{[^}]*overflow-wrap: anywhere`), selector)
   }
   assert.match(agents, /@media \(max-width: 860px\) \{[\s\S]*\.node-agents__open \{\s*grid-column: 1 \/ -1;/)
   // Nodes view: a card headed by a bare device ID, its facts and its table.

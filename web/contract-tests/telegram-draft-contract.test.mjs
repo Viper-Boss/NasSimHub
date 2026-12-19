@@ -7,71 +7,14 @@ const form = readFileSync(
   'utf8'
 )
 
-function functionBody(name, nextName) {
-  const start = form.indexOf(`function ${name}`)
-  const end = form.indexOf(`function ${nextName}`, start)
-  assert.ok(start >= 0, `${name} must exist`)
-  assert.ok(end > start, `${name} must precede ${nextName}`)
-  return form.slice(start, end)
-}
-
-test('new Telegram Bot is represented by one selected local draft row', () => {
-  const listStart = form.indexOf('<template #sidebar>')
-  const listEnd = form.indexOf('</template>', listStart)
-  const list = form.slice(listStart, listEnd)
-
-  assert.match(
-    list,
-    /v-if="creating"[\s\S]*class="settings-resource-row telegram-unit-row is-selected"/
-  )
-  assert.match(list, /displayName\.trim\(\) \|\| t\('telegram\.unnamed'\)/)
-  assert.match(
-    list,
-    /class="telegram-unit-row__state is-draft"[\s\S]*t\('telegram\.unsaved'\)/
-  )
-  assert.match(list, /class="telegram-unit-row__icon"[\s\S]*<Send/)
-  assert.match(list, /<UsersRound[\s\S]*assignedUser\?\.username/)
-  assert.equal((list.match(/t\('telegram\.unnamed'\)/g) || []).length, 1)
-  assert.match(list, /telegramResource\.data\.length === 0 && !creating/)
+test('the destination editor cancels locally and deletes only a saved bot', () => {
+  assert.match(form, /v-if="creating"[\s\S]*?@click="emit\('close'\)"/)
+  assert.match(form, /v-else-if="selectedUnit"[\s\S]*?@click="remove"/)
+  assert.match(form, /if \(!deleteConfirm\.value\)[\s\S]*?return[\s\S]*?await deleteTelegramUnit\(unit\)/)
 })
 
-test('starting again resets the same draft and switching Bot discards it', () => {
-  const select = functionBody('selectUnit', 'startCreate')
-  const start = functionBody('startCreate', 'discardDraft')
-  const discard = functionBody('discardDraft', 'cancelCreate')
-
-  assert.match(select, /discardDraft\(id\)/)
-  assert.match(start, /if \(!creating\.value\)/)
-  assert.match(start, /draftReturnID\.value = selectedUnit\.value\?\.id/)
-  assert.match(start, /creating\.value = true/)
-  assert.match(start, /selectedID\.value = '__telegram-bot-draft__'/)
-  assert.match(start, /applyUnit\(\)/)
-  assert.match(discard, /creating\.value = false/)
-  assert.match(discard, /selectedID\.value = returnID/)
-  assert.match(discard, /applyUnit\(telegramResource\.data\.find/)
-})
-
-test('new Bot has a local cancel action and never uses backend deletion', () => {
-  const cancel = functionBody('cancelCreate', 'submit')
-  const footerStart = form.indexOf('<footer class="settings-form-actions">')
-  const footerEnd = form.indexOf('</footer>', footerStart)
-  const footer = form.slice(footerStart, footerEnd)
-
-  assert.match(cancel, /discardDraft\(\)/)
-  assert.doesNotMatch(cancel, /deleteTelegramUnit/)
-  assert.match(
-    footer,
-    /v-if="creating"[\s\S]*@click="cancelCreate"[\s\S]*<span>\{\{ t\('common\.cancel'\) \}\}<\/span>/
-  )
-  assert.match(footer, /v-else-if="selectedUnit"[\s\S]*@click="remove"/)
-})
-
-test('successful create replaces the draft with the persisted Bot', () => {
-  const submit = functionBody('submit', 'remove')
-
-  assert.match(submit, /const unit = await saveTelegramUnit/)
-  assert.match(submit, /creating\.value = false/)
-  assert.match(submit, /draftReturnID\.value = ''/)
-  assert.match(submit, /selectedID\.value = unit\.id/)
-  assert.match(submit, /applyUnit\(unit\)/)
+test('the editor uses the stored revision and returns to the list after saving', () => {
+  const submit = form.slice(form.indexOf('async function submit'), form.indexOf('async function remove'))
+  assert.match(submit, /await saveTelegramUnit\([\s\S]*revision: current.revision[\s\S]*current\?\.id[\s\S]*emit\('close'\)/)
+  assert.match(submit, /botToken\.value\.trim\(\) \? \{ bot_token:/)
 })

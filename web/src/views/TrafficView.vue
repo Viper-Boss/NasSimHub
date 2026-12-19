@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { Plus, Waypoints } from '@lucide/vue'
+import { Plus, RefreshCw, Waypoints } from '@lucide/vue'
 import type {
   LineSummary,
   NetworkUsage,
   ProxyInstance
 } from '../api/types'
+import { isRegisteredNetwork } from '../utils/operatorNetwork'
+import { sessionState } from '../state/session'
 import { getWireGuardSettings } from '../api/client'
 import LineTag from '../components/LineTag.vue'
 import PageContentFrame from '../components/PageContentFrame.vue'
@@ -119,13 +121,23 @@ function periodTotal(period: 'today' | 'month'): number {
 
 const todayTotal = computed(() => periodTotal('today'))
 const monthTotal = computed(() => periodTotal('month'))
+const lineUsage = computed(() => {
+  const rows = lines.value.map(line => {
+    const usage = usageFor('month', 'line', stableLineID(line))
+    return { line, bytes: (usage?.rx_bytes ?? 0) + (usage?.tx_bytes ?? 0) }
+  })
+  const total = rows.reduce((sum, row) => sum + row.bytes, 0)
+  return rows.filter(row => visibleLineIDs.value.has(stableLineID(row.line)))
+    .map(row => ({ ...row, share: total > 0 ? row.bytes / total : 0 }))
+})
+const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 
 // Modem online (registered) but no connected data bearer: usage stays 0 and the
 // page looks broken. Surface it with a jump to the device data connection control.
 const cellularOffline = computed(() => {
   const current = snapshot.value
   if (!current || !current.available) return false
-  const registered = visibleLines.value.filter(line => line.state === 'registered')
+  const registered = visibleLines.value.filter(line => isRegisteredNetwork(line))
   if (!registered.length) return false
   return registered.every(
     line => !current.lines.find(item => item.line_id === stableLineID(line) && item.connected)
@@ -133,7 +145,7 @@ const cellularOffline = computed(() => {
 })
 
 function openDeviceSettings(): void {
-  void router.push({ name: 'settings', params: { section: 'devices' } })
+  void router.push({ path: '/devices', query: visibleLines.value.length === 1 ? { device: visibleLines.value[0]!.id } : {} })
 }
 const synchronizationNotice = computed(() => {
   const current = snapshot.value
@@ -251,13 +263,16 @@ const tunnelInterfaces = computed(() => {
   return [...names]
 })
 
+let tunnelRequest = 0
 async function refreshTunnelPeers(): Promise<void> {
-  if (tunnelInterfaces.value.length === 0) {
+  const request = ++tunnelRequest
+  if (sessionState.role !== 'admin' || tunnelInterfaces.value.length === 0) {
     tunnelPeerLive.value = {}
     return
   }
   try {
     const response = await getWireGuardSettings()
+    if (request !== tunnelRequest) return
     const live = (response.status.peers ?? []).some(peer => peer.current)
     // The gateway runs a single interface, so every tunnel proxy shares its
     // peer state. Keyed by name anyway so this still reads correctly if that
@@ -266,6 +281,7 @@ async function refreshTunnelPeers(): Promise<void> {
     for (const name of tunnelInterfaces.value) next[name] = live
     tunnelPeerLive.value = next
   } catch {
+    if (request !== tunnelRequest) return
     // Unknown is not the same as lost: leave the cards unannotated rather than
     // accusing a healthy tunnel of being down.
     tunnelPeerLive.value = {}
@@ -278,9 +294,23 @@ function egressPeerLost(proxy: ProxyInstance): boolean {
   return tunnelPeerLive.value[name] === false
 }
 
-watch(tunnelInterfaces, () => void refreshTunnelPeers(), { immediate: false })
+watch(() => tunnelInterfaces.value.join(','), () => void refreshTunnelPeers())
+const refreshing = ref(false)
+async function refreshTraffic() {
+  if (refreshing.value || document.hidden || networkState.busyID || editorOpen.value) return
+  refreshing.value = true
+  try {
+    await loadNetwork(true, true)
+    await refreshTunnelPeers()
+  } finally { refreshing.value = false }
+}
+onBeforeUnmount(() => {
+  tunnelRequest++
+  document.removeEventListener('visibilitychange', refreshTraffic)
+})
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', refreshTraffic)
   void waitForInitialLoad([
     () => loadBootstrap(true),
     () => loadNetwork(true)
@@ -291,7 +321,10 @@ onMounted(() => {
 <template>
   <section class="traffic-page">
     <header class="traffic-page__header">
-      <h1>{{ t('shell.traffic') }}</h1>
+      <h1>{{ t('workspaceRedesign.network') }} · {{ t('shell.traffic') }}</h1>
+      <button class="secondary-button" type="button" :disabled="refreshing || initialLoading || !!networkState.busyID" @click="refreshTraffic">
+        <RefreshCw :size="15" :class="{ spin: refreshing }" />{{ t('homesim.nknNetwork.refresh') }}
+      </button>
     </header>
 
     <LoadingSkeletonBoundary
@@ -353,7 +386,7 @@ onMounted(() => {
           {{ networkState.notice }}
         </div>
 
-        <TrafficSummary
+        <TrafficSummary v-if="snapshot?.available"
           :today-bytes="todayTotal"
           :month-bytes="monthTotal"
           :connected-lines="connectedLineCount"
@@ -382,6 +415,17 @@ onMounted(() => {
             <LineTag :line="line" :fallback="lineFallback(line)" />
           </button>
         </nav>
+
+        <section v-if="snapshot?.available && lineUsage.length" class="traffic-section traffic-distribution" aria-labelledby="traffic-distribution-title">
+          <header><h2 id="traffic-distribution-title">{{ t('workspaceRedesign.lineUsage') }}</h2></header>
+          <ul>
+            <li v-for="{ line, share } in lineUsage" :key="stableLineID(line)">
+              <LineTag :line="line" :fallback="lineFallback(line)" />
+              <span class="traffic-distribution__track" aria-hidden="true"><span :style="{ width: share * 100 + '%' }" /></span>
+              <strong>{{ percent.format(share) }}</strong>
+            </li>
+          </ul>
+        </section>
 
         <section class="traffic-section">
           <header>
@@ -463,6 +507,20 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.traffic-distribution {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+.traffic-distribution ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.traffic-distribution li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(52px, auto); align-items: center; gap: 10px; }
+.traffic-distribution li strong { text-align:end; font-size:14px; font-variant-numeric:tabular-nums }
+.traffic-distribution li:nth-child(3n+2) .traffic-distribution__track>span {background:var(--success)}
+.traffic-distribution li:nth-child(3n) .traffic-distribution__track>span {background:var(--blue)}
+.traffic-distribution__track>span {transition:width .3s}
+.traffic-distribution__track { height: 7px; border-radius: 10px; background: var(--surface-hover); overflow: hidden; }
+.traffic-distribution__track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .traffic-page {
   display: flex;
   width: 100%;
@@ -475,6 +533,7 @@ onMounted(() => {
 
 .traffic-page__header {
   display: flex;
+  justify-content:space-between;
   min-height: 64px;
   flex: 0 0 64px;
   align-items: center;
@@ -593,27 +652,27 @@ onMounted(() => {
   display: grid;
   min-width: 0;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 420px));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%,330px), 1fr));
   justify-content: start;
 }
 
 .traffic-line-grid > :deep(.traffic-line-card) {
   width: 100%;
-  max-width: 420px;
+  max-width: none;
 }
 
 .proxy-grid {
   display: grid;
   min-width: 0;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 420px));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%,310px), 1fr));
   justify-content: start;
 }
 
 .proxy-grid > :deep(.proxy-card),
 .proxy-add-card {
   width: 100%;
-  max-width: 420px;
+  max-width: none;
 }
 
 .proxy-add-card {

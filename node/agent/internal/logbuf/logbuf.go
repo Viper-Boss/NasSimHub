@@ -26,6 +26,9 @@ import (
 // record this is well under a megabyte resident.
 const DefaultCapacity = 2000
 
+// maxPageLimit bounds the number of records returned per request.
+const maxPageLimit = 10000
+
 // DefaultFileBytes caps one log file before rotation.
 const DefaultFileBytes = 256 << 10
 
@@ -183,8 +186,9 @@ func (b *Buffer) Page(limit int, minimum proto.LogLevel) proto.LogPage {
 	if limit <= 0 || limit > len(b.records) {
 		limit = len(b.records)
 	}
+	limit = min(limit, maxPageLimit)
 	threshold := severity(minimum)
-	selected := make([]proto.LogRecord, 0, limit)
+	selected := []proto.LogRecord{}
 	for i := len(b.records) - 1; i >= 0 && len(selected) < limit; i-- {
 		if severity(b.records[i].Level) < threshold {
 			continue

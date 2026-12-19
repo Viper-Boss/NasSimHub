@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+"""Install a signed native NasSimHub bundle. Invoked by systemd, never by a shell in the web service."""
+import fcntl
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path('/opt/nassimhub')
+DATA = Path('/var/lib/nassimhub')
+KEY = Path('/etc/nassimhub/native-release.pub')
+BINS = ('modemdeck', 'modemdeck-agent', 'modemdeck-call-watchdog')
+TAG = re.compile(r'v(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})(?:-(beta|rc)\.([1-9][0-9]{0,5}))?')
+ARCH = {'aarch64':'arm64','x86_64':'amd64'}.get(platform.machine())
+MIB = 1 << 20
+
+def require(condition):
+    if not condition:
+        raise ValueError('native update precondition failed')
+
+def version(tag):
+    match = TAG.fullmatch(tag)
+    require(match)
+    a,b,c,stage,n = match.groups()
+    return int(a),int(b),int(c),{'beta':1,'rc':2,None:3}[stage],int(n or 0)
+
+def run(*args, timeout=55):
+    return subprocess.run(args,check=True,timeout=timeout,stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE).stdout
+
+def setstatus(tag, state):
+    pending=ROOT/'native-status.tmp'
+    pending.write_text(json.dumps({'tag':tag,'status':state,'at':int(time.time())}))
+    pending.chmod(0o644)
+    os.replace(pending,ROOT/'native-status.json')
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        url=urlsplit(newurl)
+        require(url.scheme=='https' and url.hostname in ('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'))
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def download(tag, bundle):
+    version(tag)
+    require(ARCH)
+    src=f'https://github.com/Viper-Boss/NasSimHub/releases/download/{tag}/nassimhub-linux-{ARCH}.tgz'
+    client=urllib.request.build_opener(urllib.request.ProxyHandler({}),Redirects())
+    for suffix,limit in [('.sig',512),('',96*MIB)]:
+        total=0
+        with client.open(src+suffix,timeout=40) as response,open(str(bundle)+suffix,'xb') as output:
+            while block:=response.read(256*1024):
+                total+=len(block)
+                require(total<=limit)
+                output.write(block)
+
+def verify(bundle,key):
+    require(key.is_file() and not key.is_symlink() and key.stat().st_uid==os.geteuid() and not key.stat().st_mode&0o022)
+    require(b'ED25519' in run('openssl','pkey','-pubin','-in',key,'-text','-noout'))
+    run('openssl','pkeyutl','-verify','-rawin','-pubin','-inkey',key,
+        '-sigfile',str(bundle)+'.sig','-in',bundle)
+
+def unpack(bundle, dest, tag, arch):
+    total=0
+    seen=set()
+    with tarfile.open(bundle,'r:gz') as source:
+        for entry in source:
+            name=entry.name
+            require(name not in seen and len(seen)<8000 and len(name)<512)
+            require((entry.isfile() or entry.isdir()) and (name in BINS or name=='web' or name.startswith('web/')))
+            require(not {'','..','.'}.intersection(name.split('/')) and '\\' not in name)
+            seen.add(name)
+            total+=entry.size
+            require(total<=245*MIB)
+            path=dest/name
+            if entry.isdir():
+                path.mkdir(exist_ok=True,parents=True)
+                continue
+            path.parent.mkdir(exist_ok=True,parents=True)
+            with path.open('xb') as out:
+                shutil.copyfileobj(source.extractfile(entry),out)
+            path.chmod(0o755 if name in BINS else 0o644)
+    for name in BINS:
+        with (dest/name).open('rb') as handle:
+            header=handle.read(20)
+        require(header[:6]==b'\x7fELF\x02\x01' and int.from_bytes(header[18:20],'little')=={'arm64':183,'amd64':62}[arch])
+    require((dest/'web/index.html').stat().st_size>0)
+    require(json.loads((dest/'web/modemdeck-build.json').read_bytes())['version']==tag)
+    for directory,_,_ in os.walk(dest):
+        Path(directory).chmod(0o755)
+
+def backup_and_guard(version_tag):
+    # API has just created a business snapshot. Check live calls again before stopping it.
+    require(not (DATA/'modemdeck.db').is_symlink())
+    with sqlite3.connect(f'file:{DATA}/modemdeck.db?mode=ro',uri=True,timeout=5) as source:
+        require(source.execute('PRAGMA quick_check').fetchone()==('ok',))
+        def idle():
+            return source.execute('SELECT count(*) FROM call_history WHERE ended_at IS NULL').fetchone()==(0,)
+        require(idle())
+        backup=ROOT/'rollback'/('native-'+version_tag+'-'+str(time.time_ns()))
+        backup.mkdir(mode=0o700,parents=True)
+        with sqlite3.connect(backup/'modemdeck.db') as target:
+            source.backup(target)
+            require(target.execute('PRAGMA quick_check').fetchone()==('ok',))
+        require(idle() and shutil.disk_usage(ROOT).free>512*MIB)
+
+def switch(target):
+    link=ROOT/'current.native-next'
+    link.symlink_to(target,target_is_directory=True)
+    os.replace(link,ROOT/'current')
+
+def restart(target):
+    run('systemctl','stop','nassimhub-api')
+    switch(target)
+    run('systemctl','restart','nassimhub-agent')
+    run('systemctl','start','nassimhub-api','nassimhub-web')
+
+def healthy(tag):
+    deadline=time.monotonic()+50
+    while time.monotonic()<deadline:
+        try:
+            for unit in ('nassimhub-api','nassimhub-web','nassimhub-agent'):
+                run('systemctl','is-active','--quiet',unit,timeout=5)
+            # Only the local loopback readiness probe uses the host's private certificate.
+            for endpoint in ('api/v1/health/ready','modemdeck-build.json'):
+                body=run('curl','--noproxy','*','-kfsS','--max-time','3','https://127.0.0.1:7577/'+endpoint,timeout=5)
+            if json.loads(body)['version']==tag:
+                return True
+        except (ValueError,KeyError,subprocess.SubprocessError):
+            pass
+        time.sleep(1)
+    return False
+
+def activate(previous, release, tag):
+    old=json.loads((previous/'web/modemdeck-build.json').read_bytes())['version']
+    setstatus(tag,'switching')
+    try:
+        restart(release)
+        require(healthy(tag))
+    except Exception:
+        try:
+            restart(previous)
+            require(healthy(old))
+        except Exception:
+            return 'rollback_failed'
+        return 'rollback'
+    return 'success'
+
+def install(tag):
+    require(ARCH and KEY.is_file() and shutil.disk_usage(ROOT).free>880*MIB)
+    previous=(ROOT/'current').resolve(strict=True)
+    require(previous.parent==ROOT/'releases' and previous.stat().st_uid==0)
+    marker=previous/'NATIVE_VERSION'
+    current=marker.read_text().strip() if marker.is_file() else 'v1.15.0'
+    require(version(tag)>version(current))
+    with tempfile.TemporaryDirectory(prefix='.native-',dir=ROOT/'releases') as directory:
+        temp=Path(directory)
+        archive=temp/'update.tgz'
+        download(tag,archive)
+        verify(archive,KEY)
+        built=temp/'release'
+        built.mkdir()
+        unpack(archive,built,tag,ARCH)
+        for name in ['nginx.conf','nginx-entrypoint.sh','nginx-proxy-common.conf']:
+            shutil.copy2(previous/name,built/name)
+        (built/'PREVIOUS').write_text(str(previous)+'\n')
+        (built/'NATIVE_VERSION').write_text(tag+'\n')
+        (built/'BUILD').write_text(tag+'\n')
+        for marker in ('BUILD','NATIVE_VERSION','PREVIOUS'):
+            (built/marker).chmod(0o644)
+        backup_and_guard(tag)
+        release=ROOT/'releases'/('native-'+tag+'-'+str(time.time_ns()))
+        built.rename(release)
+    return activate(previous,release,tag)
+
+def main():
+    os.umask(0o077)
+    with (ROOT/'native.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        request=DATA/'homesim/native-request.json'
+        tag=''
+        try:
+            # A request selects a version only. It cannot supply any path, key or host.
+            fd=os.open(request,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as f:
+                require(stat.S_ISREG(os.fstat(fd).st_mode))
+                data=json.loads(f.read(512))
+            require(abs(time.time()-data['created'])<120)
+            version(data['tag'])
+            tag=data['tag']
+            setstatus(tag,'checking')
+            state=install(tag)
+        except Exception:
+            state='failed'
+        setstatus(tag,state)
+        request.unlink(missing_ok=True)
+        return 0 if state!='rollback_failed' else 1
+
+if __name__=='__main__':
+    raise SystemExit(main())

@@ -1,0 +1,14 @@
+[Unit]
+Description=NasSimHub verified native release switch
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/nassimhub/nsh-native
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/nassimhub /var/lib/nassimhub/homesim
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+TimeoutStartSec=20min

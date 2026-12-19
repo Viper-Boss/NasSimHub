@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { routeSection } from './settings/settingsNavigation'
 import {
   AlertCircle,
   AudioLines,
@@ -155,8 +156,7 @@ const tabs = computed<Array<{ id: DeviceTab; label: string; icon: typeof RadioTo
 const activeTab = ref<DeviceTab>('overview')
 const deviceDetailOpen = ref(false)
 const requestedDeviceLineID = computed(() =>
-  route.name === 'settings' &&
-  route.params.section === 'devices' &&
+  routeSection(route) === 'devices' &&
   typeof route.query.device === 'string'
     ? route.query.device
     : ''

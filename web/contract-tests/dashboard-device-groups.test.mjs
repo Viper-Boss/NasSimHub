@@ -856,7 +856,8 @@ test('one /nodes poll feeds every group, and it is cancelled with its last reade
 
   // The dashboard holds the poll only for an administrator looking at the
   // overview, and lets go when the page goes away.
-  assert.match(dashboard, /watch\(\(\) => isAdmin\.value && overviewSelected\.value, holdNodeFleet\)/)
+  assert.match(dashboard, /const needsNodeFleet = computed\(\(\) => isAdmin\.value && !showLanding\.value && overviewSelected\.value\)/)
+  assert.match(dashboard, /watch\(needsNodeFleet, holdNodeFleet\)/)
   assert.match(dashboard, /onBeforeUnmount\(\(\) => \{ holdNodeFleet\(false\) \}\)/)
 })
 

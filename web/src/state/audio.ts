@@ -347,13 +347,12 @@ export function setRecordingPlaybackVolume(value: number): void {
   persistAudioLevels()
 }
 
+import { processing } from './voiceProcessing'
 export function selectedAudioInputConstraints(
   deviceID = audioState.selectedInputID
 ): MediaTrackConstraints {
   return {
-    autoGainControl: true,
-    echoCancellation: true,
-    noiseSuppression: true,
+    ...processing(),
     ...(deviceID
       ? { deviceId: { exact: deviceID } }
       : {})

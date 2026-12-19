@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, type Ref, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import QRCode from 'qrcode'
 import { Phone } from '@lucide/vue'
@@ -17,6 +17,7 @@ import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { callState } from '../state/call'
 import { requestConfirmation } from '../state/confirmation'
 import { connectData, disconnectData, setRadioEnabled } from '../state/deviceConfiguration'
+import { sessionState } from '../state/session'
 import { gateway } from '../api/client'
 import { getNKNNetworkNodes, getNKNNetworkPeers, getNKNNetworkStatus, getVowifiDiagnostics } from '../api/client'
 import type { NKNNetworkNodes, NKNNetworkPeers, NKNNetworkStatus, VowifiDiagnosticsSnapshot, VowifiPathProbe } from '../api/client'
@@ -44,7 +45,7 @@ const version = typeof BUILD_ID === 'string' && BUILD_ID.trim() ? `v${BUILD_ID.t
 
 // --- NKN network badge + popover -------------------------------------------
 const nknOpen = ref(false)
-const nknStatus = ref<NKNNetworkStatus | null>(null)
+const nknStatus = inject<Ref<NKNNetworkStatus | null>>('hubNetwork', ref(null))
 const nknPeers = ref<NKNNetworkPeers | null>(null)
 const nknNodes = ref<NKNNetworkNodes | null>(null)
 const nknDetailLoading = ref(false)
@@ -52,7 +53,7 @@ const nknDetailError = ref('')
 const nknQr = ref('')
 const nknCopied = ref(false)
 
-const nknState = computed(() => nknStatus.value?.runtime.state || 'unknown')
+const nknState = computed(() => nknStatus.value?.settings.enabled === false ? 'disabled' : nknStatus.value?.runtime.state || 'unknown')
 const nknDotClass = computed(() => {
   if (nknState.value === 'active') return 'is-green'
   if (nknState.value === 'joining') return 'is-amber'
@@ -90,6 +91,7 @@ const dhtStateLabel = computed(() => {
 })
 
 async function refreshDhtStatus(): Promise<void> {
+  if (sessionState.role !== 'admin' || document.hidden) return
   try {
     dhtStatus.value = (await getDHTSettings()).status
   } catch {
@@ -98,6 +100,7 @@ async function refreshDhtStatus(): Promise<void> {
 }
 
 async function refreshNknStatus(): Promise<void> {
+  if (sessionState.role !== 'admin' || document.hidden) return
   try {
     nknStatus.value = await getNKNNetworkStatus()
   } catch {
@@ -106,6 +109,8 @@ async function refreshNknStatus(): Promise<void> {
 }
 
 async function loadNknDetails(): Promise<void> {
+  if (nknDetailLoading.value) return
+  nknQr.value = ''
   nknDetailLoading.value = true
   nknDetailError.value = ''
   nknPeers.value = null
@@ -123,6 +128,7 @@ async function loadNknDetails(): Promise<void> {
 }
 
 function toggleNkn(): void {
+  open.value = false
   nknOpen.value = !nknOpen.value
   if (nknOpen.value) {
     nknCopied.value = false
@@ -394,6 +400,7 @@ const quotaRings = computed(() => {
 })
 
 function toggle(): void {
+  nknOpen.value = false
   open.value = !open.value
   if (open.value && !vowifiDiag.value && !vowifiDiagLoading.value) {
     void loadVowifiDiagnostics()
@@ -407,10 +414,16 @@ function onDocumentPointerDown(event: PointerEvent): void {
   }
 }
 
+function refreshOnReturn() {
+  if (!document.hidden) {
+    void refreshNknStatus()
+    void refreshDhtStatus()
+  }
+}
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
-  void refreshNknStatus()
-  void refreshDhtStatus()
+  refreshOnReturn()
+  document.addEventListener('visibilitychange', refreshOnReturn)
   nknTimer = setInterval(() => {
     void refreshNknStatus()
     void refreshDhtStatus()
@@ -418,13 +431,14 @@ onMounted(() => {
   }, 60_000)
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshOnReturn)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   if (nknTimer) clearInterval(nknTimer)
 })
 </script>
 
 <template>
-  <div ref="root" class="line-status-wrap">
+  <div ref="root" class="line-status-wrap" @keydown.esc="open = false; nknOpen = false">
     <template v-if="line">
     <LineSelector v-if="lines.length > 1 || (offlineLine && lines.length > 0)" v-model="viewedLineID" :lines="lines" :offline-line="offlineLine" compact />
     <div
@@ -531,14 +545,13 @@ onBeforeUnmount(() => {
     <!-- NKN network: standalone box beside the status strip, independent of any line -->
     <button
       type="button"
+      v-if="sessionState.role === 'admin'"
       class="nkn-badge"
       :class="nknDotClass"
       :title="nknStateLabel"
       :aria-label="nknStateLabel"
       :aria-expanded="nknOpen"
       @click.stop="toggleNkn"
-      @keydown.enter.prevent="toggleNkn"
-      @keydown.space.prevent="toggleNkn"
     >
       <span class="nkn-badge__dot" aria-hidden="true" />
       <span>NKN</span>
@@ -547,6 +560,7 @@ onBeforeUnmount(() => {
 
     <!-- Runtime status is visible in every browser; only advanced controls need a reveal. -->
     <RouterLink
+      v-if="sessionState.role === 'admin'"
       class="nkn-badge is-dht"
       :class="dhtDotClass"
       :to="{ name: 'settings', params: { section: 'dht' } }"

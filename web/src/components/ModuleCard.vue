@@ -745,11 +745,13 @@ const radioRows = computed(() => {
   }
 
   .module-card__footer {
+    flex-basis: auto;
     gap: 5px;
     padding-inline: 8px;
   }
 
   .module-card__capabilities {
+    flex-wrap: wrap;
     gap: 6px;
   }
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -184,7 +185,7 @@ func nknAddressList(raw string) []string {
 // deliverForwarderNKN sends the message through NKN: PublishText for topic
 // subscribers plus direct Send to every configured address. Either target
 // alone is valid.
-func (api *API) deliverForwarderNKN(forwarder homeSIMForwarder, title, body string) error {
+func (api *API) deliverForwarderNKN(ctx context.Context, forwarder homeSIMForwarder, title, body string) error {
 	var seed []byte
 	var err error
 	if forwarder.Config.CredentialRef == "HOMESIM_MANAGED_NKN" {
@@ -193,14 +194,30 @@ func (api *API) deliverForwarderNKN(forwarder homeSIMForwarder, title, body stri
 		seed, err = resolveNKNSeed(forwarder.Config.CredentialRef)
 	}
 	if err != nil {
-		return err
+		if strings.Contains(err.Error(), "NKN 网络已关闭") {
+			return &forwardFailure{reason: "nkn_disabled"}
+		}
+		return &forwardFailure{reason: "credential"}
 	}
 	entry, err := api.homeSIMNKNClient(seed)
 	if err != nil {
-		return err
+		return &forwardFailure{reason: "offline", retry: true}
+	}
+	if err := ctx.Err(); err != nil {
+		return &forwardFailure{reason: "offline", retry: true}
+	}
+	holding := int32(nknMaxHoldingSeconds)
+	if expiry, ok := ctx.Value(forwardExpiryKey{}).(int64); ok {
+		left := expiry - time.Now().Unix()
+		if left <= 0 {
+			return &forwardFailure{reason: "ttl"}
+		}
+		if left < int64(holding) {
+			holding = int32(left)
+		}
 	}
 	payload := strings.TrimSpace(title + "\n" + body)
-	messageConfig := &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: nknMaxHoldingSeconds}
+	messageConfig := &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: holding}
 	delivered := false
 	if topic := strings.TrimSpace(forwarder.Config.NKNTopic); topic != "" {
 		if err := entry.client.PublishText(topic, payload, messageConfig); err != nil {

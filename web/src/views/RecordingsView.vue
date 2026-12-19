@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { useCommunicationLabels } from '../components/workspace/communicationLabels'
+import { homeTime } from '../components/workspace/communicationTime'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Download, Star, Trash2 } from '@lucide/vue'
+import { AudioLines, Download, Star, Trash2 } from '@lucide/vue'
 import type { RecordingEntry } from '../api/types'
 import BatchActionBar from '../components/BatchActionBar.vue'
 import CommunicationAvatar from '../components/CommunicationAvatar.vue'
@@ -23,6 +25,7 @@ import StatePanel from '../components/StatePanel.vue'
 import SwipeActionRow from '../components/SwipeActionRow.vue'
 import LoadingSkeletonBoundary from '../components/skeletons/LoadingSkeletonBoundary.vue'
 import WorkspaceDetailSkeleton from '../components/skeletons/WorkspaceDetailSkeleton.vue'
+import CommunicationStart from '../components/workspace/CommunicationStart.vue'
 import CommunicationListToolbar from '../components/workspace/CommunicationListToolbar.vue'
 import FavoriteActionButton from '../components/workspace/FavoriteActionButton.vue'
 import WorkspaceDetailActions from '../components/workspace/WorkspaceDetailActions.vue'
@@ -60,6 +63,7 @@ import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 
 const route = useRoute()
 const router = useRouter()
+const copy = useCommunicationLabels()
 const { t } = useI18n()
 const search = ref('')
 const lineFilterKey = ref('all')
@@ -119,8 +123,8 @@ const batchAllFavorite = computed(
 
 function displayName(recording: RecordingEntry): string {
   return (
-    recording.call.display_name ||
     contactForNumber(recording.call.remote_number)?.display_name ||
+    recording.call.display_name ||
     recordingDisplayNumber(recording) ||
     // A withheld caller ID has no number to show, and a row with no label at
     // all reads as a rendering fault rather than as an anonymous call.
@@ -333,7 +337,7 @@ watch(
   }
 )
 
-watch(favoriteOnly, () => selection.clear())
+watch([favoriteOnly, lineFilterKey], () => selection.clear())
 
 watch(
   [
@@ -349,11 +353,12 @@ watch(
       !recording &&
       status === 'ready' &&
       hasMore &&
-      !loadingMore
+      !loadingMore && !recordingCatalogPagination.error && !search.value.trim()
     ) {
       void loadMoreRecordingEntries()
     }
-  }
+  },
+  { immediate: true }
 )
 
 watch(filteredRecordings, recordings => selection.reconcile(recordings))
@@ -385,6 +390,7 @@ onBeforeUnmount(() => {
 
 <template>
   <WorkspaceMasterDetail
+    class="recordings-workspace"
     :has-selection="Boolean(selected)"
     :batch-selecting="selecting"
   >
@@ -394,7 +400,7 @@ onBeforeUnmount(() => {
         compact-mode="hidden"
         :count="
           !initialLoading && recordingCatalogState.status === 'ready'
-            ? recordingCatalogState.data.length
+            ? filteredRecordings.length
             : undefined
         "
       />
@@ -686,7 +692,7 @@ onBeforeUnmount(() => {
             <dl>
               <div>
                 <dt>{{ t('dashboard.time') }}</dt>
-                <dd>{{ formatDateTime(selected.recorded_at) }}</dd>
+                <dd>{{ formatDateTime(selected.recorded_at) }}<template v-if="homeTime(selected.recorded_at, copy.beijing)"> · {{ homeTime(selected.recorded_at, copy.beijing) }}</template></dd>
               </div>
               <div>
                 <dt>{{ t('dashboard.duration') }}</dt>
@@ -737,11 +743,14 @@ onBeforeUnmount(() => {
               state="empty"
               :title="t('recordings.notInResults')"
             />
-            <StatePanel
-              v-else
-              state="empty"
-              :title="t('recordings.select')"
-            />
+            <CommunicationStart v-else :title="t('recordings.select')" :stats="recordingCatalogState.status === 'ready' && !recordingCatalogPagination.hasMore ? [
+              { label: t('shell.recordings'), value: filteredRecordings.length },
+              { label: t('recordings.playable'), value: filteredRecordings.filter(recording => recording.playable).length },
+              { label: t('common.favorite'), value: filteredRecordings.filter(recording => recording.favorite).length }
+            ] : undefined">
+              <template #icon><AudioLines :size="30" /></template>
+              <RouterLink class="secondary-button" to="/communication/audio?from=recordings">{{ t('settings.audio') }}</RouterLink>
+            </CommunicationStart>
           </LoadingSkeletonBoundary>
         </template>
       </WorkspaceDetailPane>

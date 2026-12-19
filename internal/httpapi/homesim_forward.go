@@ -1,23 +1,25 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/human-agent65535/modemdeck/internal/diagnostics"
-	"github.com/human-agent65535/modemdeck/internal/messageevents"
+	"golang.org/x/net/proxy"
 )
 
 // HomeSIM SMS forwarding channels. Settings follow the NasSimHub integration
@@ -139,12 +141,135 @@ func validHomeSIMForwarderConfig(kind string, config homeSIMForwarderConfig) boo
 	return false
 }
 
-func httpsOriginOnly(raw string) bool {
-	endpoint, err := url.Parse(raw)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.Fragment != "" {
-		return false
+var forwarderSharedAddressRange = netip.MustParsePrefix("100.64.0.0/10")
+
+func isBlockedForwarderIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	addr = addr.Unmap()
+	return !ok || !addr.IsGlobalUnicast() || addr.IsPrivate() || forwarderSharedAddressRange.Contains(addr)
+}
+
+var destinationLabel = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+// Canonicalize a bare host/port only. The caller separately enforces the
+// address policy for each channel on the actual connection.
+func outboundAuthority(u *url.URL) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || len(host) > 253 || strings.Contains(u.Host, "%") || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("invalid destination")
 	}
-	return len(raw) <= 1024
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.Unmap().String()
+	} else {
+		for _, label := range strings.Split(host, ".") {
+			if !destinationLabel.MatchString(label) {
+				return "", errors.New("invalid destination label")
+			}
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, e := strconv.ParseUint(port, 10, 16)
+		if e != nil || n == 0 {
+			return "", errors.New("invalid destination port")
+		}
+		return net.JoinHostPort(host, strconv.FormatUint(n, 10)), nil
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]", nil
+	}
+	return host, nil
+}
+
+func validateForwarderURL(raw string) (*url.URL, error) {
+	if len(raw) == 0 || len(raw) > 1024 {
+		return nil, errors.New("forwarder URL length is invalid")
+	}
+	endpoint, err := url.Parse(raw)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
+		return nil, errors.New("forwarder URL must be a valid HTTPS URL without credentials or fragments")
+	}
+	host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+	if host == "localhost" ||
+		strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".internal") {
+		return nil, errors.New("forwarder target host is not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil && isBlockedForwarderIP(ip) {
+		return nil, errors.New("forwarder target IP is not allowed")
+	}
+	authority, err := outboundAuthority(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &url.URL{Scheme: "https", Host: authority, Path: endpoint.Path, RawPath: endpoint.RawPath, RawQuery: endpoint.RawQuery, ForceQuery: endpoint.ForceQuery}, nil
+}
+
+func httpsOriginOnly(raw string) bool {
+	_, err := validateForwarderURL(raw)
+	return err == nil
+}
+
+func dialForwarderDestination(ctx context.Context, dial proxy.ContextDialer, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	host = strings.TrimSuffix(host, ".")
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedForwarderIP(ip) {
+			return nil, errors.New("forwarder target IP is not allowed")
+		}
+		return dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("forwarder host did not resolve")
+	}
+	for _, resolved := range addrs {
+		if isBlockedForwarderIP(resolved.IP) {
+			return nil, errors.New("forwarder host resolved to a disallowed IP")
+		}
+	}
+	var lastErr error
+	for _, resolved := range addrs {
+		conn, err := dial.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func newForwarderTransport(proxyAddress string) (*http.Transport, error) {
+	direct := &net.Dialer{Timeout: 5 * time.Second}
+	var dial proxy.ContextDialer = direct
+	if proxyAddress != "" {
+		endpoint, err := url.Parse(proxyAddress)
+		if err != nil || endpoint.Scheme != "socks5" || endpoint.Hostname() == "" || endpoint.Port() == "" {
+			return nil, errors.New("invalid cellular forwarding proxy")
+		}
+		socks, err := proxy.SOCKS5("tcp", endpoint.Host, nil, direct)
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		dial, ok = socks.(proxy.ContextDialer)
+		if !ok {
+			return nil, errors.New("cellular forwarding proxy cannot enforce request deadlines")
+		}
+	}
+	return &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialForwarderDestination(ctx, dial, network, address)
+		},
+		TLSHandshakeTimeout: 5 * time.Second,
+		DisableKeepAlives:   true,
+	}, nil
 }
 
 func (api *API) homeSIMForwarderPath() (string, bool) {
@@ -214,12 +339,12 @@ func (api *API) homeSIMForwarders(response http.ResponseWriter, request *http.Re
 		// empty, otherwise every save would silently wipe it.
 		previousSecret := make(map[string]string, len(current.Forwarders))
 		for _, existing := range current.Forwarders {
-			if existing.Config.Secret != "" {
+			if existing.Type == "dingtalk" && existing.Config.Secret != "" {
 				previousSecret[existing.ID] = existing.Config.Secret
 			}
 		}
 		for index := range next.Forwarders {
-			if next.Forwarders[index].Config.Secret == "" {
+			if next.Forwarders[index].Type == "dingtalk" && next.Forwarders[index].Config.Secret == "" {
 				if kept, ok := previousSecret[next.Forwarders[index].ID]; ok {
 					next.Forwarders[index].Config.Secret = kept
 				}
@@ -248,7 +373,7 @@ func (api *API) homeSIMForwarders(response http.ResponseWriter, request *http.Re
 	writeJSON(response, 200, map[string]any{
 		"settings":      sanitized,
 		"max_channels":  maxForwarderChannels,
-		"runtime_ready": true,
+		"runtime_ready": api.forwardRuntime.wake != nil,
 	})
 }
 
@@ -275,64 +400,15 @@ func (api *API) homeSIMForwarderTest(response http.ResponseWriter, request *http
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
-	if err := api.deliverForwarderMessage(ctx, api.homeSIMOutboundTransport(request), payload, "NAS猫窝测试推送", "短信转发通道工作正常。"); err != nil {
+	if err := api.deliverForwarderMessage(ctx, payload, "NAS猫窝测试推送", "短信转发通道工作正常。"); err != nil {
 		// The transport error quotes the request URL, and for several
 		// channels the URL carries the credential -- including one the
 		// operator never typed here, resolved from a server environment
 		// variable. Same scrubbing as the log gets.
-		writeError(response, 502, "forward_failed", "Test message failed: "+diagnostics.ScrubSecrets(err.Error()), "")
+		writeError(response, 502, "forward_failed", forwardTestError(err), "")
 		return
 	}
 	writeJSON(response, 200, map[string]any{"sent": true})
-}
-
-// StartHomeSIMForwarderWorker subscribes to live incoming-SMS events and
-// fans each one out to every enabled channel. Channel settings are re-read
-// from disk per event so saves take effect immediately.
-func (api *API) StartHomeSIMForwarderWorker(ctx context.Context) {
-	if api.messageEvents == nil {
-		return
-	}
-	updates, cancel := api.messageEvents.Subscribe()
-	go func() {
-		defer cancel()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case event, ok := <-updates:
-				if !ok {
-					return
-				}
-				api.dispatchForwarderEvent(event)
-			}
-		}
-	}()
-}
-
-func (api *API) dispatchForwarderEvent(event messageevents.IncomingSMS) {
-	settings := api.loadHomeSIMForwarderSettings()
-	for _, forwarder := range settings.Forwarders {
-		if !forwarder.Enabled || !forwarderSubscribesSMS(forwarder) {
-			continue
-		}
-		forwarder := forwarder
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), forwarderRequestTimeout)
-			defer cancel()
-			title := "短信来自 " + event.Peer
-			body := strings.TrimSpace(event.Content)
-			if len(body) > 1800 {
-				body = body[:1800] + "…"
-			}
-			// Empty request: Context() falls back to context.Background() so the
-			// cellular-line outbound proxy still applies outside HTTP handlers.
-			transport := api.homeSIMOutboundTransport(new(http.Request))
-			if err := api.deliverForwarderMessage(ctx, transport, forwarder, title, body); err != nil {
-				api.logger.Warn("SMS forward failed", "channel", forwarder.Type, "id", forwarder.ID, "error", err)
-			}
-		}()
-	}
 }
 
 func forwarderSubscribesSMS(forwarder homeSIMForwarder) bool {
@@ -344,13 +420,19 @@ func forwarderSubscribesSMS(forwarder homeSIMForwarder) bool {
 	return false
 }
 
-func (api *API) deliverForwarderMessage(ctx context.Context, transport http.RoundTripper, forwarder homeSIMForwarder, title, body string) error {
+func (api *API) deliverForwarderMessage(ctx context.Context, forwarder homeSIMForwarder, title, body string) error {
+	if forwarder.Type == "nkn" {
+		return api.deliverForwarderNKN(ctx, forwarder, title, body)
+	}
+	transport, err := newForwarderTransport(api.homeSIMOutboundProxyURL(ctx))
+	if err != nil {
+		return err
+	}
+	defer transport.CloseIdleConnections()
 	content := strings.TrimSpace(title + "\n" + body)
 	switch forwarder.Type {
-	case "nkn":
-		return api.deliverForwarderNKN(forwarder, title, body)
 	case "webhook":
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"title": title, "text": body, "body": body,
 		})
 	case "dingtalk":
@@ -366,64 +448,39 @@ func (api *API) deliverForwarderMessage(ctx context.Context, transport http.Roun
 			}
 			target = target + separator + "timestamp=" + timestamp + "&sign=" + url.QueryEscape(sign)
 		}
-		return postForwarderJSON(ctx, transport, target, "", map[string]any{
+		return postForwarderJSON(ctx, transport, target, forwarder.Type, map[string]any{
 			"msgtype": "text",
 			"text":    map[string]string{"content": content},
 		})
 	case "feishu":
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"msg_type": "text",
 			"content":  map[string]string{"text": content},
 		})
 	case "wecom":
 		if len(content) > 2048 {
-			content = content[:2048]
+			content = forwardClip(content, 2048)
 		}
-		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, "", map[string]any{
+		return postForwarderJSON(ctx, transport, forwarder.Config.WebhookURL, forwarder.Type, map[string]any{
 			"msgtype": "text",
 			"text":    map[string]string{"content": content},
 		})
 	case "serverchan":
 		key := strings.TrimSpace(os.Getenv(forwarder.Config.CredentialRef))
 		if key == "" {
-			return fmt.Errorf("environment variable %s is not set on the server", forwarder.Config.CredentialRef)
+			return &forwardFailure{reason: "credential"}
 		}
-		return postForwarderJSON(ctx, transport, "https://sctapi.ftqq.com/"+url.PathEscape(key)+".send", "", map[string]any{
+		return postForwarderJSON(ctx, transport, "https://sctapi.ftqq.com/"+url.PathEscape(key)+".send", forwarder.Type, map[string]any{
 			"title": title, "desp": body,
 		})
 	case "pushplus":
 		token := strings.TrimSpace(os.Getenv(forwarder.Config.CredentialRef))
 		if token == "" {
-			return fmt.Errorf("environment variable %s is not set on the server", forwarder.Config.CredentialRef)
+			return &forwardFailure{reason: "credential"}
 		}
-		return postForwarderJSON(ctx, transport, "https://www.pushplus.plus/send", "", map[string]any{
+		return postForwarderJSON(ctx, transport, "https://www.pushplus.plus/send", forwarder.Type, map[string]any{
 			"token": token, "title": title, "content": body, "template": "txt",
 		})
 	}
 	return fmt.Errorf("unknown channel type %q", forwarder.Type)
-}
-
-func postForwarderJSON(ctx context.Context, transport http.RoundTripper, target string, contentType string, payload map[string]any) error {
-	if contentType == "" {
-		contentType = "application/json; charset=utf-8"
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(encoded))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", contentType)
-	client := &http.Client{Timeout: forwarderRequestTimeout, Transport: transport}
-	forwarderResponse, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer forwarderResponse.Body.Close()
-	if forwarderResponse.StatusCode < 200 || forwarderResponse.StatusCode >= 300 {
-		return fmt.Errorf("channel returned HTTP %s", strconv.Itoa(forwarderResponse.StatusCode))
-	}
-	return nil
 }

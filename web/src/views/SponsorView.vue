@@ -67,9 +67,9 @@ function markFailed(key: string): void {
   width: 56px;
   height: 56px;
   border-radius: var(--radius-surface);
-  background: linear-gradient(135deg, #f97316, #ec4899);
-  color: #fff;
-  box-shadow: 0 6px 18px rgb(236 72 153 / 25%);
+  background: linear-gradient(135deg, var(--hs-gradient-start), var(--hs-gradient-end));
+  color: var(--on-accent);
+  box-shadow: var(--signal-glow);
 }
 .sponsor__head h1 { margin: 0; font-size: 26px; letter-spacing: 0.5px; }
 .sponsor__head p {

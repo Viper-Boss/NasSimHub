@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "NAS 猫窝 · NasSimHub",
+  "short_name": "NAS 猫窝",
+  "lang": "zh-CN",
+  "description": "连接你的 NasSimHub 网关，管理 SIM 卡、短信、联系人和通话。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#090f1c",
+  "background_color": "#090f1c",
+  "icons": [
+    { "src": "/pwa-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

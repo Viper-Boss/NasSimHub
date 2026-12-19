@@ -4,9 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { NodeApiError, readNodeSecurity, resetNodePQPin } from '../api/nodeSecurity'
 import NodeSecurityBlock from '../components/NodeSecurityBlock.vue'
 import RustSimHubTransport from '../components/RustSimHubTransport.vue'
+import RustSimHubLAN from '../components/RustSimHubLAN.vue'
 import { simNodeInventoryCopy } from '../i18n/simNodeInventory'
 import { nodeResourceCopy } from '../i18n/nodeResources'
 import { nodeSecurityCopy } from '../i18n/nodeSecurityCopy'
+import { fixtureMode } from '../api/client'
+import { rustSimHubPairing } from '../i18n/rustSimHubPairing'
 import { sessionState } from '../state/session'
 
 // The agent-update panel is opened for one device at a time and most visits
@@ -92,6 +95,79 @@ const securityCopy = computed(() => nodeSecurityCopy(String(locale.value)))
 // told so: no pairing controls that can only be refused, and no poll that
 // would be answered 403 every ten seconds.
 const admin = computed(() => sessionState.role === 'admin')
+const usbCopy = computed(() => rustSimHubPairing(locale.value))
+type USBDevice = {
+  device_key: string
+  generation: number
+  model?: string
+  bytes?: number
+  state: keyof typeof usbCopy.value.states
+  line_status?: keyof typeof usbCopy.value.lines
+}
+const usbDevices = ref<USBDevice[]>([])
+const usbUnavailable = ref(0)
+const usbUnsupported = ref(0)
+const usbScanned = ref(false)
+const usbReading = ref(false)
+const usbBinding = ref(false)
+const usbError = ref(false)
+const usbPending = ref<USBDevice | null>(null)
+
+function validUSB(device: USBDevice): boolean {
+  return !!device && /^[0-9a-f]{64}$/i.test(device.device_key) &&
+    Number.isInteger(device.generation) && device.generation >= 0 && device.generation <= 0xffffffff &&
+    Object.hasOwn(usbCopy.value.states, device.state)
+}
+
+function sameUSB(device: USBDevice): boolean {
+  const pending = usbPending.value
+  return !!pending && pending.device_key === device.device_key &&
+    pending.generation === device.generation && pending.state === device.state
+}
+
+async function scanUSB() {
+  if (fixtureMode || !admin.value || usbReading.value || usbBinding.value) return
+  usbReading.value = true
+  try {
+    const result = await request<{ devices: USBDevice[]; unavailable: number; unsupported: number }>('GET', '/api/v1/nodes/rustsimhub-usb')
+    if (!Array.isArray(result.devices) || !result.devices.every(validUSB) ||
+        new Set(result.devices.map(item => item.device_key)).size !== result.devices.length) throw new Error('USB scan response')
+    if (!result.devices.some(sameUSB)) usbPending.value = null
+    usbDevices.value = result.devices
+    usbUnavailable.value = result.unavailable
+    usbUnsupported.value = result.unsupported
+    usbError.value = false
+    usbScanned.value = true
+  } catch {
+    usbError.value = true
+    usbPending.value = null
+    usbDevices.value = usbDevices.value.map(device => device.state === 'bound'
+      ? { ...device, state: 'unverified', line_status: undefined } : device)
+  } finally {
+    usbReading.value = false
+  }
+}
+
+async function bindUSB(device: USBDevice) {
+  if (fixtureMode || !admin.value || usbReading.value || usbBinding.value) return
+  if (usbError.value || !sameUSB(device) || !usbDevices.value.some(sameUSB) ||
+      !['available', 'owned_elsewhere'].includes(device.state)) return
+  const replace = device.state === 'owned_elsewhere'
+  usbBinding.value = true
+  try {
+    const bound = await request<USBDevice>('POST', '/api/v1/nodes/rustsimhub-usb/bind', {
+      device_key: device.device_key, generation: device.generation, replace,
+    })
+    if (!validUSB(bound) || bound.device_key !== device.device_key || bound.state !== 'bound') throw new Error('USB binding receipt')
+    usbDevices.value = usbDevices.value.map(entry => entry.device_key === bound.device_key ? bound : entry)
+    usbError.value = false
+  } catch {
+    usbError.value = true
+  } finally {
+    usbPending.value = null
+    usbBinding.value = false
+  }
+}
 // The flat resource fields carry no `omitempty`: a Node that did not sample
 // one sends 0, and the template shows that as unknown rather than as a reading.
 function mib(bytes: number) { return `${(Math.max(0, bytes) / 1048576).toFixed(1)} MiB` }
@@ -139,6 +215,7 @@ class RequestError extends Error {
 }
 
 async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  if (fixtureMode || !admin.value) throw new RequestError('forbidden', usbCopy.value.demo)
   const headers: Record<string, string> = {}
   if (method === 'POST') {
     headers['Content-Type'] = 'application/json'
@@ -166,6 +243,7 @@ function messageOf(cause: unknown, fallback: string): string {
 }
 
 async function refresh(quiet = false) {
+  if (fixtureMode || !admin.value) return
   if (!quiet) loading.value = true
   if (!quiet) error.value = ''
   try {
@@ -295,7 +373,7 @@ async function openManagement(node: NodeView, usb = false) {
  * Reached only through the confirmation in NodeSecurityBlock.
  */
 async function resetPQPin(node: NodeView) {
-  if (resettingNode.value) return
+  if (fixtureMode || !admin.value || resettingNode.value) return
   resettingNode.value = node.node_id
   nodeError.value = { ...nodeError.value, [node.node_id]: '' }
   notice.value = ''
@@ -356,8 +434,10 @@ function bars(value: number): string {
 onMounted(() => {
   if (!admin.value) return
   void refresh()
+  if (fixtureMode) return
   clock = setInterval(() => { now.value = Date.now() }, 1000)
-  poll = setInterval(() => { void refresh(true) }, 10000)
+  void scanUSB()
+  poll = setInterval(() => { void refresh(true); void scanUSB() }, 10000)
 })
 
 onBeforeUnmount(() => {
@@ -378,16 +458,59 @@ onBeforeUnmount(() => {
       <div>
         <p>{{ copy.subtitle }}</p>
       </div>
-      <button type="button" :disabled="loading" @click="refresh()">{{ loading ? copy.loading : copy.refresh }}</button>
+      <button type="button" :disabled="fixtureMode || loading" @click="refresh()">{{ loading ? copy.loading : copy.refresh }}</button>
     </div>
-    <p class="node-inventory__notice">{{ copy.notice }}</p>
+    <p class="node-inventory__notice">{{ fixtureMode ? usbCopy.demo : copy.notice }}</p>
     <p v-if="notice" class="node-inventory__success" role="status">{{ notice }}</p>
 
     <RustSimHubTransport v-if="admin" />
+    <section class="node-inventory__discovery" aria-labelledby="rustsimhub-usb-title">
+      <div class="node-inventory__heading">
+        <div>
+          <h2 id="rustsimhub-usb-title">RustSimHub USB</h2>
+          <p>{{ usbCopy.note }}</p>
+        </div>
+        <button type="button" :disabled="fixtureMode || usbReading || usbBinding" @click="scanUSB">{{ usbReading ? copy.loading : usbCopy.scan }}</button>
+      </div>
+      <p v-if="usbError" role="alert" class="node-inventory__error">{{ usbCopy.failure }}</p>
+      <p v-if="usbUnsupported" role="status">{{ usbCopy.unsupported }}</p>
+      <p v-if="usbUnavailable" role="status">{{ usbCopy.unavailable }}</p>
+      <p v-if="usbScanned && !usbDevices.length && !usbUnsupported && !usbUnavailable">{{ usbCopy.empty }}</p>
+      <ul class="node-inventory__candidates">
+        <li v-for="device in usbDevices" :key="device.device_key" class="node-inventory__candidate">
+          <dl>
+            <div><dt>{{ copy.model }}</dt><dd>{{ device.model || 'RustSimHub' }}<template v-if="device.bytes"> · {{ (device.bytes / 1073741824).toFixed(2) }} GiB</template></dd></div>
+            <div><dt>{{ copy.deviceId }}</dt><dd class="node-inventory__id">{{ device.device_key.slice(0, 12) }}…{{ device.device_key.slice(-8) }}</dd></div>
+            <div><dt>{{ copy.pairing }}</dt><dd>{{ usbCopy.states[device.state] || copy.unknown }}</dd></div>
+            <div v-if="device.line_status"><dt>SIM</dt><dd>{{ usbCopy.lines[device.line_status] || copy.unknown }}</dd></div>
+          </dl>
+          <template v-if="device.state === 'available' || device.state === 'owned_elsewhere'">
+            <div v-if="sameUSB(device)" class="node-inventory__confirm">
+              <p role="alert">{{ device.state === 'owned_elsewhere' ? usbCopy.replaceWarning : usbCopy.confirm }}</p>
+              <p class="node-inventory__fingerprint">{{ device.device_key }}</p>
+              <div class="node-inventory__actions">
+                <button type="button" class="node-inventory__secondary" :disabled="usbBinding" @click="usbPending = null">{{ copy.pairCancel }}</button>
+                <button type="button" :disabled="usbError || usbReading || usbBinding" @click="bindUSB(device)">
+                  {{ device.state === 'owned_elsewhere' ? usbCopy.replaceConfirm : usbCopy.bindConfirm }}
+                </button>
+              </div>
+            </div>
+            <div v-else class="node-inventory__actions">
+              <button type="button" :disabled="usbError || usbReading || usbBinding" @click="usbPending = device">
+                {{ device.state === 'owned_elsewhere' ? usbCopy.replace : usbCopy.bind }}
+              </button>
+            </div>
+          </template>
+        </li>
+      </ul>
+    </section>
+
+    <RustSimHubLAN v-if="admin" />
+
     <section class="node-inventory__discovery">
       <div class="node-inventory__heading">
         <h2>{{ copy.candidateTitle }}</h2>
-        <button type="button" :disabled="discovering || pairing" @click="discover">
+        <button type="button" :disabled="fixtureMode || discovering || pairing" @click="discover">
           {{ discovering ? copy.discovering : copy.discover }}
         </button>
       </div>
@@ -545,9 +668,9 @@ button:disabled { opacity: .55; cursor: default; }
 .node-inventory__discovery { margin-top: 20px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); }
 .node-inventory__discovery > p { margin-top: 12px; }
 .node-inventory__candidates { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
-.node-inventory__candidate { border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.node-inventory__candidate { min-width: 0; border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
 .node-inventory__blocked { margin-top: 12px; color: var(--warning-strong); }
-.node-inventory__confirm { margin-top: 14px; padding: 16px; border-radius: 10px; background: var(--surface-subtle); display: grid; gap: 10px; }
+.node-inventory__confirm { grid-template-columns: minmax(0, 1fr); margin-top: 14px; padding: 16px; border-radius: 10px; background: var(--surface-subtle); display: grid; gap: 10px; }
 .node-inventory__confirm label { display: grid; gap: 6px; }
 .node-inventory__confirm input { padding: 9px 11px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; max-width: 320px; }
 .node-inventory__hint { color: var(--muted); font-size: 13px; }
@@ -555,7 +678,7 @@ button:disabled { opacity: .55; cursor: default; }
 .node-inventory__actions .node-inventory__hint { margin-right: auto; }
 .node-inventory__id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
 .node-inventory__id--large { font-size: 22px; letter-spacing: .04em; }
-.node-inventory__fingerprint { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.node-inventory__fingerprint { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .node-inventory__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; margin-top: 20px; }
 .node-inventory__card { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); padding: 20px; }
 .node-inventory__card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }

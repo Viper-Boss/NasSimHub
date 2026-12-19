@@ -73,6 +73,7 @@ let restartTimeoutID: number | undefined
 let peerRecovering = false
 let consecutiveRestarts = 0
 let totalRestarts = 0
+let endQuality: (()=>void)|undefined
 
 type MediaOwnership = {
   ownerToken: string
@@ -177,6 +178,8 @@ function releasePeer(): void {
 }
 
 function stopResources(): void {
+  endQuality?.()
+  endQuality=undefined
   generation += 1
   inputReplaceGeneration += 1
   queuedInputDeviceID = undefined
@@ -393,6 +396,9 @@ function handleConnectionState(
     clearRestartWindow()
     clearRecoveryWindow()
     callMediaState.status = 'active'
+    if(!endQuality)void import('./quality').then(({observeQuality})=>{
+      if(token===generation&&peer===connection&&!endQuality)endQuality=observeQuality(()=>peer,callMediaState,()=>[microphonePipeline?.context,remoteStream])
+    }).catch(()=>{ /* An unavailable diagnostic chunk must never interrupt audio. */ })
     callMediaState.error = ''
     return
   }

@@ -3,6 +3,25 @@ import { nasPreflightZH } from '../nasPreflight'
 import { homesimZH } from '../homesimData'
 
 export default {
+  workspaceRedesign: {
+    conversationInfo: "会话信息",
+    lastMessage: "最新消息",
+    lineUsage: "本月各线路流量占比",
+    settings: {
+      general: "常规",
+      notifications: "通知与转发",
+      calls: "通话与录音",
+      security: "账号与安全",
+      system: "系统与诊断"
+    },
+    communication: "通信",
+    network: "网络",
+    localDevices: "本机设备",
+    attention: "需要处理",
+    allClear: "暂无待处理事项",
+    recentMessages: "最近消息",
+    devicesAndServices: "设备与服务"
+  },
   serviceErrors: {
     invalidSession: "服务返回了无效的会话状态",
     incompleteSession: "服务返回了不完整的会话状态",
@@ -286,14 +305,14 @@ export default {
       failed: '重置请求失败。',
     },
     title: '登录',
-    quickStart: '快速开始',
-    quickStartDescription: '创建此 NAS猫窝 的管理员账户',
+    quickStart: '创建管理员账号',
+    quickStartDescription: '首次使用，请为这台 NasSimHub 设置登录凭据。',
     username: '用户名',
     password: '密码',
     confirmPassword: '确认密码',
     login: '登录',
     loggingIn: '正在登录…',
-    completeSetup: '完成设置',
+    completeSetup: '创建账号并进入',
     settingUp: '正在设置…',
     enterCredentials: '请输入用户名和密码',
     enterSetupCredentials: '请设置用户名和密码',

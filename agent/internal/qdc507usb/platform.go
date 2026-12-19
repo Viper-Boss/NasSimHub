@@ -3,6 +3,7 @@ package qdc507usb
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -284,6 +285,9 @@ func readHexAttribute(name string) (int, error) {
 	value, err := strconv.ParseUint(strings.TrimSpace(string(data)), 16, 32)
 	if err != nil {
 		return 0, err
+	}
+	if value > math.MaxInt32 {
+		return 0, fmt.Errorf("hex attribute %s out of int32 range", name)
 	}
 	return int(value), nil
 }

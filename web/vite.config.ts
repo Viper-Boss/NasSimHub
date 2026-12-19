@@ -31,7 +31,14 @@ export default defineConfig(({ mode }) => {
       }
     ],
     define: {
+      // All components use the composition API. Omit the legacy runtime.
+      __VUE_I18N_LEGACY_API__: 'false',
       'import.meta.env.VITE_MODEMDECK_BUILD_ID': JSON.stringify(applicationVersion)
+    },
+    optimizeDeps: {
+      // Direct icon imports are discovered as lazy views open. Keeping those
+      // imports outside the optimizer avoids reloads during route transitions.
+      exclude: ['@lucide/vue']
     },
     build: {
       cssCodeSplit: true,
@@ -68,6 +75,12 @@ export default defineConfig(({ mode }) => {
                 priority: 9
               },
               {
+                // Browser preferences have no dependency on gateway state.
+                name: 'browser-preferences',
+                test: /src[\\/]state[\\/](?:companion|hubLayout)\.ts$/,
+                priority: 8
+              },
+              {
                 name: 'app-shell',
                 test: /web[\\/]src[\\/]/,
                 tags: ['$initial'],
@@ -83,7 +96,7 @@ export default defineConfig(({ mode }) => {
       host: env.VITE_DEV_HOST || '127.0.0.1',
       port: 5173,
       strictPort: false,
-      proxy: {
+      proxy: env.VITE_MODEMDECK_FIXTURE === '1' ? undefined : {
         '/api': {
           target: apiProxyTarget,
           changeOrigin: true,

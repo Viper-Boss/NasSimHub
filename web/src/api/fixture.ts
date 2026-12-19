@@ -86,6 +86,7 @@ import {
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { isIPAddress, isLoopbackAddress } from '../utils/ipAddress'
 import { normalizedPhoneIdentity } from '../utils/lineIdentity'
+import { analyzeSms } from '../utils/smsInsight'
 import {
   minimumPasswordCharacters,
   passwordCharacterCount
@@ -272,7 +273,10 @@ if (import.meta.env?.DEV && import.meta.env?.VITE_MODEMDECK_FIXTURE === '1') {
   const examples = [
     ['106900000001', '建设银行', '739264'],
     ['106900000002', '中信银行', '482915'],
-    ['106900000003', '中国建设银行', '165803']
+    ['106900000003', '中国建设银行', '165803'],
+    ['106900000004', '示例账户', '270491'],
+    ['106900000005', '示例邮箱', '641278'],
+    ['106900000006', '示例服务', '935106']
   ]
   examples.forEach(([peer, source, code], index) => {
     const lineID = 'line-fixture-main'
@@ -280,9 +284,22 @@ if (import.meta.env?.DEV && import.meta.env?.VITE_MODEMDECK_FIXTURE === '1') {
     const key = fixtureThreadKey(lineID, number)
     const id = `homesim-demo-code-${index}`
     const timestamp = new Date(Date.now() - index * 60000).toISOString()
-    const content = `【${source}】演示验证码 ${code}。仅用于 HomeSIM 界面预览，不来自银行，不可用于真实业务。`
-    threads.push({ key, line_id: lineID, peer: number, contact_name: `${source} · 演示`, last_message_id: id, last_timestamp: timestamp, last_content: content, unread_count: 1, marked_unread: false, favorite: false })
+    const content = `【${source}】演示验证码 ${code}。仅用于 NasSimHub 界面预览，不来自银行，不可用于真实业务。`
+    threads.push({ key, line_id: lineID, peer: number, contact_name: `${source} · 演示`, last_message_id: id, last_timestamp: timestamp, last_content: content, unread_count: index === 0 ? 0 : 1, marked_unread: false, favorite: false })
     messagesByThread[key] = [{ id, line_id: lineID, peer: number, direction: 'incoming', content, timestamp, type: 1, status: 1, delivery_status: '' }]
+    if (index === examples.length - 1) {
+      messagesByThread[key].unshift({
+        id: 'homesim-demo-notice',
+        line_id: lineID,
+        peer: number,
+        direction: 'incoming',
+        content: '【示例服务】这是一条普通的演示通知。',
+        timestamp: new Date(Date.parse(timestamp) - 60000).toISOString(),
+        type: 1,
+        status: 1,
+        delivery_status: ''
+      })
+    }
   })
 }
 
@@ -339,7 +356,7 @@ const diagnosticLogFixtures: DiagnosticLogEntry[] = [
     source: 'application',
     component: 'application',
     caller: 'main.go:42',
-    message: 'ModemDeck service started',
+    message: 'NasSimHub demo service started',
     fields: { version: 'fixture', address: ':8080' }
   },
   {
@@ -1312,7 +1329,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
   let tlsSettings: TLSSettings = {
     mode: 'automatic',
     subject: 'CN=modemdeck.local',
-    issuer: 'ModemDeck Local CA',
+    issuer: 'NasSimHub Local CA',
     dns_names: ['modemdeck.local', 'gateway.modemdeck.local'],
     ip_addresses: ['192.168.1.10'],
     not_before: '2026-07-01T00:00:00Z',
@@ -2252,6 +2269,30 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       delete messagesByThread[thread.key]
     },
 
+    async deleteVerificationCodes(): Promise<string[]> {
+      const affected: string[] = []
+      for (const thread of [...threads]) {
+        const messages = messagesByThread[thread.key] || []
+        const isCode = (message: Message) => message.direction === 'incoming' && !!analyzeSms(message.content).code
+        const remaining = messages.filter(message => !isCode(message))
+        if (remaining.length === messages.length) continue
+        affected.push(thread.key)
+        const latest = remaining.at(-1)
+        if (!latest) {
+          threads.splice(threads.indexOf(thread), 1)
+          delete messagesByThread[thread.key]
+          continue
+        }
+        const unread = messages.filter(message => message.direction === 'incoming').reverse().slice(0, thread.unread_count)
+        thread.unread_count = unread.filter(message => !isCode(message)).length
+        thread.last_message_id = latest.id
+        thread.last_timestamp = latest.timestamp
+        thread.last_content = latest.content
+        messagesByThread[thread.key] = remaining
+      }
+      return affected
+    },
+
     async sendMessage(input: SendMessageInput): Promise<Message> {
       sequence += 1
       const line = lines.find(item => fixtureLineKey(item) === input.line_id)
@@ -2568,7 +2609,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         tlsSettings = {
           mode: 'automatic',
           subject: 'CN=modemdeck.local',
-          issuer: 'ModemDeck Local CA',
+          issuer: 'NasSimHub Local CA',
           dns_names: ['modemdeck.local', 'gateway.modemdeck.local'],
           ip_addresses: ['192.168.1.10'],
           not_before: '2026-07-01T00:00:00Z',
@@ -2586,7 +2627,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
       tlsSettings = {
         mode: 'user',
         subject: 'CN=uploaded.modemdeck.local',
-        issuer: 'ModemDeck Fixture CA',
+        issuer: 'NasSimHub Fixture CA',
         dns_names: ['uploaded.modemdeck.local'],
         ip_addresses: ['192.168.1.10'],
         not_before: '2026-07-24T00:00:00Z',

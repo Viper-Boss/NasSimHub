@@ -122,6 +122,7 @@ export function showBrowserNotification(input: {
     return false
   }
 
+  if (typeof document !== "undefined" && document.documentElement.classList.contains("hub-private")) return false
   let notification: Notification
   try {
     notification = new Notification(input.title, {

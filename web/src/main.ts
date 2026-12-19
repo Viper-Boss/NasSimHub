@@ -8,7 +8,9 @@ import {
 } from './state/staleAssetRecovery'
 import './style.css'
 import './styles/homesim.css'
+import './styles/redesign.css'
 import { initializeAppearance } from './state/appearance'
+import { initializeCompanion } from './state/companion'
 
 initializeAppearance()
 
@@ -21,4 +23,5 @@ async function mount(): Promise<void> {
   createApp(App).use(i18n).use(router).mount('#app')
 }
 
+initializeCompanion()
 void mount()

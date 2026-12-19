@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { routeSection, workspacePath } from '../components/settings/settingsNavigation'
 import AppShell from '../components/AppShell.vue'
 import { ensureSession, sessionState } from '../state/session'
 import {
@@ -49,6 +50,11 @@ const router = createRouter({
           meta: { communication: true }
         },
         {
+          path: 'center/:tab?',
+          name: 'center',
+          component: () => import('../views/HubCenter.vue')
+        },
+        {
           path: 'traffic',
           name: 'traffic',
           component: () => import('../views/TrafficView.vue')
@@ -56,7 +62,7 @@ const router = createRouter({
         {
           path: 'sim-nodes',
           name: 'sim-nodes',
-          component: () => import('../views/NasSimHubNodesView.vue')
+          redirect: to => ({ name: 'settings', params: { section: 'node-pairing' }, query: to.query, hash: to.hash })
         },
         {
           path: 'nmobile',
@@ -64,13 +70,25 @@ const router = createRouter({
           component: () => import('../views/NMobileChatView.vue')
         },
         {
+          path: 'links',
+          redirect: { name: 'dashboard' }
+        },
+        {
           path: 'sponsor',
           name: 'sponsor',
           component: () => import('../views/SponsorView.vue')
         },
         {
+          path: 'devices',
+          name: 'device-home',
+          component: () => import('../views/SettingsView.vue')
+        },
+        { path: 'network', redirect: { name: 'traffic' } },
+        { path: 'communication', redirect: { name: 'messages' } },
+        {
           path: 'settings/:section?',
           name: 'settings',
+          alias: ['devices/:section?', 'network/:section?', 'communication/:section?'],
           component: () => import('../views/SettingsView.vue')
         }
       ]
@@ -80,6 +98,15 @@ const router = createRouter({
 })
 
 router.beforeEach(async to => {
+  if (to.name === 'settings' && ['telegram', 'bark', 'sms-forward'].includes(String(to.params.section))) {
+    return { name: 'settings', params: { section: 'forwarding' }, query: to.query.from === 'messages' ? { from: 'messages' } : {}, replace: true }
+  }
+  if (to.name === 'settings') {
+    const section = routeSection(to)
+    const canonical = workspacePath(section)
+    if (canonical && to.path !== canonical) return { path: canonical, query: to.query, hash: to.hash, replace: true }
+    if (!canonical && !to.path.startsWith('/settings')) return { name: 'settings', replace: true }
+  }
   if (to.name === 'messages') {
     const threadReference = to.params.threadRef
     const hasCompose = Object.prototype.hasOwnProperty.call(
@@ -123,7 +150,7 @@ router.beforeEach(async to => {
   // These pages are backed only by administrator routes; a member would see
   // nothing but refusals.
   if (
-    (to.name === 'nmobile' || to.name === 'sim-nodes') &&
+    (to.name === 'nmobile' || (to.name === 'settings' && to.params.section === 'node-pairing')) &&
     sessionState.role !== 'admin'
   ) {
     return { name: 'dashboard', replace: true }

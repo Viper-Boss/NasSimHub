@@ -2614,7 +2614,7 @@ export async function saveCallFilter(filter: CallFilterPolicy): Promise<{ filter
   return { filter: result.filter, state: result.state || '', runtime_ready: result.runtime_ready === true }
 }
 
-export type ForwarderChannelConfig = { webhook_url?: string; secret?: string; credential_ref?: string; nkn_topic?: string; nkn_addresses?: string }
+export type ForwarderChannelConfig = { webhook_url?: string; secret?: string; secret_set?: boolean; credential_ref?: string; nkn_topic?: string; nkn_addresses?: string }
 
 export type ForwarderChannel = {
   id: string
@@ -2681,7 +2681,7 @@ export async function saveNKNSettings(settings: NKNSettingsResponse['settings'])
 }
 
 export async function getForwarderSettings(): Promise<{ settings: ForwarderSettings; max_channels: number; runtime_ready: boolean }> {
-  if (fixtureMode) throw new Error('当前为演示模式，转发渠道未连接 NAS。')
+  if (fixtureMode) return { settings: { revision: 1, forwarders: [] }, max_channels: 8, runtime_ready: false }
   const result = await get(`${API_ROOT}/settings/homesim/forwarders`) as { settings?: ForwarderSettings; max_channels?: number; runtime_ready?: boolean }
   if (!result?.settings || !Array.isArray(result.settings.forwarders) || !Number.isInteger(result.settings.revision)) throw new Error('转发渠道响应无效。')
   return {
@@ -2694,13 +2694,14 @@ export async function getForwarderSettings(): Promise<{ settings: ForwarderSetti
 export async function saveForwarderSettings(next: ForwarderSettings): Promise<{ settings: ForwarderSettings; runtime_ready: boolean }> {
   if (fixtureMode) throw new Error('当前为演示模式，转发渠道未保存到 NAS。')
   const result = await writeJSON(`${API_ROOT}/settings/homesim/forwarders`, 'PUT', next, 200) as { settings?: ForwarderSettings; runtime_ready?: boolean }
-  if (!result?.settings || !Number.isInteger(result.settings.revision)) throw new Error('保存响应无效，请重新加载确认结果。')
+  if (!Array.isArray(result?.settings?.forwarders) || !Number.isInteger(result.settings.revision)) throw new Error('保存响应无效，请重新加载确认结果。')
   return { settings: result.settings, runtime_ready: result.runtime_ready === true }
 }
 
 export async function testForwarderChannel(channel: ForwarderChannel): Promise<void> {
   if (fixtureMode) throw new Error('当前为演示模式，无法发送测试消息。')
-  await writeJSON(`${API_ROOT}/settings/homesim/forwarders/test`, 'POST', channel, 200)
+  const result = await writeJSON(`${API_ROOT}/settings/homesim/forwarders/test`, 'POST', channel, 200) as { sent?: boolean }
+  if (result?.sent !== true) throw new Error('服务器未确认测试请求。')
 }
 
 export interface NKNNodeSettings {

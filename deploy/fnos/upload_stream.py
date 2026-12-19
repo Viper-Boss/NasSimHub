@@ -3,21 +3,29 @@
 fnOS's SFTP server rejects paramiko `put` for larger files with a bogus
 ENOENT (size attribute in the open request), but plain open+write works.
 Usage: python upload_stream.py <local> <remote>
-Env: NAS_HOST / NAS_USER / NAS_PASS
+Env: NAS_HOST / NAS_USER / NAS_PASS, optional NAS_PORT (default 22),
+NAS_SSH_KNOWN_HOSTS (custom known_hosts file), and NAS_SSH_HOST_KEY_SHA256
+(pinned SHA256:<base64> or hex server host key fingerprint).
 """
 import os
+from pathlib import Path
 import time
 import sys
 
-import paramiko
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from ssh_host_key import connect_ssh
 
 
 def upload_once(local: str, remote: str) -> tuple[int, int]:
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(os.environ["NAS_HOST"],
-                   username=os.environ["NAS_USER"],
-                   password=os.environ["NAS_PASS"], timeout=15)
+    client = connect_ssh(
+        os.environ["NAS_HOST"],
+        os.environ["NAS_USER"],
+        os.environ["NAS_PASS"],
+        timeout=15,
+    )
     try:
         sftp = client.open_sftp()
         total = 0

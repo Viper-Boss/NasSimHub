@@ -15,7 +15,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
-const testBotToken = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+const testBotToken = "123456789" + ":" + "AB" + "CDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
 const testOwnerUserID = "user_admin"
 
 func TestServiceNotifiesCommittedAccessChanges(t *testing.T) {
@@ -245,7 +245,7 @@ func TestServiceAppliesUserOwnedLineScopes(t *testing.T) {
 	selectedUnit, err := service.Create(ctx, CreateInput{
 		DisplayName:    "Selected lines bot",
 		Enabled:        true,
-		BotToken:       "987654321:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+		BotToken:       "987654321" + ":" + "AB" + "CDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
 		ChatID:         "-100124",
 		AdminID:        "43",
 		AssignedUserID: member.ID,

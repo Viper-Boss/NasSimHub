@@ -1,0 +1,416 @@
+/* NasSimHub midnight redesign layer.
+   Feature logic stays in the original Vue components; this file owns the new
+   visual language so the full application remains maintainable. */
+:root {
+  --background: #090f1c;
+  --panel-highlight: inset 0 1px 0 rgb(255 255 255 / 3%);
+  --elevation: 0 6px 24px rgb(0 6 25 / 10%);
+  --elevation-sm: 0 2px 6px rgb(0 6 25 / 6%);
+  --surface: #101a2b;
+  --surface-subtle: #142036;
+  --surface-hover: #1b2d47;
+  --surface-selected: #243c59;
+  --text: #eff5ff;
+  --ink: var(--text);
+  --muted: #96a8c3;
+  --muted-strong: #c0cfe4;
+  --faint: #8193ae;
+  --border: #213149;
+  --border-strong: #334969;
+  --accent: #54bcfa;
+  --accent-strong: #86d9ff;
+  --accent-soft: #54bcfa16;
+  --accent-border: #54bcfa40;
+  --accent-border-strong: #54bcfa70;
+  --success: #48deb1;
+  --success-soft: #103432;
+  --success-border: #1e534a;
+  --success-border-strong: #277862;
+  --blue: #83b8ef;
+  --blue-soft: #1b2a3c;
+  --warning: #e9c17c;
+  --warning-strong: #f4d59f;
+  --warning-soft: #332b1c;
+  --warning-border: #5e4e31;
+  --favorite: #e9c17c;
+  --favorite-border: #5e4e31;
+  --danger: #ef7c70;
+  --danger-strong: #ffaaa1;
+  --danger-soft: #382120;
+  --danger-border: #693b36;
+  --danger-border-strong: #8f4d45;
+  --on-accent: #061524;
+  --control-muted: #273950;
+  --skeleton: #1c2a42;
+  --shadow: 0 18px 48px rgb(0 0 0 / 38%);
+  --shadow-lg: 0 28px 80px rgb(0 0 0 / 48%);
+  --radius-xs: 5px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-control: 11px;
+  --radius-surface: 16px;
+  --radius-dialog: 24px;
+  --rail-width: 212px;
+  --header-height: 68px;
+  --dashboard-card-track: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  --hs-gradient-start: #087ecf;
+  --hs-gradient-end: #4468ee;
+  --signal-glow: 0 8px 28px #54bcfa24;
+  font-family: "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+html[data-theme="light"] {
+  --background: #f0f5fc;
+  --surface: #ffffff;
+  --surface-subtle: #f5f8fc;
+  --surface-hover: #e9eff8;
+  --surface-selected: #e1efff;
+  --text: #13223c;
+  --ink: var(--text);
+  --muted: #526783;
+  --muted-strong: #344865;
+  --faint: #607493;
+  --border: #dce5f0;
+  --border-strong: #c7d5e7;
+  --accent: #0968cb;
+  --accent-strong: #0757ab;
+  --accent-soft: #e1efff;
+  --accent-border: #b7d6fa;
+  --accent-border-strong: #7ab7ff;
+  --hs-gradient-start: #0968cb;
+  --hs-gradient-end: #0757ab;
+  --success: #287a4b;
+  --success-soft: #e7f5ec;
+  --success-border: #b6dbc4;
+  --blue: #286aa8;
+  --blue-soft: #e8f2fc;
+  --warning: #936719;
+  --warning-strong: #76500e;
+  --warning-soft: #fbf2dd;
+  --warning-border: #e4cf9d;
+  --danger: #bf4b41;
+  --danger-strong: #9f3028;
+  --danger-soft: #fcebe8;
+  --danger-border: #edbcb5;
+  --on-accent: #ffffff;
+  --control-muted: #d8e1ef;
+  --skeleton: #dae5f4;
+  --shadow: 0 18px 48px rgb(67 48 30 / 10%);
+  --shadow-lg: 0 28px 80px rgb(67 48 30 / 16%);
+  color-scheme: light;
+}
+
+body { background: var(--background); }
+button, a, input, textarea, select { letter-spacing: 0; }
+button:focus-visible, a:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
+::selection { color: var(--on-accent); background: var(--accent); }
+
+.app-shell { grid-template-columns: var(--rail-width) minmax(0, 1fr); }
+.rail { padding: 0 16px 16px; background: var(--surface); overflow: visible; }
+.brand-mark-wrap { flex: 0 0 auto; margin: 0 -2px; }
+.brand-mark {
+  width: 100%; height: auto; min-height: 76px; padding: 22px 7px 24px;
+  flex: 0 0 auto;
+  justify-content: flex-start; gap: 11px; color: var(--text);
+  background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+}
+.brand-mark:hover { background: transparent; }
+.brand-mark__logo {
+  display: grid; width: 40px; height: 40px; flex: 0 0 40px; place-items: center;
+  color: #171717; background: var(--accent); border-radius: 12px;
+  box-shadow: 0 8px 28px #54bcfa24;
+}
+.brand-mark__logo svg { width: 26px; height: 26px; }
+.brand-mark__identity { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: flex-start; gap: 1px; }
+.brand-mark__name { overflow: hidden; max-width: 100%; font-size: 17px; font-weight: 800; letter-spacing: -.5px; text-overflow: ellipsis; white-space: nowrap; }
+.brand-mark__identity small { color: var(--faint); font-size: 9px; font-weight: 700; letter-spacing: 2px; }
+.brand-mark__avatar { width: 30px !important; height: 30px !important; flex: 0 0 30px !important; margin-left: auto; }
+.brand-mark__avatar .avatar { width: 30px !important; height: 30px !important; font-size: 10px !important; }
+.rail__primary, .rail__secondary { position: relative; gap: 5px; padding: 12px 0; overflow: visible; }
+.rail__primary::before, .rail__secondary::before {
+  display: block; padding: 8px 12px 9px; color: var(--faint); content: attr(data-label);
+  font-size: 10px; font-weight: 700; letter-spacing: 1.6px;
+}
+.rail__secondary::before { content: attr(data-label); }
+.rail__secondary { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border); }
+.rail-link {
+  width: 100%; min-height: 43px; flex-direction: row; justify-content: flex-start;
+  gap: 12px; padding: 0 12px; font-size: 13px; font-weight: 500; border-radius: 11px;
+}
+.rail-link svg { width: 19px; height: 19px; }
+.rail-link.is-current { color: var(--accent); background: var(--accent-soft); }
+.rail-link.is-current::before { top: 11px; bottom: 11px; left: -16px; width: 3px; border-radius: 0 3px 3px 0; }
+.shell-header { gap: 16px; padding: 0 30px; background: var(--background); border-bottom-color: var(--border); }
+.shell-location { color: var(--faint); font-size: 12px; }
+.shell-location strong { color: var(--muted-strong); font-weight: 600; }
+.shell-header__loc { min-width: 180px; }
+.route-stage { background: var(--background); }
+.app-shell .rail__secondary { margin-top: auto; }
+.app-shell .rail-link { min-height: 44px; }
+.workspace-section-nav {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: auto hidden;
+  padding: 9px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+.workspace-section-nav a {
+  display: inline-flex;
+  min-height: 40px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 11px;
+  border-radius: var(--radius-md);
+  color: var(--muted-strong);
+  font-size: .85rem;
+}
+.workspace-section-nav a:is(:hover, :focus-visible) { background: var(--surface-hover); }
+.workspace-section-nav a.is-current { color: var(--accent-strong); background: var(--accent-soft); }
+:is(.route-stage--devices, .route-stage--network) .settings-workspace { grid-template-columns: minmax(0, 1fr); }
+:is(.route-stage--devices, .route-stage--network) .settings-list-pane { display: none; }
+@media (min-width: 861px) {
+  .app-shell .route-stage--devices .device-workspace {
+    display: grid;
+    grid-template-columns: minmax(240px, 30%) minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .app-shell .route-stage--devices :is(.device-workspace__selector, .device-workspace__detail) { overflow: auto; }
+  .app-shell .route-stage--devices .device-workspace__selector { border-block-end: 0; border-inline-end: 1px solid var(--border); }
+  .app-shell .route-stage--devices .module-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Shared surfaces and controls. */
+.primary-button, .secondary-button, .action-button, .pane-create-button { border-radius: 11px; }
+.primary-button { font-weight: 750; box-shadow: 0 6px 20px #54bcfa18; }
+.secondary-button { background: var(--surface); }
+.icon-button { border-radius: 10px; }
+input:not(.credentials input):not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select {
+  background: var(--surface-subtle) !important; border-color: var(--border) !important; border-radius: 11px !important;
+}
+input:not(.credentials input):not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus, textarea:focus, select:focus {
+  border-color: var(--accent-border-strong) !important; box-shadow: 0 0 0 3px var(--accent-soft) !important;
+}
+
+/* Dashboard/content cards. */
+.dashboard-workspace, .dashboard-detail-scroll, .traffic-page, .traffic-page__scroll,
+.settings-workspace, .settings-detail, .sim-nodes-page, .nmobile-page, .sponsor-page { background: var(--background); }
+.dashboard-overview-heading { padding: 30px 30px 18px; }
+.dashboard-overview-heading h1, .traffic-page__header h1, .settings-header h1 { font-size: 26px; font-weight: 800; letter-spacing: -.7px; }
+.dashboard-overview-heading p, .traffic-page__header p, .settings-header p { color: var(--muted); }
+.dashboard-summary-card, .dashboard-device-group,
+.traffic-line-card, .settings-card, .module-card, .metric-card,
+.panel, .list-pane, .detail-pane {
+  background: var(--surface) !important; border-color: var(--border) !important; border-radius: var(--radius-surface) !important;
+}
+.dashboard-summary-card:hover, .traffic-line-card:hover { border-color: var(--accent-border) !important; }
+.section-heading, .card-heading { color: var(--muted-strong); }
+
+/* Lists feel like the redesign's quiet communication feed. */
+.message-thread-list, .call-history-list, .contact-list, .recording-list { background: transparent; }
+.message-thread-item, .call-history-item, .contact-row, .selectable-list-row { border-radius: 12px; }
+.message-thread-item.is-active, .call-history-item.is-selected, .contact-row.is-selected, .selectable-list-row.is-selected {
+  background: var(--accent-soft) !important;
+}
+
+/* Login stays on-brand rather than falling back to the old blue shell. */
+.login-page { background: radial-gradient(circle at 75% 15%, #54bcfa12, transparent 35%), var(--background); }
+.login-panel, .login-card { background: var(--surface); border-color: var(--border); border-radius: 24px; box-shadow: var(--shadow-lg); }
+.login-brand > span { background: var(--accent); border-radius: 12px; }
+.login-submit, .app-shell .message-row--outgoing .message-bubble,
+body .dialer-panel .call-button {
+  color: white;
+  background: linear-gradient(120deg, var(--hs-gradient-start), var(--hs-gradient-end));
+}
+
+/* Wide desktops get a calmer, more spacious workspace. */
+@media (min-width: 1480px) {
+  .shell-header { padding-right: 38px; padding-left: 38px; }
+  .dashboard-overview-heading { padding: 36px 38px 22px; }
+}
+
+@media (max-width: 1100px) {
+  :root { --rail-width: 182px; }
+  .rail { padding-right: 12px; padding-left: 12px; }
+  .rail-link.is-current::before { left: -12px; }
+  .brand-mark__identity small { letter-spacing: 1.4px; }
+  .shell-header { padding: 0 22px; }
+}
+
+@media (max-width: 860px) {
+  :root { --rail-width: 0px; --header-height: 64px; }
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .rail { display: none; }
+  .app-shell .shell-header {
+    gap: 4px;
+    flex-wrap: nowrap;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+    background: var(--surface);
+  }
+  .app-shell .shell-header.has-fixture-badge { padding-bottom: 29px; }
+  .app-shell .shell-header__loc { display: none; }
+  .shell-header .shell-header__right { flex: 0 0 auto; flex-wrap: nowrap; gap: 3px; }
+  .app-shell .shell-header .global-search { width: 42px; min-width: 0; flex: 0 0 42px; }
+  .app-shell .shell-header .fixture-badge {
+    position: absolute;
+    inset: auto 10px 4px;
+    min-height: 22px;
+    max-width: none;
+    justify-content: center;
+    padding-block: 1px;
+    white-space: nowrap;
+  }
+  .workspace-section-nav { padding-inline: 9px; }
+  .workspace-section-nav.is-hidden-on-mobile { display: none; }
+  .dashboard-overview-heading { padding: 22px 18px 14px; }
+  .dashboard-overview-heading h1, .traffic-page__header h1, .settings-header h1 { font-size: 23px; }
+}
+@media (max-width: 560px) {
+  .app-shell .shell-header .shell-header__right { gap: 0; }
+  .app-shell .shell-header :is(.icon-button, .homesim-appearance, .incoming-call-mode__trigger) {
+    width: 34px;
+    min-height: 40px;
+    flex-basis: 34px;
+  }
+  .app-shell .shell-header .shell-dialer-toggle { display: none; }
+  .app-shell .mobile-brand { font-size: 1rem; }
+}
+
+/* Final pass: the base homesim sheet targets `.brand-mark > span` (higher
+   specificity than a class) and forces a column flex with a gradient tile.
+   Restore the horizontal brand row and the flat logo here so the name
+   and avatar stop stacking and clipping. */
+.app-shell .brand-mark { flex-direction: row; height: auto; flex-basis: auto; }
+.brand-mark > .brand-mark__logo {
+  width: 40px; height: 40px;
+  background: var(--accent); border-radius: 12px;
+  box-shadow: 0 8px 28px #54bcfa24;
+}
+.brand-mark > .brand-mark__identity { width: auto; height: auto; background: none; box-shadow: none; border-radius: 0; }
+.brand-mark > .brand-mark__avatar { width: 30px !important; height: 30px !important; background: none; box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Shared navigation */
+.app-shell { background: var(--background); }
+.app-shell :is(.rail,.brand-mark-wrap,.shell-header) { background: var(--surface); }
+.app-shell .brand-mark { min-height:var(--header-height);padding:12px 6px;gap:10px;border-bottom:1px solid var(--border); }
+.app-shell .brand-mark > .brand-mark__logo { background:none;box-shadow:none;width:36px;height:36px;flex-basis:36px }
+.brand-mark__name { font-weight:650;font-size:16px; }
+.brand-mark__identity small { font-size:9px;letter-spacing:1.6px; }
+.app-shell .rail__primary { padding:16px 0 0;gap:4px; }
+.app-shell .rail__secondary { margin-inline: 0; }
+.app-shell .rail__primary::before,.app-shell .rail__secondary::before,.app-shell .rail-link.is-current::before { display:none }
+.app-shell .rail-link { min-height:42px;font-size:14px;gap:13px;padding-inline:14px;color:var(--muted-strong);border-radius:10px; }
+.app-shell .rail-link:hover { background:var(--surface-hover) }
+.app-shell .rail-link.is-current { color:var(--accent-strong);background:linear-gradient(110deg,var(--surface-selected),var(--accent-soft));box-shadow:none;border-color:var(--accent-border);font-weight:650; }
+.rail-category {font-size:11px;letter-spacing:.08em;color:var(--faint);padding:18px 14px 7px;font-weight:600}
+.app-shell .rail .rail-count {background:var(--accent);color:var(--on-accent);font:600 11px/18px "Segoe UI",sans-serif;margin-left:auto;min-width:19px;padding:0 4px;border-radius:8px;text-align:center}
+.app-shell .shell-location {display:none}
+.app-shell .shell-header .shell-header__loc {min-width:0;flex:0 1 auto}
+.app-shell .shell-header .shell-header__right {margin-left:0}
+.app-shell .shell-header .global-search {margin-left:auto;max-width:320px}
+.app-shell .shell-header .shell-header__controls {gap:3px}
+.app-shell .workspace-section-nav:not(.settings-groups,.settings-sections,.settings-results) {background:var(--surface);padding-block:6px;gap:10px;scrollbar-width:thin;}
+.workspace-section-nav a {border-radius:9px}
+.app-shell .route-stage .workspace-section-nav a.is-current {color:var(--accent-strong);background:var(--accent-soft);font-weight:600}
+.app-shell .mobile-nav {grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface)}
+body .dialer-panel .call-button--hangup {background:var(--danger);color:white}
+@media(min-width:861px) {
+  .app-shell .shell-header {padding-inline:clamp(12px,1.7vw,30px);gap:12px}
+  .app-shell .shell-header .fixture-badge {font-size:11px;padding:5px 9px}
+  .app-shell .route-stage .communication-tab,.app-shell .route-stage .workspace-section-nav.only-communication {display:none}
+  .app-shell .shell-header .line-status-wrap {gap:6px}
+}
+@media(min-width:861px) and (max-width:1100px) {
+  .app-shell .shell-header {gap:6px}
+  .app-shell .shell-header .global-search {min-width:40px}
+  .app-shell .shell-header .fixture-badge {font-size:0;gap:0}
+  .app-shell .rail {padding-inline:10px}
+  .app-shell .rail-link {padding-inline:10px}
+}
+@media(max-width:860px) {
+  .app-shell .shell-header .global-search {max-width:42px}
+  .app-shell .mobile-nav a.is-current {color:var(--accent-strong)}
+}
+
+@media(min-width:861px){
+  .app-shell .shell-header .line-selector.is-compact {flex:0 0 112px}
+  .app-shell .shell-header .global-search {min-width:42px;flex:1 2 160px}
+  .app-shell .shell-header .line-status {min-width:182px}
+  .app-shell .shell-header .shell-header__loc {flex-shrink:0}
+  .app-shell .shell-header .line-status-wrap {max-width:50vw}
+}
+@container (max-width:112px) {
+  .app-shell .global-search__trigger {padding-inline:0;justify-content:center}
+  .app-shell .global-search__trigger :is(span,kbd) {display:none}
+}
+@media(min-width:861px) and (max-width:1100px) {
+  .app-shell .shell-header .line-status-wrap {max-width:none}
+  .app-shell .shell-header .line-status {min-width:168px;max-width:174px;padding-inline:7px}
+  .app-shell .shell-header .nkn-badge {padding-inline:5px;min-width:38px;font-size:10px;gap:3px}
+  .app-shell .shell-header .line-selector.is-compact {flex-basis:92px}
+  .app-shell .shell-header .shell-header__controls {gap:0}
+  .app-shell .shell-header .shell-header__controls .icon-button {width:33px;height:37px}
+}
+
+.app-shell .brand-mark .brand-mark__identity {color:var(--text)}
+.app-shell .shell-header .line-status-pop, .app-shell .shell-header .nkn-pop {max-height:calc(100dvh - var(--header-height) - 20px);overflow:auto;overscroll-behavior:contain}
+.app-shell .traffic-summary {background:none;border:0;gap:12px}
+.app-shell .traffic-page .traffic-summary > div {background:var(--surface);box-shadow:var(--panel-highlight);padding:16px;min-height:84px;border:1px solid var(--border)}
+.app-shell .traffic-summary strong {font-variant-numeric:tabular-nums}
+@media(min-width:861px) and (max-width:1479px) {
+ .app-shell .shell-header.has-fixture-badge .fixture-badge {font-size:0;gap:0;padding:6px}
+ .app-shell .shell-header .line-status__divider {display:none}
+ .app-shell .shell-header .line-status__row {gap:4px}
+ .app-shell .shell-header .line-status__carrier {max-width:70px;overflow:hidden;text-overflow:ellipsis}
+}
+@media(min-width:861px) and (max-width:1100px) {
+ .app-shell .shell-header .incoming-call-mode__trigger span,.app-shell .shell-header .incoming-call-mode__trigger svg:last-child {display:none}
+ .app-shell .shell-header .incoming-call-mode__trigger {width:34px;padding:0;min-width:0;justify-content:center}
+ .app-shell .shell-header .shell-header__controls .icon-button {padding:0;flex:0 0 32px;min-width:32px;width:32px}
+ .app-shell .shell-header .line-selector.is-compact {flex-basis:112px}
+ .app-shell .shell-header .line-selector__control {padding:4px;gap:4px}
+ .app-shell .shell-header .line-status {min-width:182px;max-width:184px;padding-inline:6px}
+ .app-shell .shell-header .line-status__row {gap:3px}
+ .app-shell .shell-header .nkn-badge {margin:0}
+ .app-shell .shell-header .nkn-badge__dot {width:5px;height:5px}
+ .app-shell .shell-header {gap:4px;padding-inline:10px}
+ .app-shell .shell-header .line-status__data {display:none}
+}
+@media(max-width:560px) {
+ .app-shell .traffic-page .traffic-summary > div {padding:10px;gap:8px}
+ .app-shell .traffic-page .traffic-summary {gap:9px}
+ .app-shell .shell-header .homesim-appearance {display:none}
+ .app-shell .shell-header .mobile-brand {font-size:14px}
+}
+@media(max-width:420px) {
+ .app-shell .shell-header .shell-header__controls>.icon-button[aria-pressed] {display:none}
+ .app-shell .shell-header .global-search {flex-basis:36px;min-width:36px}
+ .app-shell .shell-header .global-search__trigger {min-width:36px}
+}
+
+@media(max-width:860px) {
+  /* The off-screen detail panel slides 12px past the list on mobile. */
+  .app-shell .route-view > .workspace {overflow:clip}
+}
+
+.app-shell .dashboard-workspace .dashboard-overview-heading {padding:8px 0 18px}
+.app-shell .dashboard-workspace .dashboard-summary-card {min-height:106px;padding:14px;gap:4px}
+.app-shell .dashboard-workspace .dashboard-summary-value {font-size:1.55rem}
+.app-shell .dashboard-workspace .dashboard-detail-section {background:transparent;border:none}
+.app-shell .dashboard-workspace .dashboard-detail-section>header {align-items:center}
+.app-shell .dashboard-workspace .dashboard-device-group {padding:16px}
+.app-shell .dashboard-workspace .dashboard-detail-scroll {container:detail / inline-size}
+@container detail (max-width:710px) {
+  .app-shell .dashboard-workspace .traffic-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .app-shell .dashboard-workspace .traffic-summary>div {min-height:72px;padding:10px}
+}
+@container dashboard (max-width:340px) {
+  .app-shell .meters article small {font-size:10px}
+}

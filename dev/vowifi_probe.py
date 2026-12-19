@@ -8,14 +8,24 @@
 4. Probe UDP 500/4500 of the ePDG from cellular and broadband bearers with a
    real IKEv2 IKE_SA_INIT; any reply proves reachability.
 5. Turn modem data back off.
+
+SSH host key verification uses system and ~/.ssh/known_hosts by default and
+rejects unknown host keys. Optional env vars: NAS_PORT (default 22),
+NAS_SSH_KNOWN_HOSTS, and NAS_SSH_HOST_KEY_SHA256 (SHA256:<base64> or hex pin).
 """
 import os
+from pathlib import Path
 import shlex
 import socket
 import struct
+import sys
 import time
 
-import paramiko
+_FNOS_DIR = Path(__file__).resolve().parents[1] / "deploy" / "fnos"
+if str(_FNOS_DIR) not in sys.path:
+    sys.path.insert(0, str(_FNOS_DIR))
+
+from ssh_host_key import connect_ssh
 
 NAS_HOST = os.environ.get("NAS_HOST", "")
 NAS_USER = os.environ.get("NAS_USER", "")
@@ -31,9 +41,7 @@ class Ssh:
     def __init__(self):
         if not all((NAS_HOST, NAS_USER, NAS_PASS, ECM_IF)):
             raise SystemExit("Set NAS_HOST, NAS_USER, NAS_PASS and NAS_ECM_IF explicitly")
-        self.client = paramiko.SSHClient()
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        self.client.connect(NAS_HOST, username=NAS_USER, password=NAS_PASS, timeout=15)
+        self.client = connect_ssh(NAS_HOST, NAS_USER, NAS_PASS, timeout=15)
 
     def run(self, cmd, stdin_text=None, timeout=60):
         _stdin, out, err = self.client.exec_command(cmd, timeout=timeout)

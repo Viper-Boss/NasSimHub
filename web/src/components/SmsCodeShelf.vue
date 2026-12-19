@@ -1,20 +1,31 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { KeyRound, Trash2, X } from '@lucide/vue'
+import { ChevronRight, KeyRound, Trash2, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
-import { messageResources } from '../state/workspace'
+import { loadMoreThreads, messageResources, threadsPagination } from '../state/workspace'
 import type { MessageThread, Message } from '../api/types'
 import { gateway } from '../api/client'
 import { collectCodeSuggestions } from '../utils/smsInsight'
 import { formatRelativeDate } from '../utils/format'
-import { groupedPhone, messageTime } from '../utils/homesimDisplay'
+import { groupedPhone } from '../utils/homesimDisplay'
 import { requestConfirmation } from '../state/confirmation'
-import OverlayDialog from './OverlayDialog.vue'
+import InfiniteScrollTrigger from './InfiniteScrollTrigger.vue'
+import ListItemStatusRail from './ListItemStatusRail.vue'
 import SmsCodeButton from './SmsCodeButton.vue'
-const props = defineProps<{ threads: MessageThread[]; lineFilter?: string }>()
-const emit = defineEmits<{ select: [threadKey: string] }>()
+import OverlayDialog from './OverlayDialog.vue'
+const props = defineProps<{ threads: MessageThread[]; lineFilter?: string; selectedKey?: string }>()
+const emit = defineEmits<{ select: [threadKey: string]; deleted: [threadKeys: string[]] }>()
 const { t } = useI18n()
 const expanded = ref(false)
+const scanCancelled = ref(false)
+function closeHistory(): void {
+  if (scanning.value) cancelScan()
+  expanded.value = false
+}
+function openThread(threadKey: string): void {
+  closeHistory()
+  emit('select', threadKey)
+}
 const scannedThreads = ref<MessageThread[]>([])
 const scanned = ref<Record<string, { data: Message[] }>>({})
 const scanning = ref(false)
@@ -23,17 +34,41 @@ const scanComplete = ref(false)
 const scannedCount = ref(0)
 let generation = 0
 const dismissed = ref(new Set<string>())
-const codes = computed(() => collectCodeSuggestions(props.threads, messageResources, props.lineFilter).filter(item => !dismissed.value.has(item.key)))
-const library = computed(() => scannedThreads.value.length
-  ? collectCodeSuggestions(scannedThreads.value, scanned.value, props.lineFilter, Number.MAX_SAFE_INTEGER, false).filter(item => !dismissed.value.has(item.key))
-  : codes.value)
-const recent = computed(() => (scanComplete.value ? library.value : codes.value).slice(0, 3))
-function cancelScan(): void { generation++; scanning.value = false }
-watch(expanded, open => { if (!open) cancelScan() })
-watch(() => props.lineFilter, () => { cancelScan(); scannedThreads.value = []; scanned.value = {}; scanComplete.value = false; scannedCount.value = 0 })
+const codes = computed(() => {
+  const threads = new Map([...scannedThreads.value, ...props.threads].map(thread => [thread.key, thread]))
+  const messages: Record<string, { data: Message[] }> = { ...scanned.value }
+  for (const key of threads.keys()) {
+    const loaded = messageResources[key]?.data
+    if (loaded?.length) messages[key] = { data: [...loaded, ...(messages[key]?.data || [])] }
+  }
+  return collectCodeSuggestions([...threads.values()], messages, props.lineFilter, Infinity)
+    .filter(item => !dismissed.value.has(item.key))
+})
+function cancelScan(): void {
+  generation++
+  if (scanning.value) scanCancelled.value = true
+  scanning.value = false
+}
+function resetScan(): void {
+  cancelScan()
+  scanCancelled.value = false
+  scannedThreads.value = []
+  scanned.value = {}
+  scanComplete.value = false
+  scanError.value = ''
+  scannedCount.value = 0
+}
+watch(() => props.lineFilter, resetScan)
+// A completed scan must never resurrect a conversation removed from the inbox.
+watch(() => props.threads, (next, previous) => {
+  if (!scanning.value && !scannedThreads.value.length) return
+  const keys = new Set(next.map(thread => thread.key))
+  if (previous.some(thread => !keys.has(thread.key))) resetScan()
+})
 onBeforeUnmount(cancelScan)
 async function scanAll(): Promise<void> {
-  if (scanning.value) return
+  if (scanning.value || deleting.value) return
+  scanCancelled.value = false
   const run = ++generation
   scanning.value = true; scanComplete.value = false; scanError.value = ''; scannedCount.value = 0
   scannedThreads.value = []; scanned.value = {}
@@ -71,14 +106,11 @@ async function scanAll(): Promise<void> {
     if (run === generation) scanError.value = error instanceof Error ? error.message : t('homesim.scanFailed')
   } finally { if (run === generation) scanning.value = false }
 }
-function select(key: string): void { expanded.value = false; emit('select', key) }
-function openLibrary(): void { expanded.value = true; void scanAll() }
-
 const clearing = ref(false)
 // Clear only the current view. A code-bearing thread can also contain ordinary SMS.
 async function clearCodes(): Promise<void> {
   if (clearing.value) return
-  const source = scanComplete.value ? library.value : codes.value
+  const source = codes.value
   if (!source.length) return
   const confirmed = await requestConfirmation({
     title: t('homesim.clearCodesTitle'),
@@ -95,95 +127,145 @@ async function clearCodes(): Promise<void> {
     clearing.value = false
   }
 }
+
+const deleting = ref(false)
+const deleteError = ref('')
+async function deleteAllCodes(): Promise<void> {
+  if (!gateway.deleteVerificationCodes || deleting.value || (props.lineFilter && props.lineFilter !== 'all')) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    const confirmed = await requestConfirmation({
+      title: t('homesim.deleteCodesTitle'),
+      message: t('homesim.deleteCodesMessage'),
+      confirmLabel: t('homesim.deleteAllCodes'),
+      tone: 'danger'
+    })
+    if (!confirmed) return
+    resetScan()
+    const threadKeys = await gateway.deleteVerificationCodes()
+    emit('deleted', threadKeys)
+  } catch (error) {
+    deleteError.value = error instanceof Error ? error.message : t('homesim.deleteCodesFailed')
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
   <section class="sms-code-shelf" :aria-label="t('homesim.codes')">
     <header>
-      <strong><KeyRound :size="16" aria-hidden="true" />{{ t('homesim.codes') }}</strong>
-      <span class="sms-code-shelf__header-actions">
-        <button
-          v-if="recent.length"
-          type="button"
-          class="text-button sms-code-shelf__clear"
-          :disabled="clearing"
-          @click="clearCodes"
-        ><Trash2 :size="14" aria-hidden="true" />{{ t('homesim.clearCodes') }}</button>
-        <button type="button" class="text-button" @click="openLibrary">{{ t('homesim.allCodes', { count: library.length }) }}</button>
-      </span>
+      <KeyRound :size="15" />
+      <strong>{{ t('homesim.codes') }}</strong>
+      <button type="button" class="text-button" aria-haspopup="dialog" @click="expanded = true">
+        {{ t('homesim.allCodes', { count: codes.length }) }}<ChevronRight :size="14" />
+      </button>
+      <slot name="actions" />
     </header>
-    <p class="sms-code-shelf__scope">{{ t('homesim.previewScope') }}</p>
-    <div class="sms-code-shelf__list">
-      <div v-for="item in recent" :key="item.key" class="sms-code-shelf__item">
-        <button type="button" class="sms-code-shelf__identity" @click="select(item.threadKey)">
-          <span class="sms-code-shelf__meta">
-            <small v-if="item.source">{{ item.source }}</small>
-            <time :datetime="item.timestamp">{{ formatRelativeDate(item.timestamp) }}</time>
-          </span>
-          <code>{{ item.code }}</code>
-        </button>
-        <SmsCodeButton :code="item.code" />
-      </div>
-      <p v-if="!recent.length" class="sms-code-shelf__empty">{{ t('homesim.noCodes') }}</p>
+    <div v-if="codes.length" class="recent-codes">
+      <SmsCodeButton v-for="item in codes.slice(0, 3)" :key="item.key"
+        :code="item.code" :source="item.source" :when="formatRelativeDate(item.timestamp)"
+        :title="item.previewOnly ? t('homesim.previewScope') : item.source"
+      />
     </div>
   </section>
-  <OverlayDialog :open="expanded" size="large" labelledby="homesim-codes-title" @close="expanded = false">
-    <section class="sms-code-library">
-      <header><h2 id="homesim-codes-title">{{ t('homesim.codes') }}</h2><button type="button" class="icon-button" :aria-label="t('common.close')" @click="expanded = false"><X :size="20" /></button></header>
-      <div class="sms-code-library__toolbar">
-        <p>{{ t('homesim.codeScope') }}</p>
-        <button
-          v-if="library.length"
-          type="button"
-          class="text-button sms-code-shelf__clear"
-          :disabled="clearing"
-          @click="clearCodes"
-        ><Trash2 :size="14" aria-hidden="true" />{{ t('homesim.clearCodes') }}</button>
-      </div>
-      <div class="sms-code-library__actions">
-        <button type="button" class="secondary-button" :disabled="scanning" @click="scanAll">{{ t(scanning ? 'homesim.scanningCodes' : 'homesim.scanCodes') }}</button>
-        <button v-if="scanning" type="button" class="text-button" @click="cancelScan(); scanError = t('homesim.scanCancelled')">{{ t('common.cancel') }}</button>
-      </div>
-      <p role="status">{{ scannedCount }} {{ t('homesim.scannedMessages') }} · {{ scanComplete ? t('homesim.scanDone') : t('homesim.codeScope') }}</p>
-      <p v-if="scanError" class="field-error" role="alert">{{ scanError }}</p>
-      <div v-for="item in library" :key="item.key" class="sms-code-shelf__item sms-code-shelf__item--full">
-        <button type="button" class="sms-code-shelf__identity" @click="select(item.threadKey)">
-          <span class="sms-code-shelf__meta">
-            <small>{{ item.source }} · {{ groupedPhone(item.peer) }}</small>
-            <time :datetime="item.timestamp">{{ messageTime(item.timestamp) }}</time>
-          </span>
-          <code>{{ item.code }}</code>
+
+  <OverlayDialog :open="expanded" :label="t('homesim.codes')" @close="closeHistory">
+    <section class="code-history">
+      <header>
+        <h2>{{ t('homesim.codes') }}</h2>
+        <button type="button" class="icon-button" :aria-label="t('common.close')" @click="closeHistory">
+          <X :size="18" />
         </button>
-        <SmsCodeButton :code="item.code" />
-        <p class="sms-code-message">{{ item.content }}</p>
+      </header>
+      <p>{{ t('homesim.codeScope') }}</p>
+      <div class="code-history__tools">
+        <button v-if="!scanComplete && !scanning" type="button" class="secondary-button" :disabled="deleting" @click="scanAll">
+          {{ t('homesim.scanCodes') }}
+        </button>
+        <template v-if="scanning">
+          <span role="status">{{ t('homesim.scanningCodes') }} {{ scannedCount }}</span>
+          <button type="button" class="text-button" @click="cancelScan">{{ t('common.cancel') }}</button>
+        </template>
+        <span v-else-if="scanComplete" role="status">{{ t('homesim.scanDone') }} · {{ scannedCount }} {{ t('homesim.scannedMessages') }}</span>
+        <span v-else-if="scanCancelled" role="status">{{ t('homesim.scanCancelled') }}</span>
+        <p v-if="scanError" class="field-error" role="alert">{{ scanError }}</p>
       </div>
+      <div class="item-list sms-code-shelf__list">
+        <div
+          v-for="item in codes"
+          :key="item.key"
+          class="list-item sms-code-shelf__item"
+          :class="{ 'is-selected': item.threadKey === selectedKey }"
+        >
+          <button
+            type="button"
+            class="list-item__content sms-code-shelf__identity"
+            :aria-current="item.threadKey === selectedKey ? 'true' : undefined"
+            :title="item.previewOnly ? t('homesim.previewScope') : item.source"
+            @click="openThread(item.threadKey)"
+          >
+            <strong>{{ item.source }}</strong>
+            <code>{{ item.code }}</code>
+            <small>{{ groupedPhone(item.peer) }}</small>
+          </button>
+          <ListItemStatusRail :date="formatRelativeDate(item.timestamp)" :date-time="item.timestamp">
+            <SmsCodeButton :code="item.code" />
+          </ListItemStatusRail>
+        </div>
+        <p v-if="!codes.length && !scanning" class="sms-code-shelf__empty">{{ t('homesim.noCodes') }}</p>
+        <InfiniteScrollTrigger
+          v-if="!scanning && !scanComplete"
+          :has-more="threadsPagination.hasMore"
+          :loading="threadsPagination.loadingMore"
+          :error="threadsPagination.error"
+          :loading-label="t('messages.loading')"
+          :retry-label="t('common.retry')"
+          @load="loadMoreThreads"
+        />
+      </div>
+      <footer>
+        <button v-if="codes.length" type="button" class="text-button" :disabled="clearing || deleting" @click="clearCodes">{{ t('homesim.clearCodes') }}</button>
+        <button v-if="!lineFilter || lineFilter === 'all'" type="button"
+          class="secondary-button sms-code-shelf__delete"
+          :disabled="deleting || !gateway.deleteVerificationCodes"
+          :title="!gateway.deleteVerificationCodes ? t('homesim.deleteCodesUnavailable') : undefined"
+          @click="deleteAllCodes">
+          <Trash2 :size="16" aria-hidden="true" />{{ t('homesim.deleteAllCodes') }}
+        </button>
+        <p v-if="deleteError" class="field-error" role="alert">{{ deleteError }}</p>
+      </footer>
     </section>
   </OverlayDialog>
 </template>
 
 <style scoped>
-.sms-code-shelf { flex: 0 0 auto; padding: 14px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
-.sms-code-shelf header, .sms-code-library header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sms-code-shelf header strong { display: flex; align-items: center; gap: 8px; font-size: .875rem; }
-.sms-code-shelf header strong svg { color: var(--accent); }
-.sms-code-shelf__scope, .sms-code-library > p { color: var(--muted); font-size: .75rem; line-height: 1.5; margin: 8px 0; }
-.sms-code-shelf__list { max-height: min(280px, 32dvh); overflow-y: auto; }
-.sms-code-shelf__item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-top: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-control); }
-.sms-code-shelf__identity { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; color: var(--text); background: transparent; text-align: left; }
-.sms-code-shelf__meta { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
-.sms-code-shelf__meta small { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sms-code-shelf__meta time { flex: 0 0 auto; }
-.sms-code-shelf__identity code { color: var(--accent); font-size: 1.25rem; letter-spacing: .07em; user-select: text; }
-.sms-code-shelf__identity time { font-size: .75rem; color: var(--muted); }
-.sms-code-shelf__empty { color: var(--muted); font-size: .875rem; padding: 10px 0; }
-.sms-code-shelf__header-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 10px; }
-.sms-code-shelf__clear { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); }
-.sms-code-library__toolbar { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.sms-code-library__toolbar p { margin: 0; }
-.sms-code-library__actions { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
-.sms-code-shelf__item--full { flex-wrap: wrap; }
-.sms-code-message { flex-basis: 100%; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
-.sms-code-library { padding: 24px; width: min(560px, 100%); max-height: 80dvh; overflow-y: auto; }
-.sms-code-library h2 { font-size: 1.25rem; }
-@media (max-height: 700px) { .sms-code-shelf__list { max-height: 115px; } }
+.sms-code-shelf { padding: 0 12px; }
+.sms-code-shelf header, .code-history header, .code-history footer, .code-history__tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.sms-code-shelf header { min-height: 40px; font-size: .85rem; }
+.sms-code-shelf header > svg { color: var(--accent-strong); }
+.sms-code-shelf .text-button { display: inline-flex; align-items: center; margin-inline-start: auto; font-size: .78rem; min-height: 36px; }
+.recent-codes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; padding-bottom: 12px; }
+.code-history { display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--mobile-nav-height), 60px)); }
+.code-history header { padding: 12px 18px 0; justify-content: space-between; }
+.code-history h2 { font-size: 1.1rem; }
+.code-history > p, .code-history__tools { padding: 2px 18px 10px; color: var(--muted); font-size: .81rem; }
+.code-history footer, .code-history__tools { flex-wrap: wrap; }
+.code-history footer { padding: 12px 16px; justify-content: space-between; border-top: 1px solid var(--border); }
+.code-history .item-list { flex: auto; overscroll-behavior: contain; }
+.sms-code-shelf__delete { color: var(--danger); }
+.sms-code-shelf__identity { color: var(--text); background: transparent; text-align: start; }
+.sms-code-shelf__identity:focus-visible { outline-offset: -2px; }
+.sms-code-shelf__identity code { color: var(--accent-strong); font-size: 1.1rem; letter-spacing: .05em; user-select: text; }
+.sms-code-shelf__empty { padding: 14px 18px; font-size: .875rem; color: var(--muted); }
+.sms-code-shelf__list :deep(.sms-code-action) { justify-content: flex-end; }
+.sms-code-shelf__list :deep(.sms-code-error) { max-width: 12ch; overflow-wrap: anywhere; }
+@media (max-height: 630px) {
+  .recent-codes { display: none; }
+}
 </style>

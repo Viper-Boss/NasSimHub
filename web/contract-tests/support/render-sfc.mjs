@@ -98,16 +98,41 @@ export function render(component, props, plugins = []) {
   return renderToString(app)
 }
 
+const HTML_ENTITIES = Object.freeze({
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+})
+
+function stripHtmlMarkup(html) {
+  let out = ''
+  let i = 0
+  while (i < html.length) {
+    if (html.startsWith('<!--', i)) {
+      const end = html.indexOf('-->', i + 4)
+      if (end === -1) break
+      i = end + 3
+      continue
+    }
+    if (html[i] === '<') {
+      const end = html.indexOf('>', i + 1)
+      if (end === -1) break
+      out += ' '
+      i = end + 1
+      continue
+    }
+    out += html[i]
+    i += 1
+  }
+  return out
+}
+
 /** Visible text: tags dropped, entities for the few characters Vue escapes. */
 export function textOf(html) {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  return stripHtmlMarkup(html)
+    .replace(/&(amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITIES[entity])
     .replace(/\s+/g, ' ')
     .trim()
 }

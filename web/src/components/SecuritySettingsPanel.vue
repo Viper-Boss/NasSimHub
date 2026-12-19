@@ -2,7 +2,8 @@
 import { ShieldCheck } from '@lucide/vue'
 import { defineAsyncComponent, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { gateway } from '../api/client'
+import { fixtureMode, gateway } from '../api/client'
+import { securityPreviewHint } from '../i18n/securityPreview'
 import type { AccountSession } from '../api/types'
 import { showError, showSuccess } from '../state/feedback'
 import { sessionState } from '../state/session'
@@ -16,7 +17,7 @@ import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 // password form and the session list it always was, and requests nothing more.
 const SecurityCentrePanel = defineAsyncComponent(() => import('./SecurityCentrePanel.vue'))
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const sessions = ref<AccountSession[]>([])
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const loadError = ref('')
@@ -115,12 +116,23 @@ onMounted(() => {
         @revoke-others="revokeOtherSessions"
       />
 
-      <SecurityCentrePanel v-if="sessionState.role === 'admin'" />
+      <template v-if="!fixtureMode">
+        <SecurityCentrePanel v-if="sessionState.role === 'admin'" />
+      </template>
+      <p v-else-if="sessionState.role === 'admin'" class="security-preview">{{ securityPreviewHint(locale) }}</p>
     </div>
   </SettingsLoadBoundary>
 </template>
 
 <style scoped>
+.security-preview {
+  margin: 0;
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.6;
+}
+
 .security-settings-panel {
   display: grid;
   width: 100%;

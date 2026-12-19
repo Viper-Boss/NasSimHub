@@ -79,6 +79,8 @@ let statusRefreshTimer: number | undefined
 let statusLoadPending = false
 let pairingConfirmationTimer: number | undefined
 let pairingConfirmationLoadPending = false
+let pairingRevision = 0
+let disposed = false
 
 const pairingReady = computed(
   () =>
@@ -277,6 +279,7 @@ function formatTimestamp(value?: string): string {
 }
 
 function applyPairingStatus(status: IOSPairingStatus): void {
+  if (disposed) return
   pairing.value = status
   if (!status.server_urls.includes(selectedServerURL.value)) {
     selectedServerURL.value = status.server_urls[0] || ''
@@ -311,6 +314,7 @@ function syncPairingConfirmationPolling(): void {
 
 async function refreshPairingConfirmation(): Promise<void> {
   if (
+    disposed || pairingPending.value || revokingCredentialID.value ||
     !showPairing.value ||
     pairingConfirmationLoadPending ||
     statusLoadPending ||
@@ -319,9 +323,10 @@ async function refreshPairingConfirmation(): Promise<void> {
     return
   }
   pairingConfirmationLoadPending = true
+  const revision = pairingRevision
   try {
     const result = await gateway.getIOSPairing()
-    applyPairingStatus(result.pairing)
+    if (revision === pairingRevision) applyPairingStatus(result.pairing)
   } catch {
     // The regular status refresh reports persistent connectivity failures.
   } finally {
@@ -330,7 +335,8 @@ async function refreshPairingConfirmation(): Promise<void> {
 }
 
 async function refreshStatus(background: boolean): Promise<void> {
-  if (statusLoadPending) return
+  if (disposed || statusLoadPending || pairingPending.value || revokingCredentialID.value || pairingConfirmationLoadPending) return
+  const revision = pairingRevision
   statusLoadPending = true
   if (!background) {
     loading.value = true
@@ -343,7 +349,7 @@ async function refreshStatus(background: boolean): Promise<void> {
         ? gateway.getExternalAccessStatus()
         : Promise.resolve(null)
     ])
-    if (pairingResult) applyPairingStatus(pairingResult.pairing)
+    if (pairingResult && revision === pairingRevision) applyPairingStatus(pairingResult.pairing)
     externalAccess.value = status
     loadError.value = ''
   } catch (cause) {
@@ -358,6 +364,7 @@ async function refreshStatus(background: boolean): Promise<void> {
 
 async function refreshExternalAccess(): Promise<void> {
   if (!isAdmin.value || refreshMutation.saving.value) return
+  const revision = pairingRevision
   const result = await refreshMutation.run(async () => {
     const status = await gateway.refreshExternalAccess()
     const pairingResult = showPairing.value
@@ -367,7 +374,7 @@ async function refreshExternalAccess(): Promise<void> {
   })
   if (!result.ok) return
   externalAccess.value = result.value.status
-  if (result.value.pairing) applyPairingStatus(result.value.pairing)
+  if (result.value.pairing && revision === pairingRevision) applyPairingStatus(result.value.pairing)
 }
 
 function load(): Promise<void> {
@@ -382,19 +389,20 @@ function applyOriginTLSStatus(
 }
 
 async function createPairing(): Promise<void> {
-  if (!canCreatePairing.value || pairingPending.value) return
-
+  if (!canCreatePairing.value || pairingPending.value || revokingCredentialID.value || disposed) return
+  ++pairingRevision
   pairingPending.value = true
   pairingError.value = ''
   try {
     const result = await gateway.createIOSPairing(
       selectedServerURL.value || undefined
     )
+    if (disposed) return
     if (!result.payload) throw new Error(t('iosPairing.invalidPayload'))
     qrCredentialID.value = result.pairing.pending?.id || ''
     applyPairingStatus(result.pairing)
     pairingCode.value = JSON.stringify(result.payload)
-    qrDataURL.value = await QRCode.toDataURL(pairingCode.value, {
+    const image = await QRCode.toDataURL(pairingCode.value, {
       width: 320,
       margin: 2,
       errorCorrectionLevel: 'M',
@@ -403,6 +411,8 @@ async function createPairing(): Promise<void> {
         light: '#ffffff'
       }
     })
+    if (disposed) return
+    qrDataURL.value = image
     copied.value = false
   } catch (cause) {
     closeQR()
@@ -446,8 +456,8 @@ async function revokePairing(credentialID: string): Promise<void> {
     confirmLabel: t('iosPairing.revokeConfirm'),
     tone: 'danger'
   })
-  if (!confirmed) return
-
+  if (!confirmed || disposed || revokingCredentialID.value || pairingPending.value) return
+  ++pairingRevision
   revokingCredentialID.value = credentialID
   pairingError.value = ''
   try {
@@ -519,6 +529,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  ++pairingRevision
+  closeQR()
   if (statusRefreshTimer !== undefined) {
     window.clearInterval(statusRefreshTimer)
   }
