@@ -56,3 +56,15 @@ func TestRadioAccessTechnologies(t *testing.T) {
 		t.Fatalf("unexpected access technologies without registration: %d", line.AccessTechnologies)
 	}
 }
+
+func TestLTEReferenceSignalWithNoGenericPercentage(t *testing.T) {
+	var status LineStatus
+	if err := json.Unmarshal([]byte(`{"cellular_state":"registered","access_technologies":["lte"],"signal_rsrp":-112}`), &status); err != nil {
+		t.Fatal(err)
+	}
+	var line agentclient.Line
+	applyRadioStatus(&line, status)
+	if line.SignalQualityKnown || !line.SignalMetricsRecent || line.SignalRSRP == nil || *line.SignalRSRP != -112 {
+		t.Fatalf("unexpected LTE signal measurement: %+v", line)
+	}
+}

@@ -382,6 +382,12 @@ func applyRadioStatus(line *agentclient.Line, status LineStatus) {
 		line.SignalDBM = &dbm
 		line.SignalMetricsRecent = true
 	}
+	if rsrp := status.SignalRSRP; rsrp != nil && *rsrp >= -160 && *rsrp <= -40 &&
+		slices.Contains(status.AccessTechnologies, "lte") {
+		value := float64(*rsrp)
+		line.SignalRSRP = &value
+		line.SignalMetricsRecent = true
+	}
 }
 
 func (p *managedPeer) poll(ctx context.Context) error {
@@ -545,6 +551,7 @@ func (f *Fleet) NodeSnapshot() ([]agentclient.Line, []agentclient.Message, []age
 			stale.SignalQualityRecent = false
 			stale.SignalMetricsRecent = false
 			stale.SignalDBM = nil
+			stale.SignalRSRP = nil
 			stale.Capabilities = agentclient.LineCapabilities{}
 			lines = append(lines, stale)
 			calls = append(calls, p.call...)

@@ -302,6 +302,7 @@ type LineStatus struct {
 	Firmware           string   `json:"firmware"`
 	SignalDBM          *int     `json:"signal_dbm"`
 	SignalPercent      *int     `json:"signal_percent"`
+	SignalRSRP         *int     `json:"signal_rsrp"`
 	AccessTechnologies []string `json:"access_technologies"`
 }
 
