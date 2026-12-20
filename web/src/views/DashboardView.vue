@@ -259,7 +259,7 @@ useDurablePageRefresh(
     refreshContacts(),
     refreshRecordingWorkspace(false)
   ]),
-  { enabled: () => route.name === 'dashboard' }
+  { pairedReads: true, enabled: () => route.name === 'dashboard' }
 )
 const unreadMessages = computed(() =>
   threadsResource.data.reduce(

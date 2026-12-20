@@ -37,12 +37,29 @@ func InitializeSchema(ctx context.Context, database *sql.DB) (bool, error) {
 		if err := ValidateSchema(ctx, database); err != nil {
 			return false, err
 		}
-		return false, nil
+		return false, ensurePeerReads(ctx, database)
 	}
 	if err := createSchema(ctx, database); err != nil {
 		return false, err
 	}
-	return true, nil
+	return true, ensurePeerReads(ctx, database)
+}
+
+// Keep the additive receipt tables out of legacy base-schema comparisons.
+func ensurePeerReads(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS rustsimhub_sms_reads (
+			sms_id INTEGER PRIMARY KEY REFERENCES sms(id) ON DELETE CASCADE,
+			synced INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE TABLE IF NOT EXISTS rustsimhub_call_imports (
+			id TEXT PRIMARY KEY
+		);
+		CREATE TRIGGER IF NOT EXISTS rustsimhub_keep_deleted AFTER DELETE ON call_history
+		WHEN OLD.endpoint_line_id LIKE 'nsh:rsh-%' BEGIN
+			INSERT OR IGNORE INTO rustsimhub_call_imports(id) VALUES(OLD.id);
+		END;`)
+	return err
 }
 
 func migrateSchema(ctx context.Context, database *sql.DB) error {
