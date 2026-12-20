@@ -340,7 +340,6 @@ body .dialer-panel .call-button--hangup {background:var(--danger);color:white}
 }
 
 @media(min-width:861px){
-  .app-shell .shell-header .line-selector.is-compact {flex:0 0 112px}
   .app-shell .shell-header .global-search {min-width:42px;flex:1 2 160px}
   .app-shell .shell-header .line-status {min-width:182px}
   .app-shell .shell-header .shell-header__loc {flex-shrink:0}
@@ -354,7 +353,6 @@ body .dialer-panel .call-button--hangup {background:var(--danger);color:white}
   .app-shell .shell-header .line-status-wrap {max-width:none}
   .app-shell .shell-header .line-status {min-width:168px;max-width:174px;padding-inline:7px}
   .app-shell .shell-header .nkn-badge {padding-inline:5px;min-width:38px;font-size:10px;gap:3px}
-  .app-shell .shell-header .line-selector.is-compact {flex-basis:92px}
   .app-shell .shell-header .shell-header__controls {gap:0}
   .app-shell .shell-header .shell-header__controls .icon-button {width:33px;height:37px}
 }
@@ -374,7 +372,6 @@ body .dialer-panel .call-button--hangup {background:var(--danger);color:white}
  .app-shell .shell-header .incoming-call-mode__trigger span,.app-shell .shell-header .incoming-call-mode__trigger svg:last-child {display:none}
  .app-shell .shell-header .incoming-call-mode__trigger {width:34px;padding:0;min-width:0;justify-content:center}
  .app-shell .shell-header .shell-header__controls .icon-button {padding:0;flex:0 0 32px;min-width:32px;width:32px}
- .app-shell .shell-header .line-selector.is-compact {flex-basis:112px}
  .app-shell .shell-header .line-selector__control {padding:4px;gap:4px}
  .app-shell .shell-header .line-status {min-width:182px;max-width:184px;padding-inline:6px}
  .app-shell .shell-header .line-status__row {gap:3px}

@@ -596,6 +596,7 @@ onBeforeUnmount(() => {
 
 .line-selector.is-compact {
   width: clamp(128px, 17vw, 252px);
+  flex: 0 0 auto;
   gap: 0;
 }
 
