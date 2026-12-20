@@ -59,6 +59,13 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 			WHEN COALESCE(user_state.is_read, 0) = 1 THEN ch.updated_at
 			ELSE NULL
 		END`
+		if principal, _ := auth.PrincipalFromContext(ctx); principal.IsAdmin() {
+			// The paired device's positive read receipt is shared across administrators.
+			readExpression = `CASE
+				WHEN ch.endpoint_line_id LIKE 'nsh:rsh-%' AND ch.read_at IS NOT NULL
+				THEN ch.read_at WHEN COALESCE(user_state.is_read, 0) = 1
+				THEN ch.updated_at ELSE NULL END`
+		}
 		favoriteExpression = "COALESCE(user_state.is_favorite, 0)"
 	}
 	statement := fmt.Sprintf(`SELECT
