@@ -679,9 +679,9 @@ onBeforeUnmount(() => {
 }
 
 .line-selector.is-compact .line-selector__options {
-  right: 0;
-  left: auto;
-  width: min(300px, calc(100vw - 28px));
+  right: auto;
+  left: 0;
+  width: min(300px, calc(100vw - 40px));
 }
 
 @media (max-width: 560px) {

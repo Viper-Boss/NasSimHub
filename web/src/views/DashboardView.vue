@@ -934,7 +934,7 @@ onBeforeUnmount(() => {
               <span class="signal">
                 <b v-if="isRegisteredNetwork(line)">{{ accessTechnologyLabel(line.serving_radio?.access_technology) || line.serving_operator_name || line.operator }}</b>
                 <small v-if="line.signal_quality != null">{{ line.signal_quality }}%</small>
-                <small v-else-if="line.firmware">{{ line.firmware }}</small>
+                <small v-else>{{ t('signal.unknown') }}</small>
               </span>
             </RouterLink>
           </div>

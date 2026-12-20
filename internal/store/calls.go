@@ -404,39 +404,39 @@ func (s *Store) SetMissedCallsReadByIDs(
 		return fmt.Errorf("update missed call read state: too many call IDs")
 	}
 	if principal, scoped := auth.PrincipalFromContext(ctx); scoped {
+		condition, allowed, _ := principalLineScope(ctx, "call_history.line_id")
 		transaction, err := s.database.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("begin user missed call state update: %w", err)
 		}
 		defer transaction.Rollback()
+		// Start with a write. A prior SELECT in a deferred WAL transaction
+		// can fail to upgrade to a writer when the paired node syncs.
 		for _, callID := range normalized {
-			var lineID string
-			err := transaction.QueryRowContext(
-				ctx,
-				`SELECT line_id FROM call_history
-				 WHERE id = ?
-					AND direction = 'incoming'
-					AND active_at IS NULL`,
-				callID,
-			).Scan(&lineID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrCallNotFound
-			}
-			if err != nil {
-				return fmt.Errorf("query missed call line: %w", err)
-			}
-			if !principal.CanAccessLine(lineID) {
-				return ErrCallNotFound
-			}
-			if _, err := transaction.ExecContext(ctx, `
+			values := append([]any{principal.UserID, read, callID}, allowed...)
+			result, err := transaction.ExecContext(ctx, `
 				INSERT INTO modemdeck_user_call_state (
 					user_id, call_id, is_read, is_favorite, updated_at
-				) VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
+				)
+				SELECT ?,id,?,0,CURRENT_TIMESTAMP FROM call_history
+				WHERE id=? AND direction='incoming' AND active_at IS NULL
+				  AND COALESCE(end_reason,'')<>'rejected'
+				  AND COALESCE(failure_code,'')<>'rejected'
+				  AND (phase IN ('ended','failed') OR COALESCE(ended_at,'')<>'')
+				  AND (`+condition+`)
 				ON CONFLICT(user_id, call_id) DO UPDATE SET
 					is_read = excluded.is_read,
 					updated_at = CURRENT_TIMESTAMP
-			`, principal.UserID, callID, read); err != nil {
+			`, values...)
+			if err != nil {
 				return fmt.Errorf("update user missed call state: %w", err)
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("check user missed call state: %w", err)
+			}
+			if changed != 1 {
+				return ErrCallNotFound
 			}
 		}
 		if err := transaction.Commit(); err != nil {

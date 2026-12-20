@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "Uma solicitação de discagem já está sendo preparada",
     "dialFailed": "Não é possível fazer a chamada",
     "callActionFailed": "Falha na ação de chamada",
+    "callActionAwaitingStatus": "O dispositivo aceitou a ação. Verificando o estado da chamada…",
     "dtmfFailed": "Não é possível enviar tons do teclado",
     "requestFailed": "Falha na solicitação",
     "httpStatusFailed": "Serviço temporariamente indisponível (HTTP {status}). Tente novamente mais tarde.",

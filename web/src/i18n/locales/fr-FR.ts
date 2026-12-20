@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "Une demande de numérotation est déjà en préparation",
     "dialFailed": "Impossible de passer l'appel",
     "callActionFailed": "L'action d'appel a échoué",
+    "callActionAwaitingStatus": "L’appareil a accepté l’action. Vérification de l’état de l’appel…",
     "dtmfFailed": "Impossible d'envoyer des tonalités au clavier",
     "requestFailed": "La demande a échoué",
     "httpStatusFailed": "Service temporairement indisponible (HTTP {status}). Veuillez réessayer plus tard.",

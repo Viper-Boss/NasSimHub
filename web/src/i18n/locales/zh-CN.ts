@@ -1616,6 +1616,7 @@ export default {
     dialPreparing: '已有拨号请求正在准备',
     dialFailed: '无法发起通话',
     callActionFailed: '通话操作失败',
+    callActionAwaitingStatus: '设备已接受操作，正在确认通话状态',
     dtmfFailed: '无法发送按键音',
     requestFailed: '请求失败',
     httpStatusFailed: '服务暂时不可用（HTTP {status}），请稍后重试',

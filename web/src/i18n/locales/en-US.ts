@@ -1652,6 +1652,7 @@ export default {
     dialPreparing: 'A dialing request is already being prepared',
     dialFailed: 'Unable to place the call',
     callActionFailed: 'Call action failed',
+    callActionAwaitingStatus: 'The device accepted the action. Checking call status…',
     dtmfFailed: 'Unable to send keypad tones',
     requestFailed: 'Request failed',
     httpStatusFailed: 'Service temporarily unavailable (HTTP {status}). Please try again.',
