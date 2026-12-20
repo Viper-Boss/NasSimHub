@@ -493,18 +493,16 @@ export async function loadCallRecordings(callID: string, force = false): Promise
     recordingListState.error = ''
     return
   }
-  if (
-    !force &&
+  const keepPlayback =
     recordingListState.callID === normalizedCallID &&
     recordingListState.status === 'ready'
-  ) {
-    return
-  }
-
+  if (!force && keepPlayback) return
   const token = ++recordingListGeneration
-  recordingListState.callID = normalizedCallID
-  recordingListState.status = 'loading'
-  recordingListState.data = []
+  if (!keepPlayback) {
+    recordingListState.callID = normalizedCallID
+    recordingListState.status = 'loading'
+    recordingListState.data = []
+  }
   recordingListState.error = ''
   try {
     const recordings = await gateway.listCallRecordings(normalizedCallID)
@@ -515,8 +513,10 @@ export async function loadCallRecordings(callID: string, force = false): Promise
     recordingListState.status = 'ready'
   } catch (error) {
     if (token !== recordingListGeneration) return
-    recordingListState.status =
-      error instanceof ApiError && error.status === 403 ? 'forbidden' : 'error'
+    const status = error instanceof ApiError ? error.status : 0
+    if (keepPlayback && (status < 400 || status >= 500)) return
+    recordingListState.data = []
+    recordingListState.status = status === 403 ? 'forbidden' : 'error'
     recordingListState.error = failureMessage(
       error,
       translate('runtime.callRecordingsLoadFailed')
