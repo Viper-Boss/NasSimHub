@@ -1120,6 +1120,7 @@ export default {
   },
   recordings: {
     lineFilter: 'Recording line',
+    partialMedia: 'Saved audio before the connection dropped',
     allLines: 'All lines',
     allLinesDescription: 'Show recordings from every modem',
     playable: 'Playable',

@@ -669,6 +669,7 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 	defer close(worker.done)
 	defer worker.subscription.Close()
 	var runErr error
+	wroteAudio := false
 	for {
 		frame, err := worker.subscription.Next(ctx)
 		if err != nil {
@@ -682,12 +683,20 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 			runErr = err
 			break
 		}
+		wroteAudio = true
 	}
 	finishContext, cancel := context.WithTimeout(context.Background(), workerFinishTimeout)
 	defer cancel()
-	if runErr == nil {
+	// Hangup can close the modem PCM socket before call reconciliation stops
+	// the recorder. A transport failure must not discard frames already written.
+	mediaInterrupted := wroteAudio && errors.Is(runErr, ErrMediaUnavailable)
+	if runErr == nil || mediaInterrupted {
 		duration, size, err := worker.writer.Finalize()
 		if err == nil {
+			failureCode := ""
+			if mediaInterrupted {
+				failureCode = recordingFailureCode(runErr)
+			}
 			err = s.repository.CompleteRecordingSegment(
 				finishContext,
 				worker.callID,
@@ -695,12 +704,14 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 				s.now().UTC(),
 				duration.Milliseconds(),
 				size,
+				failureCode,
 			)
 		}
 		if err != nil {
 			_ = s.files.remove(worker.relativePath)
 			runErr = err
 		} else {
+			runErr = nil
 			s.notifyChanged()
 		}
 	} else {

@@ -682,6 +682,33 @@ func TestServiceRemoteCallRemovalFinalizesRecording(t *testing.T) {
 	}
 }
 
+func TestServiceKeepsWrittenAudioWhenPCMDisconnects(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	const callID = "call-pcm-disconnect"
+	applyServiceTestCall(t, fixture.repository, callID, "", "incoming", true)
+	if err := fixture.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SetEnabled(ctx, callID, true); err != nil {
+		t.Fatal(err)
+	}
+	writer := receiveWriter(t, fixture.writers.created)
+	fixture.endpoint.capture <- make([]byte, fixture.endpoint.format.FrameBytes())
+	select {
+	case <-writer.writes:
+	case <-time.After(recordingTestTimeout):
+		t.Fatal("recording frame was not written")
+	}
+	_ = fixture.endpoint.Close()
+	eventuallyRecording(t, func() bool {
+		segments, err := fixture.repository.RecordingSegments(ctx, callID)
+		return err == nil && len(segments) == 1 &&
+			segments[0].Status == store.RecordingSegmentReady &&
+			segments[0].DurationMS == 20 && segments[0].FailureCode == "media_unavailable"
+	})
+}
+
 func TestServiceRequestCleanupUsesBoundedBatches(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
@@ -938,6 +965,7 @@ func createReadyRecordingFile(
 		endedAt,
 		1000,
 		8,
+		"",
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "Introduce una contraseña"
   },
   "recordings": {
+    "partialMedia": "Se guardó el audio anterior a la desconexión",
     "lineFilter": "linea de grabacion",
     "allLines": "Todas las lineas",
     "allLinesDescription": "Mostrar grabaciones de cada módem",

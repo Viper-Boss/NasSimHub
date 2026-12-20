@@ -289,19 +289,21 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
-	PhoneNumber    string `json:"phone_number"`
-	ReadSync       int    `json:"read_sync"`
+	PhoneNumber string `json:"phone_number"`
+	ReadSync    int    `json:"read_sync"`
 	Resources
-	SIMState       string `json:"sim_state,omitempty"`
-	CellularState  string `json:"cellular_state"`
-	LineEpoch      uint64 `json:"line_epoch"`
-	SMSSupported   bool   `json:"sms_supported"`
-	CallsSupported bool   `json:"calls_supported"`
-	PCMRate        int    `json:"pcm_rate"`
-	Operator       string `json:"operator"`
-	Firmware       string `json:"firmware"`
-	SignalDBM      *int   `json:"signal_dbm"`
-	SignalPercent  *int   `json:"signal_percent"`
+	SIMState           string   `json:"sim_state,omitempty"`
+	CellularState      string   `json:"cellular_state"`
+	LineEpoch          uint64   `json:"line_epoch"`
+	SMSSupported       bool     `json:"sms_supported"`
+	CallsSupported     bool     `json:"calls_supported"`
+	PCMRate            int      `json:"pcm_rate"`
+	Operator           string   `json:"operator"`
+	Firmware           string   `json:"firmware"`
+	SignalDBM          *int     `json:"signal_dbm"`
+	SignalPercent      *int     `json:"signal_percent"`
+	SignalRSRP         *int     `json:"signal_rsrp"`
+	AccessTechnologies []string `json:"access_technologies"`
 }
 
 func (c *Client) Status(ctx context.Context) (LineStatus, error) {

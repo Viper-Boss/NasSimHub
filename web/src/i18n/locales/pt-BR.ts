@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "Digite uma senha"
   },
   "recordings": {
+    "partialMedia": "O áudio anterior à queda da conexão foi salvo",
     "lineFilter": "Linha de gravação",
     "allLines": "Todas as linhas",
     "allLinesDescription": "Mostrar gravações de cada modem",

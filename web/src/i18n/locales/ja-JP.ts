@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "パスワードを入力してください"
   },
   "recordings": {
+    "partialMedia": "音声接続が切れるまでの録音を保存しました",
     "lineFilter": "録音回線",
     "allLines": "すべての回線",
     "allLinesDescription": "すべてのモデムからの録画を表示する",

@@ -1100,6 +1100,7 @@ export default {
   },
   recordings: {
     lineFilter: '录音线路',
+    partialMedia: '已保存音频连接中断前的录音',
     allLines: '全部线路',
     allLinesDescription: '显示所有模组的录音',
     playable: '可播放',

@@ -595,8 +595,8 @@ onBeforeUnmount(() => {
 }
 
 .line-selector.is-compact {
-  width: 112px;
-  max-width: 112px;
+  width: clamp(128px, 17vw, 252px);
+  flex: 0 0 auto;
   gap: 0;
 }
 
@@ -681,13 +681,12 @@ onBeforeUnmount(() => {
 .line-selector.is-compact .line-selector__options {
   right: auto;
   left: 0;
-  width: min(300px, calc(100vw - 40px));
+  width: min(356px, calc(100vw - 40px));
 }
 
 @media (max-width: 560px) {
   .line-selector.is-compact {
-    width: 96px;
-    max-width: 96px;
+    width: 112px;
   }
 }
 

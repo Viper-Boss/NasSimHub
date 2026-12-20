@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "Nhập mật khẩu"
   },
   "recordings": {
+    "partialMedia": "Đã lưu âm thanh trước khi mất kết nối",
     "lineFilter": "Đường dây ghi âm",
     "allLines": "Tất cả đường dây",
     "allLinesDescription": "Hiển thị bản ghi từ mọi modem",
