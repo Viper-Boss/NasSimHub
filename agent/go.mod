@@ -3,7 +3,7 @@ module github.com/human-agent65535/modemdeck/agent
 go 1.26.5
 
 require (
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/insomniacslk/dhcp v0.0.0-20260728151720-c308df0fdcef
 	github.com/mdlayher/ndp v1.1.0
 	github.com/things-go/go-socks5 v0.1.1
