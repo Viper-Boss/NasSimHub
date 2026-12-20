@@ -231,7 +231,7 @@ func (e *blockingStartEndpoint) Start(ctx context.Context) error {
 	}
 }
 
-func TestMediaHubUplinkBackpressureFailsAllConsumers(t *testing.T) {
+func TestMediaHubUplinkBackpressureKeepsCaptureRunning(t *testing.T) {
 	format := testFormat(8000)
 	endpoint := newFakeEndpoint(format)
 	endpoint.writes = make(chan []byte, uplinkQueueCapacity+1)
@@ -247,17 +247,27 @@ func TestMediaHubUplinkBackpressureFailsAllConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := make([]byte, format.FrameBytes())
-	var overflow error
+	overflow := false
 	for index := 0; index < uplinkQueueCapacity*4; index++ {
-		if err := hub.WritePCM(context.Background(), frame); err != nil {
-			overflow = err
+		queued, err := hub.offerPCM(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !queued {
+			overflow = true
 			break
 		}
 	}
-	if !errors.Is(overflow, ErrBackpressure) {
-		t.Fatalf("overflow WritePCM() error = %v, want ErrBackpressure", overflow)
+	if !overflow {
+		t.Fatal("expected saturated uplink")
 	}
-	if _, err := subscription.Next(context.Background()); !errors.Is(err, ErrBackpressure) {
-		t.Fatalf("subscription error = %v, want ErrBackpressure", err)
+	endpoint.read <- frame
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := subscription.Next(ctx); err != nil {
+		t.Fatalf("capture stopped when uplink saturated: %v", err)
+	}
+	if err := hub.Close(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

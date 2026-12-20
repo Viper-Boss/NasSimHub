@@ -239,41 +239,8 @@ func (h *mediaHub) startSubscription(
 	return h.Start(ctx)
 }
 
-func (h *mediaHub) WritePCM(ctx context.Context, frame []byte) error {
-	if h == nil || len(frame) != h.format.FrameBytes() {
-		return ErrInvalidArgument
-	}
-	h.startMu.Lock()
-	started := h.started
-	h.startMu.Unlock()
-	if !started {
-		return ErrEndpointNotStarted
-	}
-	ctx = normalizeContext(ctx)
-	owned := append([]byte(nil), frame...)
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
-	if h.ctx.Err() != nil {
-		if err := h.Error(); err != nil {
-			return err
-		}
-		return ErrEndpointUnavailable
-	}
-	select {
-	case h.uplink <- owned:
-		return nil
-	case <-ctx.Done():
-		return ErrCanceled
-	default:
-		h.initiate(ErrBackpressure)
-		return ErrBackpressure
-	}
-}
-
-// offerPCM queues one uplink frame for a client that paces itself, such as
-// the AirSIM PCM bridge. Unlike WritePCM a full queue drops the frame and
-// reports false instead of ending the call's media: a phone on Wi-Fi delivers
-// audio in bursts, and one late burst must not hang up the call.
+// offerPCM queues one uplink frame from the browser or AirSIM bridge.
+// A full queue drops the frame without cancelling capture or recording.
 func (h *mediaHub) offerPCM(frame []byte) (bool, error) {
 	if h == nil || len(frame) != h.format.FrameBytes() {
 		return false, ErrInvalidArgument
@@ -284,7 +251,6 @@ func (h *mediaHub) offerPCM(frame []byte) (bool, error) {
 	if !started {
 		return false, ErrEndpointNotStarted
 	}
-	owned := append([]byte(nil), frame...)
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	if h.ctx.Err() != nil {
@@ -293,12 +259,11 @@ func (h *mediaHub) offerPCM(frame []byte) (bool, error) {
 		}
 		return false, ErrEndpointUnavailable
 	}
-	select {
-	case h.uplink <- owned:
-		return true, nil
-	default:
+	if len(h.uplink) == cap(h.uplink) {
 		return false, nil
 	}
+	h.uplink <- append([]byte(nil), frame...)
+	return true, nil
 }
 
 func (h *mediaHub) Close(ctx context.Context) error {

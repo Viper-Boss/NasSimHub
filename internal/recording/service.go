@@ -670,6 +670,7 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 	defer worker.subscription.Close()
 	var runErr error
 	wroteAudio := false
+	mediaInterrupted := false
 	for {
 		frame, err := worker.subscription.Next(ctx)
 		if err != nil {
@@ -677,6 +678,7 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 				break
 			}
 			runErr = translateMediaError(err)
+			mediaInterrupted = wroteAudio && (errors.Is(runErr, ErrMediaUnavailable) || errors.Is(runErr, ErrBackpressure))
 			break
 		}
 		if err := worker.writer.Write(frame); err != nil {
@@ -689,13 +691,12 @@ func (s *Service) runWorker(ctx context.Context, worker *recordingWorker) {
 	defer cancel()
 	// Hangup can close the modem PCM socket before call reconciliation stops
 	// the recorder. A transport failure must not discard frames already written.
-	mediaInterrupted := wroteAudio && errors.Is(runErr, ErrMediaUnavailable)
 	if runErr == nil || mediaInterrupted {
 		duration, size, err := worker.writer.Finalize()
 		if err == nil {
 			failureCode := ""
 			if mediaInterrupted {
-				failureCode = recordingFailureCode(runErr)
+				failureCode = "media_unavailable"
 			}
 			err = s.repository.CompleteRecordingSegment(
 				finishContext,
