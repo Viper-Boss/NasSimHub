@@ -104,6 +104,20 @@ func TestMissedPagePositiveReceiptAndIdempotentDeletion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	reply.Missed[0][1] = "should not replace"
+	reply.Missed[1][1] = "456"
+	if _, err := db.Exec("UPDATE call_history SET remote_number='',reported_remote_number='' WHERE endpoint_call_id=?", unread); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.applyReads(ctx, endpoint, "sim", nil, nil, reply); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{read: "123", unread: "456"} {
+		var got string
+		if err := db.QueryRow("SELECT remote_number FROM call_history WHERE endpoint_call_id=?", key).Scan(&got); err != nil || got != want {
+			t.Fatalf("caller number = %q, want %q: %v", got, want, err)
+		}
+	}
 	got := map[string]bool{}
 	if _, err := readPage(ctx, db, callPage, endpoint, 0, got); err != nil || len(got) != 2 || !got[read] || got[unread] {
 		t.Fatalf("read scope not preserved: %v %v", got, err)

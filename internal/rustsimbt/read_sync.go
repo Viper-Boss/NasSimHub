@@ -248,6 +248,18 @@ func importMissed(ctx context.Context, tx *sql.Tx, endpoint, sim string, row [3]
 	}
 	sum := sha256.Sum256([]byte(endpoint + "\x00" + key))
 	id := "call_" + hex.EncodeToString(sum[:16])
+	// A live observation may have created this row before the modem exposed
+	// the caller ID. Only fill an empty number for this exact paired call.
+	number = strings.TrimSpace(number)
+	if number != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE call_history SET
+			remote_number=CASE WHEN remote_number='' THEN ? ELSE remote_number END,
+			reported_remote_number=CASE WHEN reported_remote_number='' THEN ? ELSE reported_remote_number END
+			WHERE id=? AND endpoint_line_id=? AND endpoint_call_id=? AND line_iccid=?
+			  AND `+missed, number, number, id, endpoint, key, sim); err != nil {
+			return err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rustsimhub_call_imports(id)
 		SELECT ? FROM sim_cards WHERE iccid=? AND line_id<>''`, id, sim)
 	if err != nil {

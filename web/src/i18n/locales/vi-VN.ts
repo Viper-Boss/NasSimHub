@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "Một yêu cầu quay số đã được chuẩn bị",
     "dialFailed": "Không thể thực hiện cuộc gọi",
     "callActionFailed": "Hành động gọi không thành công",
+    "callActionAwaitingStatus": "Thiết bị đã tiếp nhận thao tác. Đang kiểm tra trạng thái cuộc gọi…",
     "dtmfFailed": "Không thể gửi âm bàn phím",
     "requestFailed": "Yêu cầu không thành công",
     "httpStatusFailed": "Dịch vụ tạm thời không khả dụng (HTTP {status}). Vui lòng thử lại sau.",

@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "Eine Anwahlanfrage wird bereits vorbereitet",
     "dialFailed": "Der Anruf konnte nicht getätigt werden",
     "callActionFailed": "Anrufaktion fehlgeschlagen",
+    "callActionAwaitingStatus": "Das Gerät hat die Aktion angenommen. Anrufstatus wird geprüft…",
     "dtmfFailed": "Tastaturtöne können nicht gesendet werden",
     "requestFailed": "Die Anfrage ist fehlgeschlagen",
     "httpStatusFailed": "Dienst vorübergehend nicht verfügbar (HTTP {status}). Bitte später erneut versuchen.",

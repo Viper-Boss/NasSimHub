@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "ダイヤル要求はすでに準備されています",
     "dialFailed": "電話をかけることができません",
     "callActionFailed": "コールアクションが失敗しました",
+    "callActionAwaitingStatus": "デバイスが操作を受け付けました。通話状態を確認中です…",
     "dtmfFailed": "キーパッドトーンを送信できません",
     "requestFailed": "リクエストが失敗しました",
     "httpStatusFailed": "サービスが一時的に利用できません（HTTP {status}）。しばらくしてから再試行してください。",

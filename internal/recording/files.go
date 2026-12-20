@@ -115,17 +115,19 @@ func (s *fileStore) createSegment(callID, segmentID string) (*segmentFile, error
 		_ = directory.Close()
 		return nil, fmt.Errorf("own partial recording: %w", ErrStorage)
 	}
+	// Some NAS filesystems apply inherited ACL modes to new entries.
+	// Secure the descriptor from O_EXCL before enforcing its final mode.
+	if err := unix.Fchmod(fd, 0o600); err != nil {
+		_ = file.Close()
+		_ = unix.Unlinkat(int(directory.Fd()), temporary, 0)
+		_ = directory.Close()
+		return nil, fmt.Errorf("secure partial recording: %w", errors.Join(ErrStorage, err))
+	}
 	if err := validateRegularFile(file, 0o600); err != nil {
 		_ = file.Close()
 		_ = unix.Unlinkat(int(directory.Fd()), temporary, 0)
 		_ = directory.Close()
 		return nil, err
-	}
-	if err := unix.Fchmod(fd, 0o600); err != nil {
-		_ = file.Close()
-		_ = unix.Unlinkat(int(directory.Fd()), temporary, 0)
-		_ = directory.Close()
-		return nil, fmt.Errorf("secure partial recording: %w", ErrStorage)
 	}
 	return &segmentFile{
 		directory: directory,

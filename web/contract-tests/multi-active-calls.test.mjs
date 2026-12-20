@@ -3,9 +3,11 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { gateway } from '../src/api/client.ts'
+import { ApiError } from '../src/api/types.ts'
 import {
   callState,
   acceptRuntimeActiveCalls,
+  hangupCall,
   reconcileCallHeartbeat,
   dial,
   initializeCallRuntime,
@@ -411,3 +413,37 @@ for (const lineID of ['line-host', 'nsh:NSH-410-TEST01']) {
     }
   })
 }
+
+test('confirmed remote hangup clears an accepted-action observation error', async () => {
+  const originalAction = gateway.callAction
+  const originalSnapshot = gateway.getActiveCallSnapshot
+  const originalRenew = gateway.renewCallLease
+  const active = call({ id: 'pending-hangup', control_state: 'owned', phase: 'active' })
+  let snapshot = { calls: [active], reservations: [] }
+  let actions = 0
+  shutdownCallRuntime()
+  gateway.getActiveCallSnapshot = async () => snapshot
+  gateway.renewCallLease = async () => ({ call_id: active.id })
+  gateway.callAction = async () => {
+    actions++
+    throw new ApiError('control call: host agent accepted the call action but its state could not be observed', 503, 'communications_unavailable')
+  }
+  try {
+    initializeCallRuntime()
+    await requestActiveCallRefresh()
+    await hangupCall()
+    assert.ok(callState.error)
+    assert.equal(callState.session?.id, active.id)
+    snapshot = { calls: [], reservations: [] }
+    await requestActiveCallRefresh()
+    assert.equal(callState.error, '')
+    assert.equal(callState.session, null)
+    assert.equal(actions, 1)
+  } finally {
+    shutdownCallRuntime()
+    resetUIState()
+    gateway.callAction = originalAction
+    gateway.getActiveCallSnapshot = originalSnapshot
+    gateway.renewCallLease = originalRenew
+  }
+})

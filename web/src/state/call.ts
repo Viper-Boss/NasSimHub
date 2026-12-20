@@ -250,11 +250,27 @@ function applyForegroundSession(session: CallSession): void {
   if (owned) void renewActiveCallLease()
 }
 
+let pendingActionObservation: { id: string; action: CallAction; message: string } | null = null
+
 function reconcileActiveSnapshot(
   snapshot: ActiveCallSnapshot,
   preferredCallID = callState.selectedCallID
 ): void {
   const liveSessions = snapshot.calls.filter(isLiveCallSession)
+  const pending = pendingActionObservation
+  if (pending) {
+    const target = liveSessions.find(session => session.id === pending.id)
+    const observed = pending.action === 'answer'
+      ? target?.phase === 'active' && target.control_state === 'owned'
+      : !target
+    if (observed) {
+      pendingActionObservation = null
+      if (callState.error === pending.message) {
+        callState.error = ''
+        callState.errorStatus = 0
+      }
+    }
+  }
   callState.sessions = liveSessions
   callState.reservations = snapshot.reservations.slice()
   for (const session of liveSessions) showIncomingCallNotification(session)
@@ -494,6 +510,7 @@ export function requestActiveCallRefresh(): Promise<void> {
 }
 
 export function shutdownCallRuntime(): void {
+  pendingActionObservation = null
   resetRedial()
   runtimeStarted = false
   runtimeGeneration += 1
@@ -622,6 +639,7 @@ async function act(action: CallAction, expectedID?: string): Promise<void> {
   mutationEpoch += 1
   callState.busy = true
   callState.pendingAction = action
+  pendingActionObservation = null
   callState.error = ''
   callState.errorStatus = 0
   syncCallSounds(null)
@@ -642,8 +660,11 @@ async function act(action: CallAction, expectedID?: string): Promise<void> {
   } catch (error) {
     if (generation !== runtimeGeneration) return
     const failure = requestError(error, translate('runtime.callActionFailed'))
-    callState.error = failure.message
+    const awaitingObservation = failure.status === 503 &&
+      failure.message.includes('accepted the call action but its state could not be observed')
+    callState.error = awaitingObservation ? translate('runtime.callActionAwaitingStatus') : failure.message
     callState.errorStatus = failure.status
+    if (awaitingObservation) pendingActionObservation = { id, action, message: callState.error }
     await requestActiveCallRefresh()
   } finally {
     if (generation === runtimeGeneration) await finishCallMutation()

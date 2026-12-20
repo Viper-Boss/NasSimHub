@@ -1593,6 +1593,7 @@ export default {
     "dialPreparing": "Ya se está preparando una solicitud de marcación",
     "dialFailed": "No se puede realizar la llamada",
     "callActionFailed": "Falló la acción de llamada",
+    "callActionAwaitingStatus": "El dispositivo aceptó la acción. Comprobando el estado de la llamada…",
     "dtmfFailed": "No se pueden enviar tonos del teclado",
     "requestFailed": "Solicitud fallida",
     "httpStatusFailed": "Servicio no disponible temporalmente (HTTP {status}). Inténtalo de nuevo más tarde.",
