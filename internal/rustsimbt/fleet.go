@@ -54,24 +54,24 @@ type DeviceView struct {
 	LineEpoch      uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
-	readSync bool
-	afterSMS, afterCall int64
-	diagnostics Diagnostics
-	updating    bool
-	resources   Resources
-	device      Device
-	deviceTime  time.Time
-	mu          sync.Mutex
-	profile     Profile
-	client      *Client
-	routes      *SelectedPaths
-	line        agentclient.Line
-	messages    []agentclient.Message
-	ids         map[string]string
-	call        []agentclient.Call
-	last        time.Time
-	epoch       uint64
-	online      bool
+	readSync                          bool
+	afterSMS, afterCall, missedBefore int64
+	diagnostics                       Diagnostics
+	updating                          bool
+	resources                         Resources
+	device                            Device
+	deviceTime                        time.Time
+	mu                                sync.Mutex
+	profile                           Profile
+	client                            *Client
+	routes                            *SelectedPaths
+	line                              agentclient.Line
+	messages                          []agentclient.Message
+	ids                               map[string]string
+	call                              []agentclient.Call
+	last                              time.Time
+	epoch                             uint64
+	online                            bool
 }
 type Fleet struct {
 	enrolling sync.Mutex
@@ -386,7 +386,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	d := p.device
 	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
 	if p.epoch != status.LineEpoch {
-		p.afterSMS, p.afterCall = 0, 0
+		p.afterSMS, p.afterCall, p.missedBefore = 0, 0, 0
 		p.diagnostics = Diagnostics{}
 		p.client.ForgetCall(p.client.OwnedCall())
 		p.call = nil
@@ -627,10 +627,14 @@ func (f *Fleet) ack(ctx context.Context, p *managedPeer) {
 	if len(ids) > 0 {
 		p.diagnostics.SMSAckFailed = p.client.AckMessages(ctx, ids) != nil
 	}
-	if p.readSync && f.db != nil {
-		// Retry independently of import ACK. Never detach a working voice line
-		// just because a read sync timed out.
-		_ = f.syncReads(ctx, p)
+}
+
+func (f *Fleet) synchronizeReads(ctx context.Context, p *managedPeer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.online && p.readSync && f.db != nil {
+		// Import ACK and read propagation have separate time budgets.
+		p.diagnostics.ReadSyncFailed = f.syncReads(ctx, p) != nil
 	}
 }
 func (f *Fleet) reconnectAddresses(ctx context.Context) {
@@ -742,6 +746,10 @@ func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
 				limit, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
 				defer cancel()
 				f.ack(limit, p)
+				cancel()
+				readCtx, cancelRead := context.WithTimeout(ctx, 1800*time.Millisecond)
+				defer cancelRead()
+				f.synchronizeReads(readCtx, p)
 			}()
 		}
 		wg.Wait()

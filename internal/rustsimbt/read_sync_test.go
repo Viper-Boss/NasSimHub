@@ -12,7 +12,7 @@ func TestReplugNumbers(t *testing.T) {
 	s := LineStatus{LineEpoch: 5, ReadSync: 1, CellularState: "registered"}
 	for raw, want := range map[string]string{
 		"351910000000": "+351910000000", "85250000000": "+85250000000",
-		"13000000000": "+8613000000000", "": "",
+		"13000000000": "+8613000000000", "": "", "+invalid": "", "+": "",
 	} {
 		latest := s
 		latest.PhoneNumber = raw
@@ -77,5 +77,45 @@ func TestReadSyncPreservesFailedSiblingAndDeletedCalls(t *testing.T) {
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM call_history").Scan(&count); err != nil || count != 0 {
 		t.Fatal("deleted missed call reappeared", err)
+	}
+}
+
+func TestMissedPagePositiveReceiptAndIdempotentDeletion(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, database.Config{TargetPath: filepath.Join(t.TempDir(), "sync.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f := &Fleet{db: db}
+	const endpoint = "nsh:rsh-demo:1"
+	const read = "00000000-0000-4000-8000-000000000001"
+	const unread = "00000000-0000-4000-8000-000000000002"
+	const other = "00000000-0000-4000-8000-000000000003"
+	if _, err := db.Exec("INSERT INTO modemdeck_lines(line_id) VALUES('line_demo'); INSERT INTO sim_cards(iccid,line_id) VALUES('sim','line_demo');"); err != nil {
+		t.Fatal(err)
+	}
+	reply := peerReads{Missed: [][3]string{
+		{read, "123", "2026-01-01T02:03:04Z"},
+		{unread, "456", "2026-01-01T02:03:05Z"},
+	}, MissedReads: []string{read, other}}
+	for i := 0; i < 3; i++ {
+		if err := f.applyReads(ctx, endpoint, "sim", nil, nil, reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]bool{}
+	if _, err := readPage(ctx, db, callPage, endpoint, 0, got); err != nil || len(got) != 2 || !got[read] || got[unread] {
+		t.Fatalf("read scope not preserved: %v %v", got, err)
+	}
+	if _, err := db.Exec("DELETE FROM call_history WHERE endpoint_call_id=?", read); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.applyReads(ctx, endpoint, "sim", nil, nil, reply); err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]bool{}
+	if _, err := readPage(ctx, db, callPage, endpoint, 0, got); err != nil || len(got) != 1 || got[unread] {
+		t.Fatalf("deleted row was restored: %v %v", got, err)
 	}
 }

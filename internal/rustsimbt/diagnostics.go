@@ -14,21 +14,22 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
-	SIMState      string        `json:"sim_state,omitempty"`
-	History       []HealthPoint `json:"history"`
-	SMSReadFailed bool          `json:"sms_read_failed"`
-	SMSAckFailed  bool          `json:"sms_ack_failed"`
-	Pending       int           `json:"pending"`
-	Voice         string        `json:"voice"`
-	PCM           int           `json:"pcm"`
-	Signal        *int          `json:"signal"`
-	Switches      int           `json:"switches"`
-	Restarts      int           `json:"restarts"`
-	Alerts        []string      `json:"alerts"`
-	lastPath      string
-	lastErrors    uint64
-	restartUntil  time.Time
-	storageUntil  time.Time
+	SIMState       string        `json:"sim_state,omitempty"`
+	History        []HealthPoint `json:"history"`
+	SMSReadFailed  bool          `json:"sms_read_failed"`
+	SMSAckFailed   bool          `json:"sms_ack_failed"`
+	ReadSyncFailed bool          `json:"read_sync_failed"`
+	Pending        int           `json:"pending"`
+	Voice          string        `json:"voice"`
+	PCM            int           `json:"pcm"`
+	Signal         *int          `json:"signal"`
+	Switches       int           `json:"switches"`
+	Restarts       int           `json:"restarts"`
+	Alerts         []string      `json:"alerts"`
+	lastPath       string
+	lastErrors     uint64
+	restartUntil   time.Time
+	storageUntil   time.Time
 }
 
 func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
@@ -123,7 +124,7 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 	}
 	if p.profile.settings().Sync && d.SIMState != "locked" && d.SIMState != "absent" {
 		d.Pending = len(p.ids)
-		if d.SMSReadFailed || d.SMSAckFailed {
+		if d.SMSReadFailed || d.SMSAckFailed || d.ReadSyncFailed {
 			d.Alerts = append(d.Alerts, "sms")
 		}
 	}

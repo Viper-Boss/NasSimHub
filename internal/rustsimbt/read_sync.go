@@ -26,6 +26,10 @@ func currentNumber(first, last LineStatus, legacy string) string {
 		n = strings.TrimSpace(legacy)
 	}
 	if strings.HasPrefix(n, "+") {
+		digits := strings.TrimPrefix(n, "+")
+		if len(digits) < 3 || len(digits) > 15 || strings.Trim(digits, "0123456789") != "" {
+			return ""
+		}
 		return n
 	}
 	if strings.Trim(n, "0123456789") != "" {
@@ -93,7 +97,7 @@ const smsPage = `SELECT s.id,s.endpoint_message_id,r.sms_id IS NOT NULL
 	ORDER BY s.id LIMIT 32`
 
 const missed = `direction='incoming' AND active_at IS NULL AND phase IN ('ended','failed')
-	AND end_reason<>'rejected' AND failure_code<>'rejected'`
+	AND COALESCE(end_reason,'')<>'rejected' AND COALESCE(failure_code,'')<>'rejected'`
 
 const callPage = `SELECT h.rowid,h.endpoint_call_id,h.read_at IS NOT NULL OR EXISTS(
 	SELECT 1 FROM modemdeck_user_call_state r JOIN modemdeck_users u ON u.id=r.user_id
@@ -122,10 +126,12 @@ func readPage(ctx context.Context, db *sql.DB, query, endpoint string, after int
 }
 
 type peerReads struct {
-	Epoch  uint64
-	SMS    map[string]bool
-	Calls  map[string]bool
-	Missed [][3]string
+	Epoch        uint64
+	SMS          map[string]bool
+	Calls        map[string]bool
+	Missed       [][3]string
+	MissedBefore int64    `json:"missed_before"`
+	MissedReads  []string `json:"missed_reads"`
 }
 
 // Both lists contain only IDs that are already visible to this paired NAS.
@@ -152,7 +158,7 @@ func (f *Fleet) syncReads(ctx context.Context, p *managedPeer) error {
 	}
 	var envelope struct{ Proof, Payload string }
 	nonce, err := p.client.exchange(ctx, false, "POST", "/api/read-sync", map[string]any{
-		"expected_line_epoch": p.epoch, "sms": sms, "calls": calls, "include_missed": policy.Calls,
+		"expected_line_epoch": p.epoch, "sms": sms, "calls": calls, "include_missed": policy.Calls, "missed_before": p.missedBefore,
 	}, &envelope)
 	if err != nil {
 		return err
@@ -160,16 +166,19 @@ func (f *Fleet) syncReads(ctx context.Context, p *managedPeer) error {
 	proof := airsimproto.Sign(p.client.credential.Key[:], "read-sync-v1\n"+nonce+"\n"+envelope.Payload)
 	var reply peerReads
 	if !hmac.Equal([]byte(proof), []byte(envelope.Proof)) ||
-		json.Unmarshal([]byte(envelope.Payload), &reply) != nil || reply.Epoch != p.epoch || len(reply.Missed) > 24 {
+		json.Unmarshal([]byte(envelope.Payload), &reply) != nil || reply.Epoch != p.epoch || len(reply.Missed) > 24 || len(reply.MissedReads) > 24 || reply.MissedBefore < 0 ||
+		(p.missedBefore > 0 && reply.MissedBefore >= p.missedBefore) {
 		return ErrInvalid
 	}
 	if !policy.Calls {
 		reply.Missed = nil
+		reply.MissedReads = nil
+		reply.MissedBefore = 0
 	}
 	if err := f.applyReads(ctx, p.line.ID, p.line.SIMIdentifier, sms, calls, reply); err != nil {
 		return err
 	}
-	p.afterSMS, p.afterCall = nextSMS, nextCall
+	p.afterSMS, p.afterCall, p.missedBefore = nextSMS, nextCall, reply.MissedBefore
 	return nil
 }
 
@@ -196,23 +205,34 @@ func (f *Fleet) applyReads(ctx context.Context, endpoint, sim string, sms, calls
 			return err
 		}
 	}
+	// Only positive receipts for records in this authenticated page are accepted.
+	pageReads := make(map[string]bool, len(reply.MissedReads))
+	for _, key := range reply.MissedReads {
+		pageReads[key] = true
+	}
+	readCalls := make(map[string]bool, len(calls)+len(reply.MissedReads))
+	for key := range calls {
+		if reply.Calls[key] {
+			readCalls[key] = true
+		}
+	}
 	for _, row := range reply.Missed {
 		if err := importMissed(ctx, tx, endpoint, sim, row); err != nil {
 			return err
 		}
-	}
-	for key, already := range calls {
-		if !reply.Calls[key] || already {
-			continue
+		if pageReads[row[0]] {
+			readCalls[row[0]] = true
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE call_history SET read_at=CURRENT_TIMESTAMP
+	}
+	for key := range readCalls {
+		if _, err := tx.ExecContext(ctx, `UPDATE call_history SET read_at=COALESCE(read_at,CURRENT_TIMESTAMP)
 			WHERE endpoint_line_id=? AND endpoint_call_id=? AND `+missed, endpoint, key); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO modemdeck_user_call_state(user_id,call_id,is_read)
 			SELECT u.id,h.id,1 FROM modemdeck_users u CROSS JOIN call_history h
 			WHERE u.role='admin' AND h.endpoint_line_id=? AND h.endpoint_call_id=? AND `+missed+`
-			ON CONFLICT(user_id,call_id) DO UPDATE SET is_read=1,updated_at=CURRENT_TIMESTAMP`, endpoint, key); err != nil {
+			ON CONFLICT(user_id,call_id) DO UPDATE SET is_read=1,updated_at=CURRENT_TIMESTAMP WHERE modemdeck_user_call_state.is_read<>1`, endpoint, key); err != nil {
 			return err
 		}
 	}
