@@ -638,9 +638,11 @@ func (s *Store) CompleteRecordingSegment(
 	callID, segmentID string,
 	endedAt time.Time,
 	durationMS, sizeBytes int64,
+	failureCode string,
 ) error {
 	if !validRecordingIdentifier(callID) || !validRecordingIdentifier(segmentID) ||
-		endedAt.IsZero() || durationMS < 0 || sizeBytes < 0 {
+		endedAt.IsZero() || durationMS < 0 || sizeBytes < 0 ||
+		(failureCode != "" && failureCode != "media_unavailable") {
 		return ErrRecordingValidation
 	}
 	transaction, err := s.database.BeginTx(ctx, nil)
@@ -652,12 +654,13 @@ func (s *Store) CompleteRecordingSegment(
 		ctx,
 		`UPDATE modemdeck_call_recordings
 		 SET status = ?, ended_at = ?, duration_ms = ?, size_bytes = ?,
-			failure_code = '', updated_at = CURRENT_TIMESTAMP
+			failure_code = ?, updated_at = CURRENT_TIMESTAMP
 		 WHERE call_id = ? AND id = ? AND status IN (?, ?)`,
 		RecordingSegmentReady,
 		databaseTime(endedAt),
 		durationMS,
 		sizeBytes,
+		failureCode,
 		callID,
 		segmentID,
 		RecordingSegmentPending,

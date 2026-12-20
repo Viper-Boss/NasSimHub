@@ -1100,6 +1100,7 @@ export default {
   },
   recordings: {
     lineFilter: '錄音線路',
+    partialMedia: '已儲存音訊連線中斷前的錄音',
     allLines: '全部線路',
     allLinesDescription: '顯示所有模組的錄音',
     playable: '可播放',

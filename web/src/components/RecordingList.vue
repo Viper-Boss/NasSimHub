@@ -140,6 +140,9 @@ watch(
             {{ formatDuration(recording.duration_seconds) }} ·
             {{ formatSize(recording.size_bytes) }}
           </span>
+          <span v-if="recording.playable && recording.failure_code === 'media_unavailable'">
+            {{ t('recordings.partialMedia') }}
+          </span>
         </div>
         <RecordingPlayer
           v-if="recording.playable && recording.download_url"

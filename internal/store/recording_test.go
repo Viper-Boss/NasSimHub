@@ -318,6 +318,7 @@ func TestRecordingToggleSegmentsAndCrashCleanup(t *testing.T) {
 		now.Add(time.Second),
 		1000,
 		2048,
+		"",
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -432,6 +433,7 @@ func TestRecordingEntriesAreBoundedSearchableAndStable(t *testing.T) {
 			recordedAt.Add(time.Minute),
 			60_000,
 			4096,
+			"",
 		); err != nil {
 			t.Fatal(err)
 		}

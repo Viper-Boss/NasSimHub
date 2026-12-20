@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "Entrez un mot de passe"
   },
   "recordings": {
+    "partialMedia": "Le son précédant la coupure a été enregistré",
     "lineFilter": "Ligne d'enregistrement",
     "allLines": "Toutes les lignes",
     "allLinesDescription": "Afficher les enregistrements de chaque modem",

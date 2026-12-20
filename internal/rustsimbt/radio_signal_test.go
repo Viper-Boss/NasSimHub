@@ -27,13 +27,32 @@ func TestRadioSignal(t *testing.T) {
 		if err := json.Unmarshal([]byte(tc.body), &status); err != nil {
 			t.Fatal(err)
 		}
+		status.CellularState = "registered"
 		var line agentclient.Line
-		applyRadioSignal(&line, status)
+		applyRadioStatus(&line, status)
 		if line.SignalQualityKnown != tc.known || line.SignalQualityRecent != tc.known || line.SignalQuality != tc.value {
 			t.Errorf("unexpected quality for %s", tc.body)
 		}
 		if line.SignalMetricsRecent != tc.dbm || (line.SignalDBM != nil) != tc.dbm || (tc.dbm && *line.SignalDBM != -90) {
 			t.Errorf("unexpected dBm for %s", tc.body)
 		}
+	}
+}
+
+func TestRadioAccessTechnologies(t *testing.T) {
+	var status LineStatus
+	if err := json.Unmarshal([]byte(`{"cellular_state":"registered","access_technologies":["lte","5gnr","lte","unknown"]}`), &status); err != nil {
+		t.Fatal(err)
+	}
+	var line agentclient.Line
+	applyRadioStatus(&line, status)
+	if !line.AccessTechnologiesKnown || line.AccessTechnologies != (1<<14|1<<15) {
+		t.Fatalf("incorrect access technologies: %d", line.AccessTechnologies)
+	}
+	status.CellularState = "searching"
+	line = agentclient.Line{}
+	applyRadioStatus(&line, status)
+	if line.AccessTechnologiesKnown || line.AccessTechnologies != 0 {
+		t.Fatalf("unexpected access technologies without registration: %d", line.AccessTechnologies)
 	}
 }

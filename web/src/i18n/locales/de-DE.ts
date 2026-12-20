@@ -1078,6 +1078,7 @@ export default {
     "passwordRequired": "Geben Sie ein Passwort ein"
   },
   "recordings": {
+    "partialMedia": "Audio vor dem Verbindungsabbruch gespeichert",
     "lineFilter": "Aufnahmeleitung",
     "allLines": "Alle Zeilen",
     "allLinesDescription": "Aufzeichnungen von jedem Modem anzeigen",

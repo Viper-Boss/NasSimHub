@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -353,7 +354,24 @@ func (f *Fleet) owning(id string) (*managedPeer, error) {
 	}
 	return nil, &agentclient.OperationError{Code: "not_available", Message: "RustSimHub line is unavailable"}
 }
-func applyRadioSignal(line *agentclient.Line, status LineStatus) {
+
+// In order of the ModemManager access-technology bits used by agentclient.
+var radioTechnologyNames = [...]string{
+	"pots", "gsm", "gsm-compact", "gprs", "edge", "umts", "hsdpa", "hsupa",
+	"hspa", "hspa+", "1xrtt", "evdo0", "evdoa", "evdob", "lte", "5gnr",
+	"lte-cat-m", "lte-nb-iot",
+}
+
+func applyRadioStatus(line *agentclient.Line, status LineStatus) {
+	if status.CellularState != "registered" {
+		return
+	}
+	for bit, name := range radioTechnologyNames {
+		if slices.Contains(status.AccessTechnologies, name) {
+			line.AccessTechnologies |= 1 << bit
+		}
+	}
+	line.AccessTechnologiesKnown = line.AccessTechnologies != 0
 	if percent := status.SignalPercent; percent != nil && *percent >= 0 && *percent <= 100 {
 		line.SignalQuality = uint32(*percent)
 		line.SignalQualityKnown = true
@@ -411,7 +429,6 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		line.State = "searching"
 		line.StateCode = 7
 	}
-	applyRadioSignal(&line, status)
 	if media {
 		line.AudioPort = "rustsimhub:pcm"
 	}
@@ -485,6 +502,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		p.online = false
 		return ErrUnknown
 	}
+	applyRadioStatus(&line, latest)
 	p.readSync = ready && latest.ReadSync == 1
 	if ready {
 		if number := currentNumber(status, latest, d.Number); number != "" {
@@ -521,6 +539,8 @@ func (f *Fleet) NodeSnapshot() ([]agentclient.Line, []agentclient.Message, []age
 		} else if time.Since(p.last) < 15*time.Second && len(p.call) > 0 {
 			// A transient transport failure does not prove the call ended.
 			stale := p.line
+			stale.AccessTechnologies = 0
+			stale.AccessTechnologiesKnown = false
 			stale.SignalQualityKnown = false
 			stale.SignalQualityRecent = false
 			stale.SignalMetricsRecent = false
