@@ -438,15 +438,28 @@ func (s *Session) playbackLoop() error {
 	frame := make([]byte, s.format.FrameBytes())
 	ticker := time.NewTicker(s.format.FrameDuration)
 	defer ticker.Stop()
+	var dropped uint64
+	defer func() {
+		if dropped > 0 {
+			slog.Info("dropped excess browser uplink frames", "component", "media", "frames", dropped)
+		}
+	}()
 	for {
 		if err := s.playout.nextFrame(frame); err != nil {
 			return err
 		}
-		if err := s.hub.WritePCM(s.ctx, frame); err != nil {
+		if s.ctx.Err() != nil {
+			return nil
+		}
+		queued, err := s.hub.offerPCM(frame)
+		if err != nil {
 			if s.ctx.Err() != nil {
 				return nil
 			}
 			return fmt.Errorf("write PCM hub: %w", err)
+		}
+		if !queued {
+			dropped++
 		}
 		select {
 		case <-ticker.C:
