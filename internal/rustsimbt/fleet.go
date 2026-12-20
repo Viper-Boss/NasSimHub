@@ -54,6 +54,8 @@ type DeviceView struct {
 	LineEpoch      uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
+	readSync bool
+	afterSMS, afterCall int64
 	diagnostics Diagnostics
 	updating    bool
 	resources   Resources
@@ -384,6 +386,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	d := p.device
 	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
 	if p.epoch != status.LineEpoch {
+		p.afterSMS, p.afterCall = 0, 0
 		p.diagnostics = Diagnostics{}
 		p.client.ForgetCall(p.client.OwnedCall())
 		p.call = nil
@@ -404,9 +407,6 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		DeviceIdentifier: p.profile.Credential.Agent, EquipmentIdentifier: p.profile.Credential.Agent, IdentityPersistent: true, IdentitySource: "rustsimhub",
 		SIMPresent: ready, SIMIdentifier: fmt.Sprintf("rsh:%s:%d", p.profile.Credential.Agent, status.LineEpoch),
 		State: "registered", StateCode: 8, OperatorName: status.Operator, Capabilities: caps}
-	if d.Number != "" {
-		line.OwnNumbers = []string{d.Number}
-	}
 	if !ready {
 		line.State = "searching"
 		line.StateCode = 7
@@ -480,6 +480,16 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	if e != nil || latest.LineEpoch != p.epoch {
 		p.online = false
 		return errors.Join(ErrUnknown, e)
+	}
+	if ready != (latest.CellularState == "registered") {
+		p.online = false
+		return ErrUnknown
+	}
+	p.readSync = ready && latest.ReadSync == 1
+	if ready {
+		if number := currentNumber(status, latest, d.Number); number != "" {
+			line.OwnNumbers = []string{number}
+		}
 	}
 	status.Resources.measure(p.resources)
 	p.resources = status.Resources
@@ -616,6 +626,11 @@ func (f *Fleet) ack(ctx context.Context, p *managedPeer) {
 	}
 	if len(ids) > 0 {
 		p.diagnostics.SMSAckFailed = p.client.AckMessages(ctx, ids) != nil
+	}
+	if p.readSync && f.db != nil {
+		// Retry independently of import ACK. Never detach a working voice line
+		// just because a read sync timed out.
+		_ = f.syncReads(ctx, p)
 	}
 }
 func (f *Fleet) reconnectAddresses(ctx context.Context) {

@@ -48,11 +48,15 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 	unreadExpression := "sc.unread_count"
 	markedUnreadExpression := "sc.marked_unread"
 	favoriteExpression := "sc.is_favorite"
-	if _, scoped := auth.PrincipalFromContext(ctx); scoped {
+	if principal, scoped := auth.PrincipalFromContext(ctx); scoped {
 		stateJoin = ` LEFT JOIN modemdeck_user_message_thread_state AS user_state
 			ON user_state.user_id = ` + viewerUserIDSQL + `
 			AND user_state.line_id = sc.line_id
 			AND user_state.peer = sc.peer`
+		sharedRead := ""
+		if principal.IsAdmin() {
+			sharedRead = " AND NOT EXISTS (SELECT 1 FROM rustsimhub_sms_reads r WHERE r.sms_id = unread_message.id)"
+		}
 		unreadExpression = `(
 			SELECT COUNT(*)
 			FROM sms AS unread_message
@@ -60,7 +64,7 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 				AND unread_message.peer = sc.peer
 				AND unread_message.type = 1
 				AND unread_message.deleted_at IS NULL
-				AND unread_message.id > COALESCE(user_state.last_read_sms_id, 0)
+				AND unread_message.id > COALESCE(user_state.last_read_sms_id, 0)` + sharedRead + `
 		)`
 		markedUnreadExpression = "COALESCE(user_state.marked_unread, 0)"
 		favoriteExpression = "COALESCE(user_state.is_favorite, 0)"
@@ -363,8 +367,17 @@ func (s *Store) UpdateMessageThreads(
 		if exists == 0 {
 			return ErrMessageThreadNotFound
 		}
-		if principal, scoped := auth.PrincipalFromContext(ctx); scoped &&
-			action != MessageThreadDelete {
+		principal, scoped := auth.PrincipalFromContext(ctx)
+		if action == MessageThreadMarkRead && (!scoped || principal.IsAdmin()) {
+			if _, err := transaction.ExecContext(ctx, `
+				INSERT OR IGNORE INTO rustsimhub_sms_reads(sms_id)
+				SELECT id FROM sms WHERE line_id=? AND peer=? AND type=1 AND deleted_at IS NULL
+				AND endpoint_line_id LIKE 'nsh:rsh-%' AND endpoint_message_id LIKE 'rsh-message:%'`,
+				identity.LineID, identity.Peer); err != nil {
+				return fmt.Errorf("mark paired SMS read: %w", err)
+			}
+		}
+		if scoped && action != MessageThreadDelete {
 			if err := updateUserMessageThreadState(
 				ctx,
 				transaction,

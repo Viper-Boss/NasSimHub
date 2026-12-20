@@ -8,6 +8,7 @@ type VisibilityTarget = Pick<
 
 type DurablePageRefreshOptions = {
   enabled?: () => boolean
+  pairedReads?: boolean
   documentTarget?: VisibilityTarget
 }
 
@@ -61,7 +62,14 @@ export function useDurablePageRefresh(
   }
   documentTarget?.addEventListener('visibilitychange', resumeVisiblePage)
 
+  const timer = options.pairedReads && documentTarget
+    ? setInterval(() => {
+        if (active() && !operation) void request()
+      }, 10000)
+    : undefined
+
   const dispose = () => {
+    if (timer !== undefined) clearInterval(timer)
     stopped = true
     pending = false
     stop()

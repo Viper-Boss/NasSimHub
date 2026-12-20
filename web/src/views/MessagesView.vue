@@ -212,7 +212,7 @@ useDurablePageRefresh(
     refreshContacts(),
     refreshMessageWorkspace(selectedKey.value)
   ]),
-  { enabled: () => route.name === 'messages' }
+  { pairedReads: true, enabled: () => route.name === 'messages' }
 )
 const threadArrivals = useListArrivals(
   () => ({

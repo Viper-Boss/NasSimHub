@@ -289,6 +289,8 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
+	PhoneNumber    string `json:"phone_number"`
+	ReadSync       int    `json:"read_sync"`
 	Resources
 	SIMState       string `json:"sim_state,omitempty"`
 	CellularState  string `json:"cellular_state"`

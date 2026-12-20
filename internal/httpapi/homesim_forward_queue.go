@@ -45,6 +45,8 @@ type forwardReceipt struct {
 }
 type forwardJob struct {
 	forwardReceipt
+	SourceSMS int64
+	SourceLine string
 	Title, Body                     string
 	Backup                          string
 	ChannelRevision, PolicyRevision int64
@@ -213,7 +215,9 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 	}
 	jobs := make([]forwardJob, 0, len(targets))
 	for idx, target := range targets {
+		source, _ := strconv.ParseInt(m.MessageID, 10, 64)
 		j := forwardJob{
+			SourceSMS: source, SourceLine: m.LineID,
 			forwardReceipt: forwardReceipt{ID: key + "-" + strconv.Itoa(idx), Created: created, Expires: expires, Category: plan.Category,
 				Action: plan.Action, Target: target, Priority: plan.Priority, State: "queued", Next: now.Unix()},
 			ChannelRevision: settings.Revision, PolicyRevision: p.Revision, Backup: plan.Backup,
@@ -336,6 +340,14 @@ func (api *API) finishForward(id string, sendErr error) {
 		job := &api.forwardRuntime.journal.Jobs[i]
 		if job.ID == id && job.State == "sending" {
 			job.complete(sendErr, time.Now().Unix())
+			if job.State == "sent" && job.SourceSMS > 0 && api.rustTransport != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				err := api.rustTransport.ConfirmSMS(ctx, job.SourceSMS, job.SourceLine)
+				cancel()
+				if err != nil && api.logger != nil {
+					api.logger.Warn("paired SMS read receipt unavailable")
+				}
+			}
 			if err := api.saveJournalLocked(); err != nil && api.logger != nil {
 				api.logger.Warn("SMS forwarding receipt unavailable")
 			}

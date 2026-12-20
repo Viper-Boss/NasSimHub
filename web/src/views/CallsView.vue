@@ -123,7 +123,7 @@ useDurablePageRefresh(
     refreshContacts(),
     refreshRecordingWorkspace(false)
   ]),
-  { enabled: () => route.name === 'calls' }
+  { pairedReads: true, enabled: () => route.name === 'calls' }
 )
 const callArrivals = useListArrivals(
   () => ({
