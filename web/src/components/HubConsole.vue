@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,AudioLines,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
 import { fixtureMode, gateway, getForwarderSettings } from '../api/client'
 import { getHubData, putHubData } from '../api/hubExtras'
-import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, phoneList, type HubStatus, type HubOptions } from '../api/hubOps'
+import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
 import { requestConfirmation } from '../state/confirmation'
 import SelectControl from './SelectControl.vue'
@@ -16,6 +16,15 @@ const confirmStep=(title:string)=>requestConfirmation({title})
 const t=computed(()=>opsText(locale.value))
 const form=ref(defaults())
 const revision=ref(-1)
+const drillResult=ref<HubBackupDrillReport|null>(null)
+const drillArchive=ref('')
+async function runVerify(name:string){
+  if(working.value||fixtureMode)return
+  working.value=true;error.value='';note.value='';drillResult.value=null;drillArchive.value=name
+  try{drillResult.value=await verifyHubBackup(name);note.value=drillResult.value.verified?t.value.verifyOk:t.value.verifyBad}
+  catch{error.value=t.value.verifyErr}
+  finally{working.value=false}
+}
 const status=ref<HubStatus>()
 const targets=ref<{value:string;label:string}[]>([])
 const channels=computed(()=>[{value:'',label:t.value.local},...targets.value])
@@ -173,10 +182,22 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
         <section class="box">
           <h3><Database :size="18"/>{{t.backups}}</h3>
           <p>{{t.when}} · {{ status?.journal.lastBackup?date(status.journal.lastBackup):t.never }}</p>
+          <p v-if="status?.backupSummary">{{t.keepLimit}} {{status.backupSummary.retention_count}} · {{t.archiveCount}} {{status.backupSummary.archive_count}} · {{t.totalSize}} {{(status.backupSummary.total_bytes/1048576).toFixed(2)}} MiB</p>
+          <p v-if="status?.backupSummary?.last_error" class="warn">{{t.lastFail}} ({{status.backupSummary.last_failed_at?date(status.backupSummary.last_failed_at):'—'}}): {{status.backupSummary.last_error}}</p>
           <button type="button" class="secondary-button" :disabled="fixtureMode||status?.busy||dirty" @click="action('backup')"><HardDriveDownload :size="16"/>{{t.backupNow}}</button>
           <div v-for="item in status?.backups" :key="item.name" class="history">
-            <b>{{date(item.at)}}</b><span>{{(item.size/1048576).toFixed(2)}} MiB</span><small>{{item.name}}</small>
+            <b>{{date(item.at)}}</b><span>{{(item.size/1048576).toFixed(2)}} MiB</span>
+            <small>{{item.name}} · {{item.verified?t.verifiedTag:t.noManifest}}</small>
+            <small v-if="item.verified">{{t.recIndex}} {{item.recording_index_count??0}} · {{t.recFiles}} {{item.recording_files_included??0}}<template v-if="(item.missing_recording_files??0)>0"> · {{t.recMissing}} {{item.missing_recording_files}}</template></small>
+            <button type="button" class="secondary-button" :disabled="fixtureMode||working" @click="runVerify(item.name)">{{t.verifyBtn}}</button>
           </div>
+          <div v-if="drillResult" class="history">
+            <b>{{drillArchive}} · {{drillResult.verified?t.verifyOk:t.verifyBad}} (SQLite: {{drillResult.sqlite_integrity}})</b>
+            <small>{{t.contactsLbl}} {{drillResult.counts.contacts}} · {{t.messagesLbl}} {{drillResult.counts.messages}} · {{t.callsLbl}} {{drillResult.counts.calls}} · {{t.recIndex}} {{drillResult.counts.recording_index_count}} · {{t.playableLbl}} {{drillResult.playable_audio_files}}</small>
+            <p v-for="w in drillResult.warnings" :key="w" class="warn">{{w}}</p>
+            <small v-for="item in drillResult.reauthorization_required" :key="item">{{t.migrationNote}}: {{item}}</small>
+          </div>
+          <p v-if="status?.backupSummary?.reauthorization_required?.length" class="warn">{{t.reauthHint}}: {{status.backupSummary.reauthorization_required.join(' / ')}}</p>
         </section>
       </div>
     </template>

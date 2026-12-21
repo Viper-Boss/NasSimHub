@@ -269,13 +269,16 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	snapshot, _ := json.Marshal(public)
 	state := map[string]any{"ready": h.ready, "assistantReady": hubAIReady(), "voiceReady": len(h.greeting) > 0, "heartbeatReady": hubHeartbeatURL() != "", "busy": h.busy, "journal": json.RawMessage(snapshot)}
 	h.mu.Unlock()
-	state["backups"] = h.archives()
+	backups := h.archives()
+	state["backups"] = backups
+	state["backupSummary"] = h.backupSummary(backups)
 	state["inbox"] = api.hubInbox()
 	writeJSON(w, 200, state)
 }
 func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Action string `json:"action"`
+		Name   string `json:"name,omitempty"`
 	}
 	if !decodeJSONBody(w, r, &input) {
 		return
@@ -295,6 +298,14 @@ func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 503, "backup_failed", "备份失败，请查看运维时间线", "")
 			return
 		}
+	case "verify-backup":
+		report, err := api.hubVerifyBackup(r.Context(), input.Name)
+		if err != nil {
+			writeError(w, 400, "backup_verify_failed", "备份校验失败，请检查归档完整性或版本兼容性", "name")
+			return
+		}
+		writeJSON(w, 200, report)
+		return
 	case "diagnose", "inspect":
 		w.Header().Set("Cache-Control", "no-store")
 		api.hubDiagnose(w, r, input.Action == "inspect")

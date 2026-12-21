@@ -41,8 +41,10 @@ type hubJournal struct {
 	Events      []hubEvent        `json:"events"`
 	Samples     []hubSample       `json:"samples"`
 	ReadAt      int64             `json:"readAt"`
-	LastBackup  int64             `json:"lastBackup"`
-	LastDaily   string            `json:"lastDaily"`
+	LastBackup         int64             `json:"lastBackup"`
+	LastBackupFailedAt int64             `json:"lastBackupFailedAt,omitempty"`
+	LastBackupError    string            `json:"lastBackupError,omitempty"`
+	LastDaily          string            `json:"lastDaily"`
 	Beat        int64             `json:"beat"`
 	Warnings    map[string]bool   `json:"warnings"`
 	Repairs     []int64           `json:"repairs"`
