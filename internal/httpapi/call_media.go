@@ -12,8 +12,12 @@ import (
 )
 
 type callMediaRequest struct {
-	OwnerToken string `json:"owner_token"`
-	OfferSDP   string `json:"offer_sdp"`
+	OwnerToken       string `json:"owner_token"`
+	OfferSDP         string `json:"offer_sdp"`
+	Trigger          string `json:"trigger,omitempty"`
+	ExpectedDeviceID string `json:"expected_device_id,omitempty"`
+	ExpectedSIMEpoch uint64 `json:"expected_sim_epoch,omitempty"`
+	RecoveryAttempt  uint64 `json:"recovery_attempt,omitempty"`
 }
 
 type callMediaReleaseRequest struct {
@@ -87,6 +91,11 @@ func (api *API) exchangeCallMedia(
 		api.writeCallLeaseError(response, request, "authorize browser call media", err)
 		return
 	}
+	start := time.Now()
+	trigger := input.Trigger
+	if trigger == "" {
+		trigger = "direct"
+	}
 	answer, err := api.callMedia.Exchange(
 		request.Context(),
 		callID,
@@ -94,11 +103,17 @@ func (api *API) exchangeCallMedia(
 		input.OfferSDP,
 		api.callMediaRequiresRelay(request),
 	)
+	durationMS := time.Since(start).Milliseconds()
 	if err != nil {
 		api.logger.Warn(
 			"browser call media exchange failed",
 			"component", "media",
 			"call_id", callID,
+			"trigger", trigger,
+			"attempt", input.RecoveryAttempt,
+			"stage", "media_exchange",
+			"duration_ms", durationMS,
+			"outcome", "failed",
 			"error", err,
 		)
 		api.writeCallMediaError(response, request, err)
@@ -108,6 +123,11 @@ func (api *API) exchangeCallMedia(
 		"browser call media exchange established",
 		"component", "media",
 		"call_id", callID,
+		"trigger", trigger,
+		"attempt", input.RecoveryAttempt,
+		"stage", "media_established",
+		"duration_ms", durationMS,
+		"outcome", "recovered",
 	)
 	writeJSON(response, http.StatusOK, callMediaResponse{AnswerSDP: answer})
 }

@@ -23,6 +23,10 @@ import {
 } from './workspace'
 import { closeDialer, showCallSurface } from './ui'
 import {
+  beginCallMediaRecovery,
+  canRecoverCallMedia,
+  markCallMediaEnded,
+  markCallMediaRecoveryFailed,
   retryCallMedia,
   shutdownCallMedia,
   syncCallMedia
@@ -203,13 +207,15 @@ function ownedSession(): CallSession | null {
   )
 }
 
-function clearForegroundSession(): void {
+function clearForegroundSession(ended = false): void {
+  const hadLive = callState.session !== null
   callState.selectedCallID = ''
   callState.session = null
   callState.owned = false
   callState.dtmfDigits = ''
   syncCallSounds(null)
-  syncCallMedia(null)
+  if (ended && hadLive) markCallMediaEnded()
+  else syncCallMedia(null)
   syncCallRecording(null)
 }
 
@@ -276,8 +282,15 @@ function reconcileActiveSnapshot(
   for (const session of liveSessions) showIncomingCallNotification(session)
 
   const foreground = selectForegroundSession(liveSessions, preferredCallID)
-  if (foreground) applyForegroundSession(foreground)
-  else clearForegroundSession()
+  if (foreground) {
+    const prev = callState.session
+    if (prev && prev.id === foreground.id && prev.line_id !== foreground.line_id) {
+      markCallMediaRecoveryFailed('sim_changed', 'sim_epoch', 'foreground')
+    }
+    applyForegroundSession(foreground)
+  } else {
+    clearForegroundSession(true)
+  }
 }
 
 export function acceptRuntimeActiveCalls(snapshot: ActiveCallSnapshot): void {
@@ -495,6 +508,11 @@ export function initializeCallRuntime(router?: Router): void {
 
 function resumeCallRuntime(): void {
   if (!runtimeStarted) return
+  const active = ownedSession()
+  if (active && active.phase === 'active' && canRecoverCallMedia(active.id)) {
+    beginCallMediaRecovery('foreground')
+    void retryActiveCallMedia(active)
+  }
   void renewActiveCallLease()
   void requestActiveCallRefresh()
 }

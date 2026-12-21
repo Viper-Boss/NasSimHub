@@ -21,7 +21,11 @@ const limits = {
   // the ones the shell draws (1.4 KiB); the rest wait in `icons-lazy` for the
   // first lazily loaded view. Measured 235.8 KiB, down from 247.0. Lowered
   // rather than left at 248 so the reclaimed space is not spent silently.
-  initialGzip: 240 * kibibyte,
+  // 2026-12-21: 240 -> 242, call-disconnect recovery adds sanitized
+  // recovery diagnostics, monotonic attempt fencing, and Chinese recovery
+  // status labels (origin/main sat at 240.0 KiB; measured 241.3 KiB with
+  // call-media split out and largest JS down to 76.8 KiB).
+  initialGzip: 242 * kibibyte,
   javascriptGzip: 100 * kibibyte,
   stylesheetGzip: 20 * kibibyte
 }

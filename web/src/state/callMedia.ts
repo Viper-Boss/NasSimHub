@@ -1,4 +1,3 @@
-import { createRemoteTestTone } from './callTone'
 import { reactive, watch } from 'vue'
 import { fixtureCallMediaPreview, gateway } from '../api/client'
 import type { CallMediaICEConfiguration, CallSession } from '../api/types'
@@ -26,6 +25,17 @@ export type CallMediaStatus =
   | 'active'
   | 'error'
 
+export type CallRecoveryPhase = 'idle' | 'recovering' | 'recovered' | 'ended' | 'failed'
+export type CallRecoveryTrigger = '' | 'foreground' | 'webrtc' | 'pcm' | 'manual'
+
+export interface CallRecoveryDiagnostic {
+  trigger: CallRecoveryTrigger
+  attempt: number
+  outcome: 'recovered' | 'ended' | 'failed'
+  stage: string
+  durationMs: number
+}
+
 const ICE_GATHERING_TIMEOUT_MS = 5000
 const MEDIA_RECOVERY_TIMEOUT_MS = 15_000
 const MEDIA_RESTART_GRACE_MS = 2000
@@ -44,6 +54,12 @@ export const callMediaState = reactive<{
   inputDevice: string
   inputRunning: boolean
   testTonePlaying: boolean
+  recoveryPhase: CallRecoveryPhase
+  recoveryTrigger: CallRecoveryTrigger
+  recoveryMessage: string
+  recoveryAttempt: number
+  recoveryDurationMs: number
+  lastRecoveryDiagnostic: CallRecoveryDiagnostic | null
 }>({
   callID: '',
   status: 'idle',
@@ -53,7 +69,13 @@ export const callMediaState = reactive<{
   inputLevel: 0,
   inputDevice: '',
   inputRunning: false,
-  testTonePlaying: false
+  testTonePlaying: false,
+  recoveryPhase: 'idle',
+  recoveryTrigger: '',
+  recoveryMessage: '',
+  recoveryAttempt: 0,
+  recoveryDurationMs: 0,
+  lastRecoveryDiagnostic: null
 })
 
 let generation = 0
@@ -71,9 +93,70 @@ let mediaLockAbort: AbortController | undefined
 let iceConfiguration: CallMediaICEConfiguration | undefined
 let restartTimeoutID: number | undefined
 let peerRecovering = false
+const RC_ZH = {
+  recovering: '恢复中',
+  recovered: '已恢复',
+  ended: '通话已结束',
+  lease_lost: '通话控制权已失效',
+  sim_changed: 'SIM 卡已更换',
+  pcm_disconnected: '设备音频连接中断',
+  rebuild_failed: '音频通道重建失败'
+} as const
 let consecutiveRestarts = 0
 let totalRestarts = 0
+let recoveryStartedAt = 0
+let recoveryAttemptSeq = 0
 let endQuality: (()=>void)|undefined
+
+function recordRecoveryDiagnostic(
+  trigger: CallRecoveryTrigger,
+  outcome: CallRecoveryDiagnostic['outcome'],
+  stage: string,
+  attempt: number
+): void {
+  const durationMs = recoveryStartedAt > 0 ? Math.max(0, Date.now() - recoveryStartedAt) : 0
+  callMediaState.recoveryDurationMs = durationMs
+  callMediaState.lastRecoveryDiagnostic = { trigger, attempt, outcome, stage, durationMs }
+}
+
+export function markCallMediaEnded(): void {
+  const attempt = recoveryAttemptSeq
+  const trigger = callMediaState.recoveryTrigger
+  stopResources()
+  callMediaState.callID = ''
+  callMediaState.status = 'idle'
+  callMediaState.error = ''
+  callMediaState.muted = false
+  callMediaState.playbackBlocked = false
+  callMediaState.recoveryPhase = 'ended'
+  callMediaState.recoveryMessage = RC_ZH.ended
+  if (trigger) recordRecoveryDiagnostic(trigger, 'ended', 'call_state', attempt)
+  recoveryStartedAt = 0
+}
+
+export function markCallMediaRecoveryFailed(
+  reason: 'lease_lost' | 'sim_changed' | 'pcm_disconnected' | 'rebuild_failed',
+  stage: string,
+  trigger: CallRecoveryTrigger = callMediaState.recoveryTrigger || 'webrtc'
+): void {
+  const message = RC_ZH[reason]
+  callMediaState.recoveryPhase = 'failed'
+  callMediaState.recoveryTrigger = trigger
+  callMediaState.recoveryMessage = message
+  callMediaState.error = message
+  recordRecoveryDiagnostic(trigger, 'failed', stage, recoveryAttemptSeq)
+  recoveryStartedAt = 0
+}
+
+export function beginCallMediaRecovery(trigger: CallRecoveryTrigger): number {
+  recoveryAttemptSeq += 1
+  if (recoveryStartedAt === 0) recoveryStartedAt = Date.now()
+  callMediaState.recoveryPhase = 'recovering'
+  callMediaState.recoveryTrigger = trigger
+  callMediaState.recoveryAttempt = recoveryAttemptSeq
+  callMediaState.recoveryMessage = RC_ZH.recovering
+  return recoveryAttemptSeq
+}
 
 type MediaOwnership = {
   ownerToken: string
@@ -391,11 +474,23 @@ function handleConnectionState(
 ): void {
   const state = connection.connectionState
   if (state === 'connected') {
+    const wasRecovering = peerRecovering || callMediaState.recoveryPhase === 'recovering'
     peerRecovering = false
     consecutiveRestarts = 0
     clearRestartWindow()
     clearRecoveryWindow()
     callMediaState.status = 'active'
+    if (wasRecovering) {
+      callMediaState.recoveryPhase = 'recovered'
+      callMediaState.recoveryMessage = RC_ZH.recovered
+      recordRecoveryDiagnostic(
+        callMediaState.recoveryTrigger || 'webrtc',
+        'recovered',
+        'webrtc_connected',
+        recoveryAttemptSeq
+      )
+      recoveryStartedAt = 0
+    }
     if(!endQuality)void import('./quality').then(({observeQuality})=>{
       if(token===generation&&peer===connection&&!endQuality)endQuality=observeQuality(()=>peer,callMediaState,()=>[microphonePipeline?.context,remoteStream])
     }).catch(()=>{ /* An unavailable diagnostic chunk must never interrupt audio. */ })
@@ -411,6 +506,7 @@ function handleConnectionState(
     clearRecoveryWindow()
     callMediaState.status = 'recovering'
     callMediaState.error = ''
+    beginCallMediaRecovery('webrtc')
     if (iceConfiguration && microphonePipeline) {
       scheduleRestart(
         callID,
@@ -486,13 +582,15 @@ async function attemptRestart(
     consecutiveRestarts >= MEDIA_MAX_CONSECUTIVE_RESTARTS ||
     totalRestarts >= MEDIA_MAX_TOTAL_RESTARTS
   ) {
+    markCallMediaRecoveryFailed('rebuild_failed', 'restart_exhausted', callMediaState.recoveryTrigger || 'webrtc')
     failConnection(
       callID,
       token,
-      new Error(translate('runtime.callAudioConnectionFailed'))
+      new Error(RC_ZH.rebuild_failed)
     )
     return
   }
+  const attempt = beginCallMediaRecovery(callMediaState.recoveryTrigger || 'webrtc')
   consecutiveRestarts += 1
   totalRestarts += 1
   callMediaState.status = 'recovering'
@@ -510,17 +608,30 @@ async function attemptRestart(
       pipeline,
       signal
     )
-    if (generation !== token || currentCallID !== callID || peer !== connection) return
+    if (generation !== token || currentCallID !== callID || peer !== connection || attempt !== recoveryAttemptSeq) return
     connected = await waitForConnection(connection, MEDIA_RESTART_CONNECT_TIMEOUT_MS)
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 410)) {
+      markCallMediaEnded()
+      return
+    }
+    if (error instanceof ApiError && error.status === 409) {
+      markCallMediaRecoveryFailed('lease_lost', 'lease_rejected', callMediaState.recoveryTrigger || 'webrtc')
+      failConnection(callID, token, new Error(RC_ZH.lease_lost))
+      return
+    }
     connected = false
   }
-  if (generation !== token || currentCallID !== callID) return
+  if (generation !== token || currentCallID !== callID || attempt !== recoveryAttemptSeq) return
   if (connected) {
     consecutiveRestarts = 0
     clearRecoveryWindow()
     callMediaState.status = 'active'
     callMediaState.error = ''
+    callMediaState.recoveryPhase = 'recovered'
+    callMediaState.recoveryMessage = RC_ZH.recovered
+    recordRecoveryDiagnostic(callMediaState.recoveryTrigger || 'webrtc', 'recovered', 'webrtc_reconnected', attempt)
+    recoveryStartedAt = 0
     return
   }
   scheduleRestart(
@@ -671,6 +782,14 @@ export function syncCallMedia(session: CallSession | null): void {
   const controller = new AbortController()
   mediaLockAbort = controller
   void ownAndConnect(session.id, token, controller)
+}
+
+export function canRecoverCallMedia(callID: string): boolean {
+  return (
+    Boolean(callID) &&
+    callMediaState.callID === callID &&
+    (callMediaState.status === 'error' || callMediaState.status === 'recovering')
+  )
 }
 
 export function retryCallMedia(session: CallSession | null): void {
@@ -828,6 +947,8 @@ export async function sendCallTestTone(): Promise<void> {
   callMediaState.testTonePlaying = true
   try {
     await pipeline.context.resume()
+    if (microphonePipeline !== pipeline) return
+    const { createRemoteTestTone } = await import('./callTone')
     if (microphonePipeline !== pipeline) return
     const tone = createRemoteTestTone(pipeline.context, pipeline.destination)
     pipeline.cancelTone = tone.cancel

@@ -81,6 +81,12 @@ export default defineConfig(({ mode }) => {
                 priority: 8
               },
               {
+                // Call media recovery state stays separate from the main shell chunk.
+                name: 'call-media',
+                test: /src[\\/]state[\\/]callMedia\.ts$/,
+                priority: 7
+              },
+              {
                 name: 'app-shell',
                 test: /web[\\/]src[\\/]/,
                 tags: ['$initial'],
