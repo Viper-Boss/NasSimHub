@@ -66,3 +66,18 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, receipt)
 }
+
+func (api *API) rustBatchUpgradeStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, 405, "method_not_allowed", "Only GET is supported", "")
+		return
+	}
+	writeJSON(w, 200, rustsimbt.BatchStatus{
+		State:        "idle",
+		Completed:    []string{},
+		DeferredBusy: []string{},
+		Pending:      []string{},
+	})
+}
