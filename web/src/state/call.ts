@@ -23,6 +23,8 @@ import {
 } from './workspace'
 import { closeDialer, showCallSurface } from './ui'
 import {
+  canRecoverCallMedia,
+  markCallMediaEnded,
   retryCallMedia,
   shutdownCallMedia,
   syncCallMedia
@@ -203,13 +205,15 @@ function ownedSession(): CallSession | null {
   )
 }
 
-function clearForegroundSession(): void {
+function clearForegroundSession(ended = false): void {
+  const hadLive = callState.session !== null
   callState.selectedCallID = ''
   callState.session = null
   callState.owned = false
   callState.dtmfDigits = ''
   syncCallSounds(null)
-  syncCallMedia(null)
+  if (ended && hadLive) markCallMediaEnded()
+  else syncCallMedia(null)
   syncCallRecording(null)
 }
 
@@ -276,8 +280,11 @@ function reconcileActiveSnapshot(
   for (const session of liveSessions) showIncomingCallNotification(session)
 
   const foreground = selectForegroundSession(liveSessions, preferredCallID)
-  if (foreground) applyForegroundSession(foreground)
-  else clearForegroundSession()
+  if (foreground) {
+    applyForegroundSession(foreground)
+  } else {
+    clearForegroundSession(true)
+  }
 }
 
 export function acceptRuntimeActiveCalls(snapshot: ActiveCallSnapshot): void {
@@ -351,7 +358,7 @@ export function renewActiveCallLease(): Promise<void> {
   return operation
 }
 
-export async function retryActiveCallMedia(session: CallSession | null): Promise<void> {
+export async function retryActiveCallMedia(session: CallSession | null, trigger: 'foreground' | 'manual' = 'manual'): Promise<void> {
   if (!session || session.phase !== 'active' || !session.media_available) return
   if (ownedSession()?.id !== session.id) return
   try {
@@ -360,8 +367,9 @@ export async function retryActiveCallMedia(session: CallSession | null): Promise
     handleCallLeaseRenewalFailure(session.id, error)
     return
   }
-  if (ownedSession()?.id !== session.id) return
-  retryCallMedia(session)
+  const latest = ownedSession()
+  if (latest?.id !== session.id || latest.line_id !== session.line_id) return
+  retryCallMedia(latest, trigger)
 }
 
 export function claimIncomingCallNotification(
@@ -495,8 +503,15 @@ export function initializeCallRuntime(router?: Router): void {
 
 function resumeCallRuntime(): void {
   if (!runtimeStarted) return
+  const generation = runtimeGeneration
   void renewActiveCallLease()
-  void requestActiveCallRefresh()
+  void requestActiveCallRefresh().then(() => {
+    if (!runtimeStarted || generation !== runtimeGeneration || callState.syncStatus !== 'ready') return
+    const active = ownedSession()
+    if (active && active.phase === 'active' && canRecoverCallMedia(active.id)) {
+      void retryActiveCallMedia(active, 'foreground')
+    }
+  })
 }
 
 function resumeVisibleCallRuntime(): void {

@@ -87,6 +87,7 @@ func (api *API) exchangeCallMedia(
 		api.writeCallLeaseError(response, request, "authorize browser call media", err)
 		return
 	}
+	start := time.Now()
 	answer, err := api.callMedia.Exchange(
 		request.Context(),
 		callID,
@@ -94,12 +95,15 @@ func (api *API) exchangeCallMedia(
 		input.OfferSDP,
 		api.callMediaRequiresRelay(request),
 	)
+	durationMS := time.Since(start).Milliseconds()
 	if err != nil {
 		api.logger.Warn(
 			"browser call media exchange failed",
 			"component", "media",
 			"call_id", callID,
-			"error", err,
+			"stage", "media_exchange",
+			"duration_ms", durationMS,
+			"outcome", "failed",
 		)
 		api.writeCallMediaError(response, request, err)
 		return
@@ -108,6 +112,9 @@ func (api *API) exchangeCallMedia(
 		"browser call media exchange established",
 		"component", "media",
 		"call_id", callID,
+		"stage", "media_established",
+		"duration_ms", durationMS,
+		"outcome", "negotiated",
 	)
 	writeJSON(response, http.StatusOK, callMediaResponse{AnswerSDP: answer})
 }

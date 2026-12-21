@@ -149,7 +149,15 @@ func TestHubBackupSnapshot(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	_, e = db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE example(n TEXT); INSERT INTO example VALUES('ok')")
+	schema, e := os.ReadFile("../platform/database/schema.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = db.Exec("PRAGMA journal_mode=WAL;\n" + string(schema) + `
+		CREATE TABLE example(n TEXT);
+		INSERT INTO example VALUES('ok');
+		INSERT INTO modemdeck_auth_sessions(session_token_digest,csrf_token_digest,created_at_unix,last_seen_at_unix)
+		VALUES(zeroblob(32),zeroblob(32),1,1);`)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -170,8 +178,20 @@ func TestHubBackupSnapshot(t *testing.T) {
 		}
 	}
 	list := h.archives()
-	if len(list) != 1 {
+	if len(list) != 1 || !list[0].HasManifest {
 		t.Fatal(list)
+	}
+	var sessions int
+	if err := db.QueryRow("SELECT COUNT(*) FROM modemdeck_auth_sessions").Scan(&sessions); err != nil || sessions != 1 {
+		t.Fatal("backup must preserve live sessions", err)
+	}
+	h.ready = true
+	verify := httptest.NewRecorder()
+	a.hubAction(verify, newHomeSIMJSONRequest("POST", "/api/v1/settings/hub/action",
+		strings.NewReader(`{"action":"verify-backup","name":"`+list[0].Name+`"}`)))
+	var report struct{ Verified bool }
+	if verify.Code != 200 || json.Unmarshal(verify.Body.Bytes(), &report) != nil || !report.Verified {
+		t.Fatal("backup verification did not succeed", verify.Code)
 	}
 	f, e := os.Open(filepath.Join(h.archiveDir(), list[0].Name))
 	if e != nil {
@@ -208,6 +228,9 @@ func TestHubBackupSnapshot(t *testing.T) {
 				t.Fatal(e)
 			}
 			defer restored.Close()
+			if err := restored.QueryRow("SELECT COUNT(*) FROM modemdeck_auth_sessions").Scan(&sessions); err != nil || sessions != 0 {
+				t.Fatal("restored snapshot contains live sessions", err)
+			}
 			var value string
 			if e = restored.QueryRow("SELECT n FROM example").Scan(&value); e != nil || value != "ok" {
 				t.Fatal("snapshot invalid", e)
@@ -218,11 +241,16 @@ func TestHubBackupSnapshot(t *testing.T) {
 				t.Fatal("bad assets")
 			}
 			found++
+		case "manifest.json":
+			if !json.Valid(bytes) {
+				t.Fatal("invalid backup manifest")
+			}
+			found++
 		default:
 			t.Fatal("unintended file", head.Name)
 		}
 	}
-	if found != 2 {
+	if found != 3 {
 		t.Fatal(found)
 	}
 }

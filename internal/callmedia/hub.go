@@ -153,9 +153,6 @@ func newMediaHub(parent context.Context, callID string, endpoint MediaEndpoint) 
 		startDone:     make(chan struct{}),
 	}
 	go hub.cleanup()
-	context.AfterFunc(parent, func() {
-		hub.initiate(nil)
-	})
 	return hub, nil
 }
 
@@ -463,6 +460,9 @@ func (h *mediaHub) initiate(reason error) {
 
 func (h *mediaHub) cleanup() {
 	<-h.ctx.Done()
+	// Parent cancellation also closes h.ctx. Join the once-guarded endpoint
+	// close before publishing Done, so Core cannot drop a still-live endpoint.
+	h.initiate(nil)
 	h.startMu.Lock()
 	h.startClosed = true
 	h.startMu.Unlock()

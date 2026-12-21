@@ -14,10 +14,31 @@ export const defaults = ():HubOptions => ({
 export type Sample={at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null}
 export type HubEvent={at:number;level:string;text:string}
 export type HubNote={at:number;call:string;source:string;summary:string;transcript:string}
+export type HubArchive={
+  at:number;name:string;size:number
+  has_manifest?:boolean;format_version?:number
+  recording_index_count?:number;recording_files_included?:number;missing_recording_files?:number
+}
+export type HubBackupSummary={
+  retention_count:number;archive_count:number;total_bytes:number
+  last_success_at:number;last_failed_at?:number;last_error?:string
+  reauthorization_required:string[]
+}
+export type HubBackupDrillReport={
+  verified:boolean;format_version:number;created_at:string;sqlite_integrity:string
+  counts:{contacts:number;messages:number;calls:number;recording_index_count:number;recording_files_included:number;missing_recording_files:number;settings_files:number}
+  missing_recordings?:string[];structural_audio_files:number;unreadable_audio_files?:string[]
+  contacts_queryable:boolean;messages_queryable:boolean;calls_queryable:boolean
+  reauthorization_required:string[];warnings?:string[]
+}
 export type HubStatus={
   ready:boolean; busy:boolean; assistantReady:boolean; voiceReady:boolean; heartbeatReady:boolean
-  journal:{events:HubEvent[]|null;samples:Sample[]|null;readAt:number;lastBackup:number;beat:number;warnings:Record<string,boolean>}
-  backups:Array<{at:number;name:string;size:number}>;inbox:HubNote[]|null
+  journal:{events:HubEvent[]|null;samples:Sample[]|null;readAt:number;lastBackup:number;lastBackupFailedAt?:number;lastBackupError?:string;beat:number;warnings:Record<string,boolean>}
+  backups:HubArchive[];backupSummary?:HubBackupSummary;inbox:HubNote[]|null
+}
+export async function verifyHubBackup(name:string):Promise<HubBackupDrillReport>{
+  if(fixtureMode)throw new Error('fixture')
+  return writeJSON(hubBase+'/action','POST',{action:'verify-backup',name},200,undefined,180000) as Promise<HubBackupDrillReport>
 }
 export async function hubStatus():Promise<HubStatus>{
   if(!fixtureMode)return await get(hubBase+'/status') as HubStatus

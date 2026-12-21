@@ -70,7 +70,6 @@ import {
   initializeMessageRuntime,
   shutdownMessageRuntime
 } from '../state/messageRuntime'
-import { shutdownDTMFAudio } from '../state/dtmfAudio'
 import { initializeForegroundCommunicationRefresh } from '../state/foregroundCommunication'
 import {
   initializeRuntimeEvents,
@@ -568,7 +567,7 @@ onBeforeUnmount(() => {
   shutdownMessageRuntime()
   shutdownCallRuntime()
   shutdownBrowserSounds()
-  shutdownDTMFAudio()
+  void import('../state/dtmfAudio').then(m => m.shutdownDTMFAudio())
   shutdownBrowserNotifications()
   shutdownAudioDevices()
 })

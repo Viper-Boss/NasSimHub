@@ -35,17 +35,19 @@ type hubSample struct {
 	Disk      *float64          `json:"disk"`
 }
 type hubJournal struct {
-	ForwardSeen map[string]bool   `json:"forward_seen,omitempty"`
-	Pending     []hubNotice       `json:"pending,omitempty"`
-	Identities  map[string]string `json:"identities,omitempty"`
-	Events      []hubEvent        `json:"events"`
-	Samples     []hubSample       `json:"samples"`
-	ReadAt      int64             `json:"readAt"`
-	LastBackup  int64             `json:"lastBackup"`
-	LastDaily   string            `json:"lastDaily"`
-	Beat        int64             `json:"beat"`
-	Warnings    map[string]bool   `json:"warnings"`
-	Repairs     []int64           `json:"repairs"`
+	ForwardSeen        map[string]bool   `json:"forward_seen,omitempty"`
+	Pending            []hubNotice       `json:"pending,omitempty"`
+	Identities         map[string]string `json:"identities,omitempty"`
+	Events             []hubEvent        `json:"events"`
+	Samples            []hubSample       `json:"samples"`
+	ReadAt             int64             `json:"readAt"`
+	LastBackup         int64             `json:"lastBackup"`
+	LastBackupFailedAt int64             `json:"lastBackupFailedAt,omitempty"`
+	LastBackupError    string            `json:"lastBackupError,omitempty"`
+	LastDaily          string            `json:"lastDaily"`
+	Beat               int64             `json:"beat"`
+	Warnings           map[string]bool   `json:"warnings"`
+	Repairs            []int64           `json:"repairs"`
 }
 
 func (h *hubRuntime) load() {

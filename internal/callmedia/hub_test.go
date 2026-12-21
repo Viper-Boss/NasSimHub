@@ -8,6 +8,50 @@ import (
 	"time"
 )
 
+type blockedHubClose struct {
+	*fakeEndpoint
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (e *blockedHubClose) Close() error {
+	close(e.entered)
+	<-e.resume
+	return e.fakeEndpoint.Close()
+}
+
+func TestHubDoneWaitsForParentCancellationCleanup(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	endpoint := &blockedHubClose{newFakeEndpoint(testFormat(8000)), make(chan struct{}), make(chan struct{})}
+	hub, err := newMediaHub(parent, "call-cleanup", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case <-endpoint.entered:
+	case <-time.After(testTimeout):
+		close(endpoint.resume)
+		t.Fatal("endpoint not closed on parent cancellation")
+	}
+	select {
+	case <-hub.Done():
+		close(endpoint.resume)
+		t.Fatal("hub completed before endpoint cleanup")
+	case <-time.After(10 * time.Millisecond):
+	}
+	close(endpoint.resume)
+	select {
+	case <-hub.Done():
+	case <-time.After(testTimeout):
+		t.Fatal("hub cleanup did not complete")
+	}
+	if endpoint.closeCalls.Load() != 1 {
+		t.Fatal("expected a single endpoint close")
+	}
+}
+
 func TestMediaHubStartsEndpointOnlyWhenConsumerStarts(t *testing.T) {
 	format := testFormat(8000)
 	endpoint := newFakeEndpoint(format)
