@@ -1,14 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { syncCallSounds } from '../src/state/browserSounds'
+import { canRecoverCallMedia, retryCallMedia } from '../src/state/callMedia'
 import { gateway } from '../src/api/client'
 import type { CallSession } from '../src/api/types'
 import {
   acceptRuntimeActiveCalls, answerCall, callState, hangupCall, initializeCallRuntime,
-  rejectCall, requestActiveCallRefresh, showActiveCallForLine, shutdownCallRuntime
+  rejectCall, requestActiveCallRefresh, retryActiveCallMedia, showActiveCallForLine, shutdownCallRuntime
 } from '../src/state/call'
 
 vi.mock('../src/state/callMedia', () => ({
-  shutdownCallMedia: vi.fn(), syncCallMedia: vi.fn(), retryCallMedia: vi.fn()
+  shutdownCallMedia: vi.fn(), syncCallMedia: vi.fn(), retryCallMedia: vi.fn(),
+  markCallMediaEnded: vi.fn(), canRecoverCallMedia: vi.fn(() => false)
 }))
 vi.mock('../src/state/hubLayout', () => ({ allowAlert: (number: string) => number !== 'quiet' }))
 vi.mock('../src/state/browserSounds', () => ({ syncCallSounds: vi.fn() }))
@@ -94,4 +96,32 @@ it('rings for an allowed second caller without switching the quiet foreground li
   expect(syncCallSounds).toHaveBeenLastCalledWith(allowed)
   acceptRuntimeActiveCalls({ calls: [quiet], reservations: [] })
   expect(syncCallSounds).toHaveBeenLastCalledWith(null)
+})
+
+
+it('rejects a delayed media retry after lease renewal of the previous call', async () => {
+  const first = {...ring(1), phase: 'active', control_state: 'owned', media_available: true} satisfies CallSession
+  const second = {...ring(2), phase: 'active', control_state: 'owned', media_available: true} satisfies CallSession
+  await start([first])
+  let release!: (value: {call_id: string; expires_at: string}) => void
+  vi.mocked(gateway.renewCallLease).mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  vi.mocked(retryCallMedia).mockClear()
+  const retry = retryActiveCallMedia(first)
+  acceptRuntimeActiveCalls({ calls: [second], reservations: [] })
+  release({ call_id: first.id, expires_at: '2026-01-01T00:01:00Z' })
+  await retry
+  expect(retryCallMedia).not.toHaveBeenCalled()
+})
+
+it('foreground recovery refreshes server authority before retrying a locally cached session', async () => {
+  const first = {...ring(1), phase: 'active', control_state: 'owned', media_available: true} satisfies CallSession
+  await start([first])
+  vi.mocked(gateway.getActiveCallSnapshot).mockResolvedValue({ calls: [], reservations: [] })
+  vi.mocked(canRecoverCallMedia).mockReturnValueOnce(true)
+  vi.mocked(retryCallMedia).mockClear()
+  window.dispatchEvent(new Event('online'))
+  await requestActiveCallRefresh()
+  await Promise.resolve()
+  expect(callState.session).toBeNull()
+  expect(retryCallMedia).not.toHaveBeenCalled()
 })

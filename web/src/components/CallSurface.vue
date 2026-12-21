@@ -39,7 +39,6 @@ import {
   setCallRecordingEnabled
 } from '../state/recording'
 import type { CallRecordingSegment } from '../api/types'
-import { playDTMFTone } from '../state/dtmfAudio'
 import {
   bootstrapResource,
   contactForNumber,
@@ -222,8 +221,16 @@ const mediaLabel = computed(() => {
   if (callMediaState.status === 'unavailable') return t('calls.serverAudioUnavailable')
   if (callMediaState.status === 'requesting') return t('calls.requestingMicrophone')
   if (callMediaState.status === 'connecting') return t('calls.connectingBrowserAudio')
-  if (callMediaState.status === 'recovering') return t('calls.reconnectingBrowserAudio')
-  if (callMediaState.status === 'active') return t('calls.browserAudioConnected')
+  if (callMediaState.status === 'recovering') return callMediaState.recoveryMessage || t('calls.reconnectingBrowserAudio')
+  if (callMediaState.status === 'active') {
+    if (callMediaState.recoveryPhase === 'recovered' && callMediaState.recoveryMessage) {
+      return callMediaState.recoveryMessage
+    }
+    return t('calls.browserAudioConnected')
+  }
+  if (callMediaState.status === 'error' && callMediaState.recoveryMessage) {
+    return callMediaState.recoveryMessage
+  }
   return ''
 })
 const mediaControllable = computed(
@@ -307,7 +314,7 @@ watch(
 )
 
 function tone(digit: string): void {
-  void playDTMFTone(digit)
+  void import('../state/dtmfAudio').then(m => m.playDTMFTone(digit))
   void nextTick(() => {
     if (dtmfDisplay.value) dtmfDisplay.value.scrollLeft = dtmfDisplay.value.scrollWidth
   })

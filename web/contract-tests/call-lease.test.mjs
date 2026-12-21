@@ -60,7 +60,7 @@ test('call ownership uses independent control and server media liveness', async 
   )
   assert.match(
     callState,
-    /retryActiveCallMedia[\s\S]*?await gateway\.renewCallLease\(session\.id\)[\s\S]*?retryCallMedia\(session\)/
+    /retryActiveCallMedia[\s\S]*?await gateway\.renewCallLease\(session\.id\)[\s\S]*?latest\.line_id !== session\.line_id[\s\S]*?retryCallMedia\(latest, trigger\)/
   )
   assert.match(client, /CALL_LEASE_REQUEST_TIMEOUT_MS\s*=\s*4_000/)
   assert.match(

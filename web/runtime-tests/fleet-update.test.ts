@@ -8,11 +8,12 @@ vi.mock('../src/api/client',()=>({fixtureMode:false,writeJSON:send,submitStickPa
 vi.mock('../src/state/confirmation',()=>({requestConfirmation:approve}))
 afterEach(()=>{vi.resetAllMocks();vi.useRealTimers()})
 
-it.each(['invalid signature','cancel','lost response','rollback','success'])('signed fleet update stops safely on %s',async mode=>{
+it.each(['invalid signature','cancel','lost response','rollback','hot','address change','success'])('signed fleet update stops safely on %s',async mode=>{
   vi.useFakeTimers({toFake:['setInterval','clearInterval','setTimeout','clearTimeout']})
   const devices=Array.from({length:2},(_,i)=>({
     id:'example-'+i,paths:{wifi:{address:'10.0.0.'+(10+i),certificate:'ab'.repeat(32)}},transport:'wifi',
     last_seen:'2026-01-01T01:00:00Z',line_epoch:2,online:true,registered:true,
+    in_call:false,diagnostics:{alerts:[] as string[],history:[],voice:'unknown',signal:null},
     resources:{firmware_epoch:198,temperature_c:40,cpu_percent:12,memory_total_bytes:100,memory_available_bytes:65,uptime_seconds:100}
   }))
   send.mockImplementation(async()=>({devices:structuredClone(devices)}))
@@ -34,15 +35,19 @@ it.each(['invalid signature','cancel','lost response','rollback','success'])('si
     const metadata=JSON.parse(upload.mock.calls[0][0].get('metadata'))
     expect(metadata.target).toMatchObject({address:'10.0.0.10',line_epoch:2,installed:198})
     if(mode==='invalid signature')expect(approve).not.toHaveBeenCalled()
-    if(mode==='rollback'||mode==='success'){
+    if(['rollback','hot','address change','success'].includes(mode)){
       for(let tick=1;tick<=4;tick++){
         devices[0]!.last_seen='2026-01-01T01:00:0'+tick+'Z'
         devices[0]!.resources.firmware_epoch=mode==='rollback'&&tick>1?198:199
+        if(mode==='hot'&&tick>1)devices[0]!.diagnostics.alerts=['hot']
+        if(mode==='address change'&&tick>1)devices[0]!.paths.wifi.address='10.0.0.20'
         await vi.advanceTimersByTimeAsync(5000)
         await flushPromises()
       }
       expect(upload).toHaveBeenCalledTimes(mode==='success'?3:2)
       if(mode==='rollback')expect(view.text()).toContain('rollback')
+      if(mode==='hot')expect(view.text()).toContain('temperature and storage')
+      if(mode==='address change')expect(view.text()).toContain('Device identity')
     }
     if(mode==='lost response')expect(view.text()).toContain('Submission unconfirmed')
   }finally{view.unmount()}

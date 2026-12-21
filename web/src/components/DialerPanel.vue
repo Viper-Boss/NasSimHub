@@ -43,7 +43,6 @@ import {
   resolveLineChoice,
   selectLine
 } from '../state/lineSelection'
-import { playDTMFTone } from '../state/dtmfAudio'
 import { unlockCallGuard } from '../api/client'
 import { loadRedialNumber, redialNumbers } from '../state/redial'
 import { redialLabel } from '../i18n/redialCopy'
@@ -394,7 +393,7 @@ function appendDigit(digit: string): void {
   number.value += digit
   contactLabel.value = ''
   selectedContactPreferredLineID.value = ''
-  void playDTMFTone(digit)
+  void import('../state/dtmfAudio').then(m => m.playDTMFTone(digit))
 }
 
 function clearZeroHold(): void {

@@ -10,6 +10,7 @@ import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '.
 import { useI18n } from 'vue-i18n'
 import { requestConfirmation } from '../state/confirmation'
 import { transportWords } from '../i18n/rustSimHubTransport'
+import { upgradeHealthy, watchStickUpgrade } from '../state/stickUpgradeHealth'
 
 type Route = { address: string; certificate: string }
 type Paths = { usb?: Route; wifi?: Route; bluetooth?: string }
@@ -188,6 +189,10 @@ async function upgrade(){
         if(stale.value||!live?.online||live.in_call||!expected||route(live)?.certificate!==expected.certificate||
           route(live)?.address!==expected.address||version(live)!==installed||!Number.isSafeInteger(installed)||installed<=0||
           !Number.isSafeInteger(target.line_epoch)||live.line_epoch!==target.line_epoch) throw Error()
+        if(!upgradeHealthy(live)||!Number.isFinite(Date.parse(live.last_seen))){
+          failure=words.value.healthFailed
+          throw Error()
+        }
         const body=new FormData()
         body.append('metadata',JSON.stringify({id,...auth,manifest,target:approved}))
         body.append('package',pkg)
@@ -205,34 +210,34 @@ async function upgrade(){
       const receipt=await post(preview.manifest_sha256)
       if(receipt.state!=='received' || receipt.epoch!==preview.epoch || receipt.manifest_sha256!==preview.manifest_sha256 || !receipt.request_id) throw Error()
       notes.value[id]=words.value.queued
-      let samples=0,previousSeen=Date.parse(target.last_seen)
-      let seenNewVersion=false
+      const lastSeen=devices.value.find(d=>d.id===id)?.last_seen
+      if(!lastSeen)throw Error()
+      const observe=watchStickUpgrade(installed,receipt.epoch,lastSeen)
+      let ready=false
+      failure=words.value.healthTimeout
       // Cancellation stops the remaining batch. The submitted operation cannot
       // be cancelled, so continue observing it, without resubmitting the file.
       for(let n=0;n<96 && !disposed;n++){
         await new Promise(resolve=>setTimeout(resolve,5000))
         if(disposed) return
         const live=devices.value.find(d=>d.id===id)
-        if(stale.value||!live?.online){samples=0;continue}
-        const seen=Date.parse(live.last_seen)
-        if(!Number.isFinite(seen)||!(seen>previousSeen))continue
-        previousSeen=seen
-        if(live.line_epoch!==target.line_epoch || route(live)?.certificate!==expected?.certificate){
+        if(stale.value||!live?.online){observe();continue}
+        if(live.line_epoch!==target.line_epoch || route(live)?.certificate!==expected?.certificate ||
+          route(live)?.address!==expected?.address){
           failure=words.value.changedAfterUpdate
           throw Error()
         }
-        if(version(live)!==receipt.epoch){
-          if(seenNewVersion || (version(live) && version(live)!==installed)){
-            failure=words.value.rollbackDetected
-            throw Error()
-          }
-          continue
+        const result=observe({...live,version:version(live),registered:!target.registered||live.registered})
+        if(result==='rollback'||result==='unhealthy'){
+          failure=result==='rollback'?words.value.rollbackDetected:words.value.healthFailed
+          throw Error()
         }
-        seenNewVersion=true
-        notes.value[id]=words.value.running+' · '+receipt.epoch+' · '+(++samples)+' / 2'
-        if(samples===2)break
+        if(result==='waiting')continue
+        ready=result==='ready'
+        notes.value[id]=words.value.running+' · '+receipt.epoch+' · '+(ready?2:1)+' / 2'
+        if(ready)break
       }
-      if(samples<2) throw Error()
+      if(!ready) throw Error()
     }
   } catch {
     error.value=failure
