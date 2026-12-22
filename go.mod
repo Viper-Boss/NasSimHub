@@ -7,14 +7,14 @@ require (
 	github.com/human-agent65535/nassimhub-node/proto v0.0.0
 	github.com/nknorg/nkn-sdk-go v1.4.8
 	github.com/nknorg/nkngomobile v0.0.0-20220615081414-671ad1afdfa9
-	github.com/nyaruka/phonenumbers/v2 v2.0.5
+	github.com/nyaruka/phonenumbers/v2 v2.1.1
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtp v1.10.6
 	github.com/pion/sdp/v3 v3.0.20
 	github.com/pion/webrtc/v4 v4.2.30
 	go.bug.st/serial v1.8.0
-	golang.org/x/crypto v0.54.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
@@ -49,7 +49,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/mobile v0.0.0-20230301163155-e0f57694e12c // indirect
-	golang.org/x/net v0.57.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 	modernc.org/libc v1.80.1 // indirect
