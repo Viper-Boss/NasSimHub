@@ -2,10 +2,11 @@ package httpapi
 
 import (
 	"bufio"
-	"context"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,8 +48,9 @@ type nknChatMessage struct {
 }
 
 type nknChatStore struct {
-	mu  sync.Mutex
-	mem []nknChatMessage
+	mu       sync.Mutex
+	mem      []nknChatMessage
+	revision string
 }
 
 var nknChatMessages nknChatStore
@@ -67,12 +69,19 @@ func (api *API) nknChatDirectory() (string, bool) {
 
 func appendNKNChatMessage(message nknChatMessage) {
 	nknChatMessages.mu.Lock()
+	defer nknChatMessages.mu.Unlock()
+	if message.ID != "" {
+		for _, m := range nknChatMessages.mem {
+			if m.Dir == message.Dir && m.Peer == message.Peer && m.ID == message.ID {
+				return
+			}
+		}
+	}
+	nknChatMessages.revision = nknChatNewID()
 	nknChatMessages.mem = append(nknChatMessages.mem, message)
 	if len(nknChatMessages.mem) > nknChatHistoryRead {
 		nknChatMessages.mem = nknChatMessages.mem[len(nknChatMessages.mem)-nknChatHistoryRead:]
 	}
-	nknChatMessages.mu.Unlock()
-
 	dir, ok := apiChatDir()
 	if !ok {
 		return
@@ -94,8 +103,9 @@ func appendNKNChatMessage(message nknChatMessage) {
 var apiChatDir = func() (string, bool) { return "", false }
 
 func (api *API) initNKNChatStore() {
-	apiChatDir = api.nknChatDirectory
 	nknChatMessages.mu.Lock()
+	apiChatDir = api.nknChatDirectory
+	nknChatMessages.revision = nknChatNewID()
 	defer nknChatMessages.mu.Unlock()
 	nknChatMessages.mem = nil
 	dir, ok := api.nknChatDirectory()
@@ -117,6 +127,9 @@ func (api *API) initNKNChatStore() {
 		var message nknChatMessage
 		if json.Unmarshal([]byte(line), &message) == nil && message.Text != "" {
 			nknChatMessages.mem = append(nknChatMessages.mem, message)
+			if len(nknChatMessages.mem) > nknChatHistoryRead {
+				nknChatMessages.mem = nknChatMessages.mem[1:]
+			}
 		}
 	}
 	if len(nknChatMessages.mem) > nknChatHistoryRead {
@@ -139,7 +152,7 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 		// Delivery receipts from a peer running NasSimHub: flip matching out
 		// messages to "delivered" so the UI can show the double check mark.
 		if len(envelope.ID) > 0 {
-			markNKNChatDelivered(envelope.ID)
+			markNKNChatDelivered(message.Src, envelope.ID)
 		}
 		return true
 	case nknChatType:
@@ -173,49 +186,100 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 	return true
 }
 
-// rewriteNKNChatFile replaces the JSONL store with the given snapshot
-// (the file is small, so a full rewrite is fine).
-func rewriteNKNChatFile(snapshot []nknChatMessage) {
+// The in-memory window only holds the newest messages. A receipt or a
+// per-peer clear must not discard older conversations outside that window.
+// Caller holds the same lock as append through the atomic replacement.
+func changeChatHistory(peer, receipt string) (int, error) {
 	dir, ok := apiChatDir()
 	if !ok {
-		return
-	}
-	var builder strings.Builder
-	for _, message := range snapshot {
-		data, err := json.Marshal(message)
-		if err != nil {
-			continue
-		}
-		builder.Write(data)
-		builder.WriteByte('\n')
+		return 0, errors.New("chat storage unavailable")
 	}
 	target := filepath.Join(dir, "messages.jsonl")
-	tmp := target + ".tmp"
-	if os.WriteFile(tmp, []byte(builder.String()), 0o600) == nil {
-		_ = os.Rename(tmp, target)
+	src, err := os.Open(target)
+	if os.IsNotExist(err) && len(nknChatMessages.mem) == 0 {
+		return 0, nil
 	}
-}
-
-// markNKNChatDelivered flips an out message to delivered in memory and on
-// disk.
-func markNKNChatDelivered(id string) {
-	nknChatMessages.mu.Lock()
-	found := false
-	for index := range nknChatMessages.mem {
-		if nknChatMessages.mem[index].ID == id && nknChatMessages.mem[index].Dir == "out" {
-			nknChatMessages.mem[index].Status = "delivered"
-			found = true
+	if err != nil {
+		return 0, err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(dir, ".chat-*")
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	buf := bufio.NewWriter(tmp)
+	scanner := bufio.NewScanner(src)
+	changed := 0
+	var tail []nknChatMessage
+	for scanner.Scan() {
+		var m nknChatMessage
+		line := scanner.Bytes()
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		if err = json.Unmarshal(line, &m); err != nil {
+			return 0, err
+		}
+		if receipt == "" && (peer == "" || m.Peer == peer) {
+			changed++
+			continue
+		}
+		if receipt != "" && m.ID == receipt && m.Dir == "out" && m.Peer == peer && m.Status != "delivered" {
+			m.Status = "delivered"
+			line, err = json.Marshal(m)
+			if err != nil {
+				return 0, err
+			}
+			changed++
+		}
+		if _, err = buf.Write(line); err != nil {
+			return 0, err
+		}
+		if err = buf.WriteByte('\n'); err != nil {
+			return 0, err
+		}
+		tail = append(tail, m)
+		if len(tail) > nknChatHistoryRead {
+			tail = tail[1:]
 		}
 	}
-	var snapshot []nknChatMessage
-	if found {
-		snapshot = append(snapshot, nknChatMessages.mem...)
+	if err = scanner.Err(); err != nil {
+		return 0, err
 	}
-	nknChatMessages.mu.Unlock()
-	if !found {
+	if changed == 0 {
+		return 0, nil
+	}
+	if err = buf.Flush(); err != nil {
+		return 0, err
+	}
+	if err = tmp.Sync(); err != nil {
+		return 0, err
+	}
+	if err = tmp.Close(); err != nil {
+		return 0, err
+	}
+	if err = os.Rename(tmp.Name(), target); err != nil {
+		return 0, err
+	}
+	nknChatMessages.mem = tail
+	nknChatMessages.revision = nknChatNewID()
+	return changed, nil
+}
+
+func markNKNChatDelivered(peer, id string) {
+	if peer == "" || id == "" {
 		return
 	}
-	rewriteNKNChatFile(snapshot)
+	nknChatMessages.mu.Lock()
+	defer nknChatMessages.mu.Unlock()
+	for _, m := range nknChatMessages.mem {
+		if m.Dir == "out" && m.Peer == peer && m.ID == id && m.Status != "delivered" {
+			_, _ = changeChatHistory(peer, id)
+			return
+		}
+	}
 }
 
 func (api *API) nknChatMessagesHandler(w http.ResponseWriter, r *http.Request) {
@@ -229,15 +293,21 @@ func (api *API) nknChatMessagesHandler(w http.ResponseWriter, r *http.Request) {
 		after, _ = strconv.ParseInt(raw, 10, 64)
 	}
 	nknChatMessages.mu.Lock()
-	defer nknChatMessages.mu.Unlock()
+	revision := nknChatMessages.revision
+	w.Header().Set("Cache-Control", "no-store")
+	if revision != "" && r.URL.Query().Get("revision") == revision {
+		nknChatMessages.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"unchanged": true, "revision": revision})
+		return
+	}
 	result := make([]nknChatMessage, 0, len(nknChatMessages.mem))
 	for _, message := range nknChatMessages.mem {
 		if message.Ts > after {
 			result = append(result, message)
 		}
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"messages": result})
+	nknChatMessages.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"messages": result, "revision": revision})
 }
 
 func (api *API) nknChatSendHandler(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +357,10 @@ func (api *API) nknChatSendHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	messageID := nknChatNewID()
 	payload, _ := json.Marshal(nknChatEnvelope{Type: nknChatType, Text: input.Text, ID: messageID})
+	if len(payload) > nknChatMaxPayload {
+		writeError(w, 400, "invalid_text", "消息编码后过长，请分段发送", "text")
+		return
+	}
 	if _, err := client.client.Send(nkn.NewStringArray(input.To), payload, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 3600}); err != nil {
 		writeError(w, 502, "nkn_send_failed", "NKN 发送失败，请稍后重试", "")
 		return
@@ -311,27 +385,18 @@ func (api *API) nknChatClearHandler(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Peer string `json:"peer"`
 	}
-	if r.ContentLength > 0 {
+	if r.ContentLength != 0 {
 		if !decodeJSONBody(w, r, &input) {
 			return
 		}
 	}
 	input.Peer = strings.TrimSpace(input.Peer)
 	nknChatMessages.mu.Lock()
-	kept := nknChatMessages.mem[:0]
-	removed := 0
-	for _, message := range nknChatMessages.mem {
-		if input.Peer == "" || message.Peer == input.Peer {
-			removed++
-			continue
-		}
-		kept = append(kept, message)
-	}
-	snapshot := append([]nknChatMessage(nil), kept...)
-	nknChatMessages.mem = kept
+	removed, err := changeChatHistory(input.Peer, "")
 	nknChatMessages.mu.Unlock()
-	rewriteNKNChatFile(snapshot)
+	if err != nil {
+		writeError(w, 500, "chat_clear_failed", "未能安全清除聊天记录", "")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
 }
-
-var _ = context.Background
