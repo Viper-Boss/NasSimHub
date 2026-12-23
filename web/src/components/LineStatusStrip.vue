@@ -444,7 +444,7 @@ onBeforeUnmount(() => {
     <LineSelector v-if="hasLineChooser" v-model="viewedLineID" :lines="lines" :offline-line="offlineLine" compact />
     <div
       class="line-status"
-      :class="{ 'is-open': open }"
+      :class="{ 'is-open': open, 'is-radio-only': hasLineChooser }"
       role="button"
       tabindex="0"
       :aria-label="t('homesim.quota.title')"

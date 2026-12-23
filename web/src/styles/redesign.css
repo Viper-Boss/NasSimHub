@@ -380,6 +380,11 @@ body .dialer-panel .call-button--hangup {background:var(--danger);color:white}
  .app-shell .shell-header {gap:4px;padding-inline:10px}
  .app-shell .shell-header .line-status__data {display:none}
 }
+.app-shell .shell-header .line-status.is-radio-only {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+}
 @media(max-width:560px) {
  .app-shell .traffic-page .traffic-summary > div {padding:10px;gap:8px}
  .app-shell .traffic-page .traffic-summary {gap:9px}
