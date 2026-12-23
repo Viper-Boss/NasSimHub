@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
+  lineDisplayName,
   lineTagFallback,
   lineTagLine,
   phoneIdentitiesMatch
@@ -42,6 +43,20 @@ const lines = [
     line_label: '工作'
   }
 ]
+
+test('line identity falls back to a mainland number prefix only without a reported carrier', () => {
+  const paired = {
+    id: 'paired-line',
+    phone_number: '+8613100000000',
+    home_operator_code: '',
+    serving_operator_code: '99999'
+  }
+  assert.equal(lineDisplayName(paired), '中国联通 +86 131 0000 0000')
+  assert.equal(lineDisplayName({ ...paired, operator: 'CMCC' }), '中国移动 +86 131 0000 0000')
+  assert.equal(lineDisplayName({ ...paired, home_operator_code: '46003', operator: 'CMCC' }), '中国电信 +86 131 0000 0000')
+  assert.equal(lineDisplayName({ ...paired, roaming: true, serving_operator_name: 'Orange' }), '中国联通 +86 131 0000 0000')
+  assert.equal(lineDisplayName({ ...paired, phone_number: '+12025550101' }), '+1 202 555 0101')
+})
 
 test('shared line tags use only stable line ids', () => {
   const main = lines.find(line => line.id === 'line-main')

@@ -2,7 +2,7 @@ import type { LineSummary } from '../api/types'
 import { translate } from '../i18n'
 import { formatPhoneNumber } from './format'
 import { isRoamingNetwork } from './operatorNetwork'
-import { cnOperatorNameOf } from './phoneRegion'
+import { cnCarrierOf, cnOperatorNameOf } from './phoneRegion'
 
 export type LineTagLine = Pick<LineSummary, 'id' | 'line_label' | 'line_color'>
 
@@ -29,11 +29,15 @@ export function lineDisplayNumber(line?: DisplayLine): string {
 export function lineDisplayCarrier(line?: DisplayLine): string {
   if (!line) return ''
   const home = carrierName(line.home_operator_name, line.home_operator_code)
-  // The visited network changes when a SIM roams. Use a known home carrier
-  // to identify the card and reserve serving-network details for diagnostics.
-  return home || (isRoamingNetwork(line) ? '' : carrierName(
+  const serving = isRoamingNetwork(line) ? '' : carrierName(
     line.operator, line.serving_operator_name, line.serving_operator_code
-  ))
+  )
+  if (home || serving) return home || serving
+
+  // Some modules supply only the phone number. Use the original mainland
+  // China allocation only when there is no reported carrier to prefer.
+  const number = lineDisplayNumber(line)
+  return number.startsWith('+86') ? cnCarrierOf(number) : ''
 }
 
 export function lineDisplayAlias(line: DisplayLine): string {
