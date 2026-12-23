@@ -153,7 +153,9 @@ type backend struct {
 
 func (b *backend) Authorize(ctx context.Context, id airsimgw.Identity) error {
 	if id.LineID == b.line && b.managed != nil && b.managed(b.client.credential.Agent) {
-		return airsimgw.ErrForbidden
+		// Only this route is closed. ErrForbidden would mean that the account
+		// is gone, and the gateway would drop all of its pairings.
+		return &airsimgw.BackendError{Kind: airsimgw.ErrLineLost, Message: "line_managed_elsewhere"}
 	}
 	return b.Backend.Authorize(ctx, id)
 }

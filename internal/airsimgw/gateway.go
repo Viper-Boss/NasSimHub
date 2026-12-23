@@ -73,9 +73,14 @@ type Gateway struct {
 	window     *pairingWindow
 	lastPaired *Pairing
 	owned      map[string]string // pairing ID -> call ID it controls
+	callLines  map[string]lineCall
+	outages    map[string]lineOutage // by line ID
+	lastLines  map[string]Line       // by line ID
 	muted      map[string]bool
 	watches    map[string]*eventWatch
+	operations []dialOperation // newest last, bounded
 	pcmPairing string
+	pcmSession *pcmSession
 	listening  bool
 	listenErr  error
 }
@@ -107,14 +112,17 @@ func New(config Config) (*Gateway, error) {
 		return nil, err
 	}
 	return &Gateway{
-		config:  config,
-		logger:  config.Logger,
-		now:     config.Now,
-		store:   state,
-		replay:  airsimproto.NewReplayCache(),
-		owned:   map[string]string{},
-		muted:   map[string]bool{},
-		watches: map[string]*eventWatch{},
+		config:    config,
+		logger:    config.Logger,
+		now:       config.Now,
+		store:     state,
+		replay:    airsimproto.NewReplayCache(),
+		owned:     map[string]string{},
+		callLines: map[string]lineCall{},
+		outages:   map[string]lineOutage{},
+		lastLines: map[string]Line{},
+		muted:     map[string]bool{},
+		watches:   map[string]*eventWatch{},
 	}, nil
 }
 
@@ -280,6 +288,9 @@ type WindowStatus struct {
 func (g *Gateway) Status() Status {
 	enabled, lineID := g.store.settings()
 	devices := g.store.list()
+	for index := range devices {
+		devices[index].ClientHash = ""
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	status := Status{
@@ -355,6 +366,31 @@ func (g *Gateway) openWindowLocked() *pairingWindow {
 	return g.window
 }
 
+// replacePairing forgets the pairings the same app installation made before,
+// so that pairing again does not leave a dead entry behind each time.
+func (g *Gateway) replacePairing(current Pairing) {
+	for _, pairing := range g.store.list() {
+		if current.ClientHash != "" && pairing.ID != current.ID &&
+			pairing.ClientHash == current.ClientHash && pairing.UserID == current.UserID {
+			if err := g.Revoke(pairing.ID); err != nil {
+				g.logger.Warn("replace AirSIM pairing", "component", "airsim", "error", err)
+			}
+		}
+	}
+}
+
+// installationBusy reports a call under the control of an earlier pairing of
+// the same installation, which pairing again would cut off.
+func (g *Gateway) installationBusy(userID, clientHash string) bool {
+	for _, pairing := range g.store.list() {
+		if clientHash != "" && pairing.ClientHash == clientHash && pairing.UserID == userID &&
+			g.ownedCall(pairing.ID) != "" && g.phonePresent(pairing) {
+			return true
+		}
+	}
+	return false
+}
+
 // Revoke forgets one paired iPhone; its signed requests fail from now on.
 func (g *Gateway) Revoke(id string) error {
 	if err := g.store.remove(id); err != nil {
@@ -381,8 +417,10 @@ func (g *Gateway) forget(id string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.owned, id)
+	delete(g.callLines, id)
 	delete(g.muted, id)
 	delete(g.watches, id)
+	g.operations = slices.DeleteFunc(g.operations, func(o dialOperation) bool { return o.pairingID == id })
 }
 
 func (g *Gateway) identity(pairing Pairing, peer string) (Identity, error) {
@@ -427,6 +465,11 @@ func (g *Gateway) isMuted(pairingID string) bool {
 	return g.muted[pairingID]
 }
 
+// phonePresent reports whether an iPhone is still talking to the gateway.
+func (g *Gateway) phonePresent(pairing Pairing) bool {
+	return g.now().Sub(pairing.LastSeenAt) <= 45*time.Second || g.pcmActiveFor(pairing.ID)
+}
+
 // keepCalls renews call ownership for every call an iPhone controls, as long
 // as that iPhone is still talking to the gateway. A browser renews its own
 // lease; the AirSIM app knows nothing about leases, so the gateway does it on
@@ -442,13 +485,12 @@ func (g *Gateway) keepCalls(ctx context.Context) {
 		}
 		backend := g.currentBackend()
 		pairings := g.store.list()
-		now := g.now()
 		for _, pairing := range pairings {
 			callID := g.ownedCall(pairing.ID)
 			if callID == "" {
 				continue
 			}
-			if now.Sub(pairing.LastSeenAt) > 45*time.Second && !g.pcmActiveFor(pairing.ID) {
+			if !g.phonePresent(pairing) {
 				continue
 			}
 			identity, err := g.identity(pairing, pairing.LastPeer)

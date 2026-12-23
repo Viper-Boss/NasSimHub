@@ -171,3 +171,34 @@ func TestPCMPreface(t *testing.T) {
 func hkdfForTest(shared []byte, sessionID, code string) ([]byte, error) {
 	return hkdfKey(shared, sessionID, code)
 }
+
+func TestCallPCMPrefaceMatchesTheUpstreamVector(t *testing.T) {
+	// From AirSIM 0.9.12: AirSIMTests.swift and CallScopedPCMIntegrationTests.java.
+	const line = "AIRSIMVWL2 1700000000 nonce-fixture-61 5ob73H0ZN_lcRsKuNiQpy9QMglP8OdkllgYFB_xP4pg YWdlbnQtdGVzdApiYWNrZW5kLXRlc3QKbmF0aXZlLXRlc3Q=\n"
+	preface, err := ParsePCMCallPreface(line)
+	if err != nil || preface.AgentID != "agent-test" || preface.BackendID != "backend-test" || preface.AndroidID != "native-test" {
+		t.Fatalf("preface = %+v, %v", preface, err)
+	}
+	if !VerifySignature(make([]byte, 32), preface.Signature, PCMCallCanonical(preface)) || preface.Line() != line {
+		t.Fatal("the upstream vector does not verify")
+	}
+	other := preface
+	other.BackendID = "another-call"
+	if VerifySignature(make([]byte, 32), preface.Signature, PCMCallCanonical(other)) {
+		t.Fatal("the signature does not cover the call")
+	}
+	for _, bad := range []PCMCallPreface{
+		{PCMPreface: preface.PCMPreface, AgentID: "a", BackendID: "b\nc", AndroidID: "d"},
+		{PCMPreface: preface.PCMPreface, AgentID: "a", BackendID: " ", AndroidID: "d"},
+		{PCMPreface: preface.PCMPreface, AgentID: "a", BackendID: "b", AndroidID: strings.Repeat("c", 129)},
+	} {
+		if _, err := ParsePCMCallPreface(bad.Line()); err == nil {
+			t.Errorf("accepted %q", bad.binding())
+		}
+	}
+	for _, bad := range []string{"", "\n", "AIRSIMVWL2\n", "AIRSIMVWL2 \n", strings.TrimSuffix(line, "\n"), strings.Replace(line, "VWL2", "VWL1", 1)} {
+		if _, err := ParsePCMCallPreface(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

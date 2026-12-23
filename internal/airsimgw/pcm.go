@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,9 @@ const (
 	// pcmWaitForCall is how long a connected phone may wait for its call to
 	// become active (an outgoing call still ringing) before it is dropped.
 	pcmWaitForCall = 90 * time.Second
+	// pcmTakeoverTimeout is how long a reconnecting phone waits for its own
+	// previous session to let go of the call's audio.
+	pcmTakeoverTimeout = 3 * time.Second
 	// pcmUplinkBuffer bounds the phone-to-call queue: Wi-Fi delivers audio in
 	// bursts, and anything older than this is stale and dropped.
 	pcmUplinkBuffer = 200 * time.Millisecond
@@ -59,11 +63,25 @@ func (g *Gateway) handlePCM(ctx context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	preface, err := airsimproto.ParsePCMPreface(line)
+	// callID is the one call this audio is for; a first-version preface
+	// names none and gets the pairing's current call.
+	var preface airsimproto.PCMPreface
+	canonical, callID := "", ""
+	if strings.HasPrefix(line, airsimproto.PCMCallMagic+" ") {
+		bound, parseErr := airsimproto.ParsePCMCallPreface(line)
+		if parseErr == nil && (bound.AgentID != g.store.agentID() || bound.BackendID != bound.AndroidID) {
+			// A call has a single ID here, see toRecord.
+			parseErr = airsimproto.ErrInvalid
+		}
+		preface, err = bound.PCMPreface, parseErr
+		canonical, callID = airsimproto.PCMCallCanonical(bound), bound.BackendID
+	} else {
+		preface, err = airsimproto.ParsePCMPreface(line)
+		canonical = airsimproto.PCMCanonical(preface)
+	}
 	if err != nil || !airsimproto.FreshTimestamp(preface.Timestamp, g.now()) {
 		return
 	}
-	canonical := airsimproto.PCMCanonical(preface)
 	var pairing Pairing
 	found := false
 	for _, candidate := range g.store.withSecrets() {
@@ -81,27 +99,32 @@ func (g *Gateway) handlePCM(ctx context.Context, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	var backend Backend
-	if raw := g.currentBackend(); raw != nil {
-		backend = scopedBackend{Backend: raw, gateway: g}
-	}
-	if backend == nil || backend.Authorize(ctx, identity) != nil {
+	raw := g.currentBackend()
+	if raw == nil {
 		return
 	}
-	// One audio session at a time, as on the Android gateway.
-	g.mu.Lock()
-	if g.pcmPairing != "" {
-		g.mu.Unlock()
+	backend := scopedBackend{Backend: raw, gateway: g}
+	if identity, err = backend.authorizeAny(ctx, identity); err != nil {
+		return
+	}
+	bridge := newPCMBridge(g, backend, identity, conn, reader)
+	bridge.callID = callID
+	if callID != "" {
+		lookup, cancel := context.WithTimeout(ctx, pcmHandshakeTimeout)
+		_, live := bridge.targetCall(lookup)
+		cancel()
+		if !live {
+			g.logger.Info("AirSIM PCM rejected", "component", "airsim", "reason", "call_ended")
+			return
+		}
+	}
+	release, ok := g.acquirePCM(pairing.ID, callID, conn)
+	if !ok {
 		g.logger.Info("AirSIM PCM rejected", "component", "airsim", "reason", "busy")
 		return
 	}
-	g.pcmPairing = pairing.ID
-	g.mu.Unlock()
-	defer func() {
-		g.mu.Lock()
-		g.pcmPairing = ""
-		g.mu.Unlock()
-	}()
+	defer release()
+	_ = conn.SetDeadline(time.Now().Add(pcmHandshakeTimeout))
 	if _, err := conn.Write([]byte(airsimproto.PCMReady)); err != nil {
 		return
 	}
@@ -114,11 +137,51 @@ func (g *Gateway) handlePCM(ctx context.Context, conn net.Conn) {
 
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	bridge := newPCMBridge(g, backend, identity, conn, reader)
 	bridge.run(sessionCtx)
 	g.logger.Info("AirSIM PCM closed", "component", "airsim", "pairing_id", pairing.ID,
 		"uplink_frames", bridge.uplinkFrames, "downlink_frames", bridge.downlinkFrames,
 		"dropped_frames", bridge.droppedFrames)
+}
+
+// pcmSession is the one phone connection that has call audio.
+type pcmSession struct {
+	callID string
+	conn   net.Conn
+	done   chan struct{}
+}
+
+// acquirePCM takes the single audio session, as on the Android gateway. A
+// phone that lost its network leaves a connection behind that looks alive for
+// minutes, so it may replace its own session, but only for the same call.
+func (g *Gateway) acquirePCM(pairingID, callID string, conn net.Conn) (release func(), ok bool) {
+	session := &pcmSession{callID: callID, conn: conn, done: make(chan struct{})}
+	deadline := time.NewTimer(pcmTakeoverTimeout)
+	defer deadline.Stop()
+	for {
+		g.mu.Lock()
+		current := g.pcmSession
+		if current == nil {
+			g.pcmPairing, g.pcmSession = pairingID, session
+			g.mu.Unlock()
+			return func() {
+				g.mu.Lock()
+				g.pcmPairing, g.pcmSession = "", nil
+				g.mu.Unlock()
+				close(session.done)
+			}, true
+		}
+		replace := callID != "" && g.pcmPairing == pairingID && current.callID == callID
+		g.mu.Unlock()
+		if !replace {
+			return nil, false
+		}
+		_ = current.conn.Close()
+		select {
+		case <-current.done:
+		case <-deadline.C:
+			return nil, false
+		}
+	}
 }
 
 func readPrefaceLine(reader *bufio.Reader) (string, error) {
@@ -145,6 +208,7 @@ type pcmBridge struct {
 	gateway  *Gateway
 	backend  Backend
 	identity Identity
+	callID   string // the only call to attach to, if set
 	conn     net.Conn
 	reader   io.Reader
 
@@ -250,6 +314,9 @@ func (b *pcmBridge) targetCall(ctx context.Context) (callID string, live bool) {
 			continue
 		}
 		if owned != "" && call.ID != owned {
+			continue
+		}
+		if b.callID != "" && call.ID != b.callID {
 			continue
 		}
 		if call.Phase == "active" && call.MediaAvailable {

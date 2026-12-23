@@ -84,7 +84,7 @@ func (b airsimBackend) airsimPrincipal(ctx context.Context, identity airsimgw.Id
 			// Only this line is out of reach (another administrator chose
 			// it in Settings): refuse, but keep the pairing for when the
 			// line is assigned or changed back.
-			return auth.Principal{}, &airsimgw.BackendError{Kind: airsimgw.ErrUnavailable, Message: "line_not_assigned"}
+			return auth.Principal{}, &airsimgw.BackendError{Kind: airsimgw.ErrLineLost, Message: "line_not_assigned"}
 		}
 		return auth.Principal{
 			UserID:         user.ID,
@@ -203,7 +203,7 @@ func (b airsimBackend) Line(ctx context.Context, identity airsimgw.Identity) (ai
 		}
 		return result, nil
 	}
-	return airsimgw.Line{}, &airsimgw.BackendError{Kind: airsimgw.ErrUnavailable, Message: "line_not_found"}
+	return airsimgw.Line{}, &airsimgw.BackendError{Kind: airsimgw.ErrLineLost, Message: "line_not_found"}
 }
 
 func airsimTime(value string) time.Time {
@@ -220,7 +220,12 @@ func airsimTime(value string) time.Time {
 }
 
 func airsimCall(call store.Call) airsimgw.Call {
+	var connectedAt time.Time
+	if call.ActiveAt != nil {
+		connectedAt = airsimTime(*call.ActiveAt)
+	}
 	return airsimgw.Call{
+		ConnectedAt:    connectedAt,
 		ID:             call.ID,
 		Direction:      call.Direction,
 		Phase:          call.Phase,
