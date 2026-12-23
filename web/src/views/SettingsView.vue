@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sipText } from '../i18n/sipMessages'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
 import { rustSimHubBluetoothMessages } from '../i18n/rustSimHubBluetoothMessages'
@@ -87,6 +88,7 @@ const loadSmsForwardPanel = () => import('../components/settings/SmsForwardPanel
 const loadNetworkSwitchesPanel = () => import('../components/settings/NetworkSwitchesPanel.vue')
 const loadF50DevicePanel = () => import('../components/settings/F50DevicePanel.vue')
 const loadAirSIMPanel = () => import('../components/settings/AirSIMPanel.vue')
+const loadSIPPanel = () => import('../components/settings/SIPPanel.vue')
 const loadRustSimHubBluetoothPanel = () => import('../components/settings/RustSimHubBluetoothPanel.vue')
 
 const AccountPreferencesPanel = defineAsyncComponent(loadAccountPreferencesPanel)
@@ -106,6 +108,7 @@ const SmsForwardPanel = defineAsyncComponent(loadSmsForwardPanel)
 const NetworkSwitchesPanel = defineAsyncComponent(loadNetworkSwitchesPanel)
 const F50DevicePanel = defineAsyncComponent(loadF50DevicePanel)
 const AirSIMPanel = defineAsyncComponent(loadAirSIMPanel)
+const SIPPanel = defineAsyncComponent(loadSIPPanel)
 const RustSimHubBluetoothPanel = defineAsyncComponent(loadRustSimHubBluetoothPanel)
 const loadWireGuardPanel = () => import('../components/settings/WireGuardPanel.vue')
 const WireGuardPanel = defineAsyncComponent(loadWireGuardPanel)
@@ -211,6 +214,12 @@ const sectionCatalog = computed<SettingsSectionDefinition[]>(() => [
     label: t('settings.airsim'),
     description: t('settings.airsimDescription'),
     icon: Smartphone
+  },
+  {
+    id: 'sip',
+    label: sipText(locale.value, 'SIP phones'),
+    description: sipText(locale.value, 'Household extensions, SIM routes and incoming ring groups'),
+    icon: PhoneForwarded
   },
   {
     id: 'rustsimhub-bluetooth',
@@ -421,6 +430,8 @@ function preloadSection(section: SettingsSection): void {
         return loadF50DevicePanel
       case 'airsim':
         return loadAirSIMPanel
+      case 'sip':
+        return loadSIPPanel
       case 'rustsimhub-bluetooth':
         return loadRustSimHubBluetoothPanel
       case 'net-switches':
@@ -633,6 +644,12 @@ async function logout(): Promise<void> {
             <div v-else-if="selectedSection === 'airsim'" class="settings-content">
               <PageContentFrame mode="reading">
                 <AirSIMPanel />
+              </PageContentFrame>
+            </div>
+
+            <div v-else-if="selectedSection === 'sip'" class="settings-content">
+              <PageContentFrame mode="reading">
+                <SIPPanel />
               </PageContentFrame>
             </div>
 

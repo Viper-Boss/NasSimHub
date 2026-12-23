@@ -1,0 +1,243 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { sipText } from '../../i18n/sipMessages'
+import SelectControl from '../SelectControl.vue'
+import { Copy, Network, Phone, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
+import { readSIPSettings, saveSIPSettings, type SIPConfiguration, type SIPExtension, type SIPStatus } from '../../api/sip'
+import { bootstrapResource, devicesResource, displayModuleLines, lineKey } from '../../state/workspace'
+
+const { locale } = useI18n()
+const w = (en: string) => sipText(locale.value, en)
+const status = ref<SIPStatus>()
+const config = ref<SIPConfiguration>()
+const available = ref(false)
+const loading = ref(true)
+const saving = ref(false)
+const error = ref('')
+const issued = ref<Record<string, string>>({})
+const copied = ref('')
+const lineToAdd = ref('')
+const lines = computed(() => displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data))
+const options = computed(() => lines.value.map(line => ({
+  id: lineKey(line), label: [line.line_label || lineKey(line), line.phone_number].filter(Boolean).join(' · ')
+})))
+const remaining = computed(() => options.value.filter(line => !config.value?.lines.some(route => route.line_id === line.id)))
+const dirty = computed(() => !!config.value && JSON.stringify(config.value) !== JSON.stringify(status.value?.configuration))
+const phoneCount = computed(() => status.value?.endpoints.filter(endpoint => endpoint.state.toLowerCase() === 'online').length || 0)
+
+function label(id: string) {
+  return options.value.find(line => line.id === id)?.label || id
+}
+
+function apply(next: SIPStatus) {
+  const nextConfig = structuredClone(next.configuration)
+  nextConfig.extensions ||= []
+  nextConfig.lines ||= []
+  for (const phone of nextConfig.extensions) phone.allowed_lines ||= []
+  for (const route of nextConfig.lines) route.ring ||= []
+  status.value = { ...next, configuration: structuredClone(nextConfig), endpoints: next.endpoints || [] }
+  config.value = nextConfig
+}
+
+async function load() {
+  if (loading.value && status.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const response = await readSIPSettings()
+    available.value = response.available
+    if (response.status) apply(response.status)
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : String(reason)
+  } finally { loading.value = false }
+}
+
+function addPhone() {
+  if (!config.value) return
+  let number = 201
+  while (config.value.extensions.some(phone => phone.number === String(number))) number++
+  config.value.extensions.push({ number: String(number), name: '', allowed_lines: [], default_line: '' })
+}
+
+function removePhone(number: string) {
+  if (!config.value) return
+  config.value.extensions = config.value.extensions.filter(phone => phone.number !== number)
+  for (const route of config.value.lines) route.ring = route.ring.filter(extension => extension !== number)
+}
+
+function renamePhone(phone: SIPExtension, event: Event) {
+  const number = (event.target as HTMLInputElement).value
+  if (!config.value || number === phone.number) return
+  // An edited extension number is a new SIP login. A previously issued
+  // password cannot be read back, so the server generates a new one.
+  for (const route of config.value.lines) route.ring = route.ring.map(value => value === phone.number ? number : value)
+  phone.number = number
+  phone.password = ''
+}
+
+function addLine() {
+  if (!config.value || !lineToAdd.value || !remaining.value.some(line => line.id === lineToAdd.value)) return
+  let selector = 1
+  while (config.value.lines.some(route => route.selector === selector)) selector++
+  config.value.lines.push({ line_id: lineToAdd.value, selector, ring: [] })
+  lineToAdd.value = ''
+}
+
+function removeLine(id: string) {
+  if (!config.value) return
+  config.value.lines = config.value.lines.filter(route => route.line_id !== id)
+  for (const phone of config.value.extensions) {
+    phone.allowed_lines = phone.allowed_lines.filter(line => line !== id)
+    if (phone.default_line === id) phone.default_line = ''
+  }
+}
+
+function permissionChanged(phone: SIPExtension) {
+  if (phone.default_line && !phone.allowed_lines.includes(phone.default_line)) phone.default_line = ''
+}
+
+function rotatePassword(phone: SIPExtension) {
+  phone.password = Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function phoneState(number: string) {
+  const snapshot = status.value?.endpoints.find(endpoint => endpoint.number === number)
+  if (snapshot?.state.toLowerCase() === 'online') return w('Online')
+  if (snapshot?.state.toLowerCase() === 'offline') return w('Offline')
+  return w('Registration unknown')
+}
+
+async function save() {
+  if (!config.value || !status.value || saving.value) return
+  saving.value = true
+  error.value = ''
+  issued.value = {}
+  copied.value = ''
+  try {
+    const response = await saveSIPSettings(status.value.revision, config.value)
+    if (response.status) apply(response.status)
+    issued.value = response.issued_passwords || {}
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : String(reason)
+  } finally { saving.value = false }
+}
+
+async function copyPassword(number: string, password: string) {
+  try {
+    await navigator.clipboard.writeText(password)
+    copied.value = number
+  } catch {
+    error.value = w('Clipboard unavailable. Copy the password manually.')
+  }
+}
+
+onMounted(() => void load())
+</script>
+
+<template>
+  <section class="sip-panel">
+    <header class="sip-header">
+      <div class="sip-icon"><Phone :size="26" /></div>
+      <div>
+        <h2>{{ w('SIP home phone system') }}</h2>
+        <p>{{ w('Manage household extensions, SIM routes and incoming ring groups.') }}</p>
+      </div>
+      <button class="secondary-button sip-refresh" :disabled="loading || saving || dirty" @click="load"><RefreshCw :size="16" />{{ w('Refresh') }}</button>
+    </header>
+    <p v-if="loading" class="sip-info">{{ w('Loading phone system…') }}</p>
+    <p v-if="error" role="alert" class="sip-error">{{ error }}</p>
+    <div v-if="!loading && !available" class="sip-card">
+      <h3>{{ w('SIP service is not installed') }}</h3>
+      <p>{{ w('Install Asterisk on the NAS and enable NasSimHub SIP management.') }}</p>
+    </div>
+    <template v-if="available && config">
+      <div class="sip-metrics">
+        <div><Network :size="18" /><small>{{ w('Gateway') }}</small><strong>{{ status?.connected ? w('Connected') : config.enabled ? w('Waiting') : w('Disabled') }}</strong></div>
+        <div><Phone :size="18" /><small>{{ w('Online extensions') }}</small><strong>{{ phoneCount }} / {{ config.extensions.length }}</strong></div>
+        <div><Network :size="18" /><small>{{ w('SIM lines') }}</small><strong>{{ config.lines.length }}</strong></div>
+      </div>
+      <div v-if="Object.keys(issued).length" class="sip-card sip-credentials">
+        <h3>{{ w('New extension passwords') }}</h3>
+        <p>{{ w('Copy these into your IP phones now. Existing passwords are not displayed later.') }}</p>
+        <div v-for="(password, number) in issued" :key="number" class="sip-row">
+          <strong>{{ number }}</strong><code>{{ password }}</code>
+          <button class="secondary-button" @click="copyPassword(number, password)"><Copy :size="14" />{{ copied === number ? w('Copied') : w('Copy') }}</button>
+        </div>
+      </div>
+      <div class="sip-card">
+        <div class="sip-card-title"><h3>{{ w('Service configuration') }}</h3><label class="sip-toggle"><input v-model="config.enabled" type="checkbox" class="ui-check" /> {{ w('Enable SIP') }}</label></div>
+        <div class="sip-grid">
+          <label>{{ w('NAS LAN IPv4') }}<input v-model="config.listen_ip" placeholder="192.168.1.100" /></label>
+          <label>{{ w('SIP port (UDP/TCP)') }}<input v-model.number="config.port" type="number" min="1024" max="65535" /></label>
+          <label>{{ w('Allowed phone subnet') }}<input v-model="config.phone_network" placeholder="192.168.1.0/24" /></label>
+        </div>
+        <p class="sip-info">{{ w('Dial the extension directly for internal calls. Prefix an external number with 9 for the default SIM, or *line selector* to use another permitted SIM.') }}</p>
+      </div>
+      <div class="sip-card">
+        <div class="sip-card-title"><h3>{{ w('Household extensions') }}</h3><button class="secondary-button" :disabled="config.extensions.length >= 64" @click="addPhone"><Plus :size="16" />{{ w('Add extension') }}</button></div>
+        <div v-if="!config.extensions.length" class="sip-info">{{ w('Add extensions for the living room, study and bedrooms.') }}</div>
+        <article v-for="(phone, index) in config.extensions" :key="index" class="sip-extension">
+          <div class="sip-card-title">
+            <div class="sip-extension-name"><Phone :size="19" /><strong>{{ phone.number }}</strong><span>{{ phone.name || w('Unnamed extension') }}</span><small>{{ phoneState(phone.number) }}</small></div>
+            <button class="icon-button" :aria-label="w('Remove extension')" @click="removePhone(phone.number)"><Trash2 :size="17" /></button>
+          </div>
+          <div class="sip-grid">
+            <label>{{ w('Extension') }}<input :value="phone.number" inputmode="numeric" maxlength="4" @change="renamePhone(phone, $event)" /></label>
+            <label>{{ w('Room name') }}<input v-model="phone.name" :placeholder="w('Living room')" /></label>
+            <label>{{ w('Default outbound SIM') }}<SelectControl v-model="phone.default_line" :label="w('Default outbound SIM')" :options="[{value: '', label: w('No default outbound')}, ...phone.allowed_lines.map(id => ({value: id, label: label(id)}))]" /></label>
+          </div>
+          <div class="sip-grid">
+            <div><small>{{ w('Allowed outbound SIMs') }}</small><div class="sip-checks"><label v-for="route in config.lines" :key="route.line_id"><input v-model="phone.allowed_lines" :value="route.line_id" type="checkbox" class="ui-check" @change="permissionChanged(phone)" />{{ label(route.line_id) }}</label></div><p v-if="!config.lines.length" class="sip-info">{{ w('Internal only. No SIM routes configured.') }}</p></div>
+            <div><small>{{ w('SIP credential') }}</small><div class="sip-row"><input v-model="phone.password" type="password" autocomplete="new-password" :placeholder="w('Keep or generate automatically')" /><button class="secondary-button" @click="rotatePassword(phone)">{{ w('Generate new') }}</button></div></div>
+          </div>
+        </article>
+      </div>
+      <div class="sip-card">
+        <div class="sip-card-title"><h3>{{ w('SIM routes and ringing') }}</h3></div>
+        <div class="sip-row"><SelectControl v-model="lineToAdd" :label="w('Select a SIM line')" :options="[{value: '', label: w('Select a SIM line')}, ...remaining.map(line => ({value: line.id, label: line.label}))]" /><button class="secondary-button" :disabled="!lineToAdd" @click="addLine"><Plus :size="16" />{{ w('Add line') }}</button></div>
+        <article v-for="route in config.lines" :key="route.line_id" class="sip-extension">
+          <div class="sip-card-title"><strong>{{ label(route.line_id) }}</strong><button class="icon-button" :aria-label="w('Remove line')" @click="removeLine(route.line_id)"><Trash2 :size="17" /></button></div>
+          <div class="sip-grid">
+            <label>{{ w('Line selector') }}<input v-model.number="route.selector" type="number" min="1" max="99" /><small>*{{ route.selector }}*{{ w('number') }}</small></label>
+            <div><small>{{ w('Ring on incoming calls') }}</small><div class="sip-checks"><label v-for="phone in config.extensions" :key="phone.number"><input v-model="route.ring" type="checkbox" class="ui-check" :value="phone.number" /> {{ phone.number }} {{ phone.name }}</label></div><p v-if="!config.extensions.length" class="sip-info">{{ w('Add an extension first.') }}</p></div>
+          </div>
+        </article>
+      </div>
+      <footer class="sip-footer"><span>{{ w('The phone system must be idle when applying changes.') }}</span><button class="primary-button" :disabled="!dirty || saving" @click="save"><Save :size="16" />{{ saving ? w('Applying…') : w('Save and apply') }}</button></footer>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.sip-panel{display:grid;gap:16px;max-width:1080px;margin:auto}
+.sip-header,.sip-card-title,.sip-row,.sip-footer,.sip-extension-name{display:flex;gap:12px;align-items:center}
+.sip-header h2,.sip-card h3{margin:0;font-size:17px}
+.sip-header p,.sip-card p{color:var(--muted);font-size:12px;margin:5px 0}
+.sip-icon{width:50px;height:50px;display:grid;place-items:center;border-radius:15px;color:var(--accent);background:var(--accent-soft);flex:none}
+.sip-refresh{margin-left:auto}
+.sip-card-title{justify-content:space-between}
+.sip-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sip-metrics>div,.sip-card{border:1px solid var(--border);background:var(--surface);border-radius:14px;padding:16px}
+.sip-metrics>div{display:grid;grid-template-columns:auto 1fr;gap:8px;color:var(--accent);align-items:center}
+.sip-metrics small,.sip-grid small{color:var(--muted);font-size:12px}
+.sip-metrics strong{grid-column:1/-1;color:var(--text);font-size:22px}
+.sip-card{display:grid;gap:14px}
+.sip-extension{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:12px}
+.sip-extension-name{flex-wrap:wrap;min-width:0;color:var(--accent)}
+.sip-extension-name span{font-size:13px;color:var(--text)}
+.sip-extension-name small{color:var(--muted);font-size:11px}
+.sip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
+.sip-grid>label{display:grid;align-content:start;gap:7px;color:var(--muted);font-size:12px}
+.sip-panel input:not([type=checkbox]),.sip-panel select{width:100%;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--input-bg,var(--surface));color:var(--text);padding:8px 10px;min-height:35px}
+.sip-checks{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:8px}
+.sip-checks label,.sip-toggle{display:flex;align-items:center;gap:6px;font-size:12px}
+.sip-row>select,.sip-row>input{flex:1}
+.sip-row code{overflow-wrap:anywhere;word-break:break-all;font-size:12px;flex:1}
+.sip-footer{justify-content:space-between;color:var(--muted);font-size:12px}
+.sip-info{color:var(--muted);font-size:12px}
+.sip-error{color:var(--danger);font-size:13px}
+.sip-panel button{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.sip-credentials{border-color:var(--accent)}
+@media(max-width:560px){.sip-header{align-items:flex-start;flex-wrap:wrap}.sip-refresh{margin-left:0}.sip-metrics{gap:6px}.sip-metrics>div{padding:9px}.sip-metrics strong{font-size:17px}.sip-row,.sip-footer{flex-wrap:wrap}.sip-card{padding:12px}.sip-extension{padding:10px}}
+</style>

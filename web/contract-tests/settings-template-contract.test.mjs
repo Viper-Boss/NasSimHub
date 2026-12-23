@@ -50,6 +50,7 @@ test('settings navigation groups personal and managed surfaces behind one visibi
       'f50',
       // Pairs an iPhone that then acts for the administrator who paired it.
       'airsim',
+      'sip',
       'rustsimhub-bluetooth',
       'net-switches',
       'connectivity',
@@ -69,7 +70,7 @@ test('settings navigation groups personal and managed surfaces behind one visibi
     general: ['preferences'],
     communication: ['forwarding', 'contacts', 'audio', 'call-services', 'call-integrations'],
     security: ['security', 'users'],
-    devices: ['devices', 'f50', 'diagnostics', 'pairing', 'airsim', 'node-pairing', 'rustsimhub-bluetooth'],
+    devices: ['devices', 'f50', 'diagnostics', 'pairing', 'airsim', 'sip', 'node-pairing', 'rustsimhub-bluetooth'],
     network: ['net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard', 'dht'],
     system: ['about']
   }

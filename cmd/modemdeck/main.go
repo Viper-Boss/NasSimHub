@@ -615,6 +615,17 @@ func run(
 		defer close(airsimDone)
 		runAirSIM(signals, airsimGateway, logger)
 	}()
+	sipDone := make(chan struct{})
+	managedSIP := configureManagedSIP(signals, api, logger)
+	go func() {
+		defer close(sipDone)
+		if managedSIP {
+			<-signals.Done()
+			api.CloseManagedSIP()
+		} else {
+			runSIP(signals, api, logger)
+		}
+	}()
 	server := &http.Server{
 		Addr:              listenAddress,
 		Handler:           api,
@@ -685,6 +696,7 @@ func run(
 	<-agentLogsDone
 	<-callLeaseDone
 	<-airsimDone
+	<-sipDone
 	<-tlsMaintenanceDone
 	<-cloudflareDone
 	if !telegramStopped {
