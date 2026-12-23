@@ -1,0 +1,40 @@
+name: nassimhub-sip
+services:
+  sip:
+    build: .
+    image: nassimhub-asterisk:22
+    container_name: nassimhub-sip
+    network_mode: host
+    restart: unless-stopped
+    user: "${MODEMDECK_SIP_UID:-0}:${MODEMDECK_SIP_GID:-0}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      MODEMDECK_SIP_ARI_USER: ${MODEMDECK_SIP_ARI_USER:-nassimhub}
+      MODEMDECK_SIP_ARI_PORT: ${MODEMDECK_SIP_ARI_PORT:-18088}
+    volumes:
+      - type: bind
+        source: ${MODEMDECK_SIP_STATE_DIR:?Set the local SIP state directory}
+        target: /sip-state
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MODEMDECK_SIP_ARI_PASSWORD_FILE:?Set the local ARI secret file}
+        target: /run/secrets/sip-ari-password
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /run/nassimhub-sip:rw,nosuid,nodev,noexec,size=32m,mode=1777
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    logging:
+      options:
+        max-size: 4m
+        max-file: '2'
+    healthcheck:
+      test: ["CMD-SHELL", "asterisk -C /run/nassimhub-sip/etc/asterisk.conf -rx 'core show uptime' | grep -q 'System uptime'"]
+      interval: 15s
+      timeout: 4s
+      retries: 5

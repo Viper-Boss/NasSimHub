@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sipText } from '../i18n/sipMessages'
 import { useFleetAlerts } from '../state/fleetAlerts'
 import {fleetWord} from '../i18n/fleetHealth'
 import { hubLayout,loadHubLayout,setPrivacy } from '../state/hubLayout'
@@ -263,7 +264,7 @@ const inDevices = computed(() => deviceSections.some(id => id === currentSection
 const inNetwork = computed(() => route.name === 'traffic' || networkSections.some(id => id === currentSection.value && visibleSections.value.includes(id)))
 const inSettings = computed(() => route.name === 'settings' && !inDevices.value && !inNetwork.value && !inCommunication.value)
 const sectionIcons: Record<string, typeof Cpu> = {
-  devices: Cpu, f50: Wifi, pairing: KeyRound, airsim: Smartphone, 'node-pairing': RadioTower,
+  devices: Cpu, f50: Wifi, pairing: KeyRound, airsim: Smartphone, sip: Smartphone, 'node-pairing': RadioTower,
   'rustsimhub-bluetooth': Bluetooth, diagnostics: Activity, 'net-switches': Waypoints,
   connectivity: Link2, wireguard: Shield, 'nkn-node': Server, 'nkn-network': Globe, dht: Network
 }
@@ -313,6 +314,7 @@ const sectionLabels = computed<Record<string, string>>(() => ({
     'call-services': t('settings.callServices'),
     'call-integrations': t('homesim.navigation.callIntegrations'),
     airsim: t('settings.airsim'),
+    sip: sipText(locale.value, 'SIP phones'),
     'rustsimhub-bluetooth': t('homesim.navigation.bluetooth'),
     'net-switches': t('settings.netSwitches'),
     'nkn-node': t('settings.nknNode'),

@@ -70,6 +70,8 @@ Each stick authorizes one NAS at a time. When moving to another NAS, check the e
 
 ## Devices and clients
 
+Standard SIP desk phones can use the [SIP home phone system](docs/SIP-HOME-PHONE.md) with independent extensions, SIM routes and incoming ring groups.
+
 | Connection | Use case | What to check |
 | --- | --- | --- |
 | [RustSimHub](docs/RUSTSIMHUB-MANAGED.md) | Manage UFI001C and UFI003_MB_V02 sticks | Check each device’s permissions, signal and health. Configured paths prefer USB networking, then Wi-Fi, then Bluetooth. [Transport details](docs/rustsimhub-multitransport.md) |

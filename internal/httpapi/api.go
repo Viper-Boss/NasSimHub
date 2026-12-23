@@ -26,6 +26,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/runtimeevents"
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
 	"github.com/human-agent65535/modemdeck/internal/rustsimusb"
+	"github.com/human-agent65535/modemdeck/internal/siphub"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
 	"github.com/human-agent65535/modemdeck/internal/updatecheck"
@@ -399,6 +400,7 @@ type API struct {
 	contactBackupDirectory     string
 	settingsSecrets            SecretBox
 	airsim                     *airsimgw.Gateway
+	sipManager                 *siphub.Manager
 	rustSimHubBluetooth        *rustSimHubBluetooth
 	repository                 Repository
 	healthProbe                HealthProbe
@@ -862,6 +864,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.tlsCertificateAuthority)
 	case "/api/v1/settings/airsim":
 		api.airsimSettings(response, request)
+	case "/api/v1/settings/sip":
+		api.sipSettings(response, request)
 	case "/api/v1/settings/airsim/pairing":
 		api.airsimPairing(response, request)
 	case "/api/v1/settings/airsim/devices/revoke":

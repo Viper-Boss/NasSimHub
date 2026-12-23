@@ -70,6 +70,8 @@ VITE_MODEMDECK_FIXTURE=1 npm run dev -- --host 127.0.0.1 --port 5174 --strictPor
 
 ## 设备与能力
 
+使用标准 SIP IP 电话时，可在 [SIP 家庭电话交换机](docs/SIP-HOME-PHONE.md) 配置独立分机、SIM 外呼选择和来电振铃组。
+
 | 接入方式 | 适用场景 | 说明 |
 | --- | --- | --- |
 | [RustSimHub](docs/RUSTSIMHUB-MANAGED.md) | 多根 UFI001C、UFI003_MB_V02 集中管理 | 可按设备设置权限，查看信号和运行状态。已配置的连接按 USB 网卡、Wi-Fi、蓝牙顺序选择。[多连接说明](docs/rustsimhub-multitransport.md) |

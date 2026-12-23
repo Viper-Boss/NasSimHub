@@ -12,6 +12,7 @@ export type SettingsSection =
   | 'devices'
   | 'f50'
   | 'airsim'
+  | 'sip'
   | 'rustsimhub-bluetooth'
   | 'net-switches'
   | 'nkn-network'
@@ -46,6 +47,7 @@ export const SETTINGS_SECTION_ORDER: readonly SettingsSection[] = [
   'devices',
   'f50',
   'airsim',
+  'sip',
   'rustsimhub-bluetooth',
   'net-switches',
   'nkn-network',
@@ -71,6 +73,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   'f50',
   // Pairs a phone that then acts for the administrator who paired it.
   'airsim',
+  'sip',
   'rustsimhub-bluetooth',
   'net-switches',
   'users',
@@ -79,7 +82,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   'about'
 ])
 
-export const deviceSections = ['devices', 'f50', 'pairing', 'airsim', 'node-pairing', 'rustsimhub-bluetooth', 'diagnostics'] as const
+export const deviceSections = ['devices', 'f50', 'pairing', 'airsim', 'sip', 'node-pairing', 'rustsimhub-bluetooth', 'diagnostics'] as const
 export const networkSections = ['net-switches', 'connectivity', 'wireguard', 'nkn-node', 'nkn-network', 'dht'] as const
 
 export const communicationParents = {
