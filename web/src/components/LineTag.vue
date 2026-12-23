@@ -15,7 +15,7 @@ const props = withDefaults(
   }
 )
 
-const label = computed(() => props.line.line_label.trim() || props.fallback.trim() || t('lines.line'))
+const label = computed(() => props.fallback.trim() || props.line.line_label.trim() || t('lines.line'))
 const tone = computed(() => lineTone(props.line))
 const toneStyle = computed(() => ({
   color: tone.value.foreground,
@@ -37,9 +37,9 @@ const toneStyle = computed(() => ({
 
 <style scoped>
 .line-tag {
-  display: inline-flex;
+  display: inline-block;
   width: fit-content;
-  max-width: 104px;
+  max-width: min(100%, 226px);
   height: 22px;
   flex: 0 0 auto;
   align-items: center;

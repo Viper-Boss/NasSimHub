@@ -154,12 +154,7 @@ function lineForRecording(recording: RecordingEntry) {
 }
 
 function recordingLineFallback(recording: RecordingEntry): string {
-  return lineTagFallback(
-    lineForRecording(recording),
-    lines.value,
-    defaultLineID.value,
-    recording.call.line_id
-  )
+  return lineTagFallback(lineForRecording(recording), recording.call.line_id)
 }
 
 function statusLabel(recording: RecordingEntry): string {

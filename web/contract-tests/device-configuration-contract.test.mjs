@@ -564,14 +564,14 @@ test('default line status is shown once in the module card action', () => {
 })
 
 test('device configuration distinguishes module identity from the line label', () => {
-  assert.match(devicePanelSource, /<strong>\{\{ selectedModuleName \}\}<\/strong>/)
+  assert.match(devicePanelSource, /<strong>\{\{ selectedLineTitle \}\}<\/strong>/)
   assert.match(
     devicePanelSource,
     /v-if="selectedLine && selectedExplicitLineLabel"/
   )
   assert.match(
     devicePanelSource,
-    /label\.toLocaleLowerCase\(\) === selectedModuleName\.value\.toLocaleLowerCase\(\)/
+    /selectedLine\.value \? lineDisplayName\(selectedLine\.value\)/
   )
 })
 

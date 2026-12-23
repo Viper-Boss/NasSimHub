@@ -85,7 +85,7 @@ export function primaryPhoneDestination(
   return phone ? phoneDestination(phone) : ''
 }
 
-export function formatPhoneNumber(value: string, homeRegion = ''): string {
+export function formatPhoneNumber(value: string, homeRegion = '', international = false): string {
   const original = value.trim()
   if (!original) return ''
   const normalizedRegion = homeRegion.trim().toUpperCase()
@@ -94,7 +94,7 @@ export function formatPhoneNumber(value: string, homeRegion = ''): string {
     : undefined
   const parsed = parsePhoneNumberFromString(original, region)
   if (!parsed?.isPossible()) return original
-  return region && parsed.country === region
+  return !international && region && parsed.country === region
     ? parsed.formatNational()
     : parsed.formatInternational()
 }

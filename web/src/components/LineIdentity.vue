@@ -60,7 +60,7 @@ const toneStyle = computed<Record<string, string> | undefined>(() => {
           {{ defaultLabel }}
         </span>
       </span>
-      <small>
+      <small v-if="details || status">
         <span>{{ details }}</span>
         <em v-if="status">{{ status }}</em>
       </small>
@@ -203,6 +203,9 @@ const toneStyle = computed<Record<string, string> | undefined>(() => {
 
 .line-identity--compact .line-identity__name-row strong {
   font-size: 12px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .line-identity--compact .line-identity__copy small,

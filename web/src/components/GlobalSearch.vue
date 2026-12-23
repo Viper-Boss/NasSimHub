@@ -68,7 +68,8 @@ const deviceResults = computed(() => {
   if (!normalized.value) return []
   return (bootstrapResource.data?.lines ?? []).filter(line =>
     Boolean(line.id) && !line.module_only &&
-    [line.model, line.device_name, lineLabel(line)].some(value => value?.toLocaleLowerCase().includes(normalized.value))
+    ([line.model, line.device_name, lineLabel(line)].some(value => value?.toLocaleLowerCase().includes(normalized.value)) ||
+      (digits.value.length > 0 && line.phone_number.replace(/\D/g, '').includes(digits.value)))
   ).slice(0, 4)
 })
 const composePath = messageComposeRoute({ recipient: '', name: '', lineKey: '' })
@@ -188,7 +189,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onShortcut))
       <template v-if="deviceResults.length">
         <div class="search-group-label"><Cpu :size="15" />{{ t('settings.devices') }}</div>
         <button v-for="line in deviceResults" :key="line.id" class="global-search__result" type="button" @click="go({ name: 'settings', params: { section: 'devices' }, query: { device: line.id } })">
-          <span>{{ lineLabel(line) }}</span><small>{{ line.model }}</small>
+          <span>{{ lineLabel(line) }}</span>
         </button>
       </template>
       <div v-if="normalized && !loading && !hasResults" class="global-search__status">

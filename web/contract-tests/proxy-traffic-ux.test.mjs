@@ -39,12 +39,11 @@ test('traffic defaults to all lines and never selects the first module', () => {
   assert.match(trafficView, /:initial-line-id="editorInitialLineID"/)
 })
 
-test('traffic identity uses the shared line label and module fallback', () => {
+test('traffic identity uses the shared line label', () => {
   assert.match(trafficView, /if \(line\) return lineLabel\(line\)/)
   assert.match(proxyEditor, /<LineSelector/)
   assert.doesNotMatch(proxyEditor, /<select/)
-  assert.match(trafficLineCard, /return props\.line\.phone_number\.trim\(\) \|\| props\.fallback/)
-  assert.match(trafficLineCard, /operator !== primaryIdentity\(\)/)
+  assert.match(trafficLineCard, /<strong>\{\{ fallback \}\}<\/strong>/)
 })
 
 test('traffic line state treats inactive data as neutral and preserves explicit errors', () => {

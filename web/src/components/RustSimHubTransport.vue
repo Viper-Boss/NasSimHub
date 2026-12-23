@@ -5,12 +5,13 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Radio, Activity, Smartphone, Phone, Send, MessagesSquare, ArrowUpRight, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
 import SelectControl from './SelectControl.vue'
 import { issues } from '../i18n/fleetHealth'
-import { ApiError } from '../api/types'
+import { ApiError, type LineSummary } from '../api/types'
 import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '../api/client'
 import { useI18n } from 'vue-i18n'
 import { requestConfirmation } from '../state/confirmation'
 import { transportWords } from '../i18n/rustSimHubTransport'
 import { upgradeHealthy, watchStickUpgrade } from '../state/stickUpgradeHealth'
+import { lineDisplayLabel, lineDisplayNumber } from '../utils/lineIdentity'
 
 type Route = { address: string; certificate: string }
 type Paths = { usb?: Route; wifi?: Route; bluetooth?: string }
@@ -22,6 +23,7 @@ type Health = { app_storage_total_bytes?:number;app_storage_free_bytes?:number;d
 type Backup={revision:number;policy:Policy}
 type Device = { route_revisions?:number[];diagnostics?:Diagnostics;backups?:Backup[]; policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
 type Response = { routes?: Route[]; devices?: Device[]; device?: Device }
+const props = defineProps<{ lines?: LineSummary[] }>()
 const { locale } = useI18n()
 const words = computed(() => transportWords(locale.value))
 const devices = ref<Device[]>([])
@@ -52,7 +54,12 @@ async function migrate(d:Device,source:string){
 const alerts=(d:Device)=>d.diagnostics?.alerts||(!d.online?['offline']:[])
 const issueText=(d:Device)=>alerts(d).map(k=>issues[k]?.[zh.value?0:1]||'—').join(' · ')
 const visible=computed(()=>devices.value.filter(d=>{
-  const match=[networkIP(d),d.id,d.operator,d.transport,d.resources?.firmware_epoch].join(' ').toLowerCase().includes(query.value.toLowerCase().trim())
+  const term = query.value.toLowerCase().trim()
+  const digits = /^[+\d\s()-]+$/.test(term) ? term.replace(/\D/g, '') : ''
+  const line = lineForDevice(d)
+  const match = [deviceLabel(d), networkIP(d), d.id, d.operator, d.transport, d.resources?.firmware_epoch]
+    .join(' ').toLowerCase().includes(term) ||
+    (digits !== '' && lineDisplayNumber(line).replace(/\D/g, '').includes(digits))
   return match && (filter.value==='all'||(filter.value==='online'?d.online:filter.value==='calls'?d.in_call:alerts(d).length>0))
 }).sort((a,b)=>{
   if(sort.value==='temperature')return (b.resources?.temperature_c??-100)-(a.resources?.temperature_c??-100)
@@ -294,6 +301,13 @@ async function connect(){
 function networkIP(d:Device){
   return d.transport==='usb' && d.paths.usb ? d.paths.usb.address : d.paths.wifi?.address || d.paths.usb?.address
 }
+function lineForDevice(device: Device) {
+  if (!device.online || !device.registered) return undefined
+  return props.lines?.find(line => !line.module_only && line.device_imei === device.id)
+}
+function deviceLabel(device: Device) {
+  return lineDisplayLabel(lineForDevice(device) || { id: device.id, operator: device.operator })
+}
 function usage(h:Health){
   return h.memory_total_bytes && h.memory_available_bytes!=null ? Math.round(100*(1-h.memory_available_bytes/h.memory_total_bytes))+'%' : '—'
 }
@@ -501,8 +515,8 @@ onUnmounted(() => {
     <p v-if="devices.length&&!visible.length">{{fleetWord(locale,'noMatchingDevices')}}</p>
     <ul class="rsh-list" :class="{compact}">
       <li v-for="device in visible" :key="device.id">
-        <div class="rsh-row"><h3><Activity :size="17"/>{{ networkIP(device) || device.id }} · {{device.operator || 'RustSimHub'}}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
-        <small>{{device.id}} · {{ words.version }} {{ device.resources?.firmware_epoch || device.resources?.build_epoch || '—' }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
+        <div class="rsh-row"><h3><Activity :size="17"/>{{ deviceLabel(device) }}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
+        <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ device.resources?.firmware_epoch || device.resources?.build_epoch || '—' }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
         <p v-if="alerts(device).length" role="status" class="fleet-warn">{{issueText(device)}}</p>
         <div v-if="device.online && device.resources" class="stats">
           <span>{{ words.temperature }} <b>{{ device.resources.temperature_c == null ? '—' : +device.resources.temperature_c.toFixed(1)+' °C' }}</b></span>

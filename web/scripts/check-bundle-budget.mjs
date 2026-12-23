@@ -26,8 +26,9 @@ const limits = {
   // status labels (origin/main sat at 240.0 KiB; measured 241.6 KiB with
   // call-media split out and largest JS down to 77.1 KiB).
   // Dependency refresh: Vue, i18n and icons together measured 242.7 KiB.
-  // Allow one more KiB while retaining the per-asset and request limits.
-  initialGzip: 243 * kibibyte,
+  // Shared carrier and international number labels add about 1.2 KiB to
+  // startup. Retain the request and individual asset limits.
+  initialGzip: 245 * kibibyte,
   javascriptGzip: 100 * kibibyte,
   stylesheetGzip: 20 * kibibyte
 }

@@ -11,6 +11,7 @@ import './insightCard.css'
 import { repairModule, restartModem } from '../state/deviceConfiguration'
 import { requestConfirmation } from '../state/confirmation'
 import type { LineSummary } from '../api/types'
+import { lineDisplayName } from '../utils/lineIdentity'
 
 // Every device keeps the original four insight cards in their original order.
 // Resource figures come only from that device's source. Nodes and clients
@@ -485,7 +486,7 @@ const radioFacts = computed<RadioFact[]>(() => {
     <article class="insight-card">
       <header class="insight-card__head">
         <Activity :size="15" />
-        <h4>{{ t('dashboard.sysRunCard') }} · {{ line.model || labels.unknown }}</h4>
+        <h4>{{ t('dashboard.sysRunCard') }} · {{ lineDisplayName(line) }}</h4>
       </header>
       <div class="insight-card__body">
         <p v-if="!snapshot" class="insight-card__absent">
@@ -563,7 +564,7 @@ const radioFacts = computed<RadioFact[]>(() => {
     <article class="insight-card">
       <header class="insight-card__head">
         <Signal :size="15" />
-        <h4>{{ t('dashboard.cellCard') }} · {{ line.model || labels.unknown }}</h4>
+        <h4>{{ t('dashboard.cellCard') }} · {{ lineDisplayName(line) }}</h4>
       </header>
       <div v-if="cellular" class="insight-card__body">
         <div v-if="signalMeters.length" class="insight-signal">

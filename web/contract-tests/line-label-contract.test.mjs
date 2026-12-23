@@ -132,30 +132,24 @@ test('fixture keeps module names separate from editable line labels', async () =
   )
 })
 
-test('line names prefer the line label and otherwise use the module name', () => {
-  assert.equal(lineLabel(line), '主卡')
-  assert.equal(
-    lineLabel({
-      ...line,
-      id: 'line-secondary',
-      iccid: '8986012345678901937',
-      device_name: '楼上模组',
-      model: 'EC25',
-      line_label: ''
-    }),
-    '楼上模组'
-  )
-  assert.equal(
-    lineLabel({
-      ...line,
-      id: 'line-third',
-      iccid: '8986012345678901942',
-      device_name: '',
-      model: 'EC25',
-      line_label: ''
-    }),
-    'EC25'
-  )
+test('line names use home carrier and international number, retaining a custom label as context', () => {
+  assert.equal(lineLabel(line), '中国联通 +86 138 0000 0000 · 主卡')
+  assert.equal(lineLabel({
+    ...line,
+    home_operator_code: '46001',
+    home_operator_name: '',
+    home_country_iso: 'cn',
+    phone_number: '13100006805',
+    operator: 'Travel network',
+    roaming: true,
+    line_label: line.device_name
+  }), '中国联通 +86 131 0000 6805')
+  assert.equal(lineLabel({
+    ...line, id: 'line-1937', phone_number: '', line_label: '', model: 'UFI003'
+  }), '中国联通 · Line 1937')
+  assert.equal(lineLabel({
+    ...line, id: 'line-1942', phone_number: '', line_label: '', operator: '', model: 'UFI003'
+  }), 'Line 1942')
 })
 
 test('settings edit the stable line identity from preset colors', () => {
@@ -189,7 +183,7 @@ test('settings edit the stable line identity from preset colors', () => {
     /\.line-label-form__preview > :deep\(\.line-tag\)[^{]*\{[^}]*height: auto;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere/s
   )
   assert.doesNotMatch(devicePanelSource, /repeat\(4, 30px\)/)
-  assert.match(devicePanelSource, /:placeholder="nodeLabels.labelHint"[\s\S]*:fallback="selectedLineFallback"/)
+  assert.match(devicePanelSource, /:placeholder="nodeLabels.labelHint"[\s\S]*:fallback="lineLabel\(\{ \.\.\.selectedLine, line_label: lineLabelDraft\.trim\(\) \}\)"/)
   assert.match(workspaceSource, /gateway\.updateLineLabel\(lineID, input\)/)
   assert.match(workspaceSource, /if \(saved\.line_id !== normalizedLineID\)/)
   assert.match(workspaceSource, /line\.line_label = saved\.line_label/)
@@ -200,7 +194,7 @@ test('settings edit the stable line identity from preset colors', () => {
   assert.match(devicePanelSource, /await renameDevice\(imei, \{ name \}\)/)
   assert.match(devicePanelSource, /selectedLine\.value\?\.device_imei\.trim\(\)/)
   assert.match(devicePanelSource, /maxlength="100"/)
-  assert.match(lineTagSource, /line\.line_label\.trim\(\) \|\| props\.fallback\.trim\(\)/)
+  assert.match(lineTagSource, /props\.fallback\.trim\(\) \|\| props\.line\.line_label\.trim\(\)/)
   assert.match(lineTagSource, /lineTone\(props\.line\)/)
   assert.match(lineToneSource, /preset\.id === line\.line_color/)
   assert.match(

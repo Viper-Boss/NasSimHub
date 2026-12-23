@@ -11,7 +11,8 @@ import {
   selectedLineRecord
 } from '../state/lineSelection'
 import { requestPhoneGeo } from '../state/phoneGeo'
-import { accessTechnologyLabel, cnOperatorNameOf, ownNumberFacts } from '../utils/phoneRegion'
+import { accessTechnologyLabel } from '../utils/phoneRegion'
+import { lineDisplayCarrier, lineDisplayNumber } from '../utils/lineIdentity'
 import { voiceStatus, chineseLineState } from '../utils/voiceStatus'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { callState } from '../state/call'
@@ -148,8 +149,9 @@ async function copyNknAddress(): Promise<void> {
 // The selected line, live or -- when its device is offline -- its stable
 // record. Never another line in its place.
 const line = computed(() => selectedLineRecord())
+const hasLineChooser = computed(() => lines.value.length > 1 || (Boolean(offlineLine.value) && lines.value.length > 0))
 
-const facts = computed(() => ownNumberFacts(line.value?.phone_number || '', line.value?.operator))
+const lineNumber = computed(() => lineDisplayNumber(line.value))
 
 const remoteGeo = ref<{ province: string; city?: string; carrier: string } | undefined>()
 
@@ -176,15 +178,7 @@ const geoLine = computed(() => {
 const networkLabel = computed(() => offlineLine.value ? '' : accessTechnologyLabel(line.value?.serving_radio?.access_technology))
 
 // Prefer the mapped carrier name over a raw PLMN identifier.
-const carrierName = computed(() => {
-  const value = line.value
-  if (!value) return ''
-  const code = value.serving_operator_code || value.home_operator_code || value.operator || ''
-  const name = cnOperatorNameOf(code)
-  if (name) return name
-  if (code && !/^\d+$/.test(code)) return code
-  return facts.value.carrier || ''
-})
+const carrierName = computed(() => lineDisplayCarrier(line.value))
 
 // A null data state means unknown, not disconnected.
 const dataOn = ref<boolean | null>(null)
@@ -447,7 +441,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" class="line-status-wrap" @keydown.esc="open = false; nknOpen = false">
     <template v-if="line">
-    <LineSelector v-if="lines.length > 1 || (offlineLine && lines.length > 0)" v-model="viewedLineID" :lines="lines" :offline-line="offlineLine" compact />
+    <LineSelector v-if="hasLineChooser" v-model="viewedLineID" :lines="lines" :offline-line="offlineLine" compact />
     <div
       class="line-status"
       :class="{ 'is-open': open }"
@@ -461,8 +455,8 @@ onBeforeUnmount(() => {
     >
       <div class="line-status__grid">
         <div class="line-status__row">
-          <span v-if="carrierName" class="line-status__carrier">{{ carrierName }}</span>
-          <span class="line-status__divider" aria-hidden="true" />
+          <span v-if="!hasLineChooser && carrierName" class="line-status__carrier">{{ carrierName }}</span>
+          <span v-if="!hasLineChooser && carrierName" class="line-status__divider" aria-hidden="true" />
           <span
             class="line-status__bars"
             role="img"
@@ -536,10 +530,9 @@ onBeforeUnmount(() => {
             <span class="line-status__ring-label">{{ ring.label }}</span>
           </span>
         </div>
-        <div class="line-status__row line-status__row--split">
-          <span class="line-status__number">{{ facts.formatted || t('calls.unknownNumber') }}</span>
+        <div v-if="!hasLineChooser" class="line-status__row line-status__row--split">
+          <span class="line-status__number">{{ lineNumber || t('calls.unknownNumber') }}</span>
           <span v-if="geoLine" class="line-status__geo" :title="geoLine">{{ geoLine }}</span>
-          <span v-else-if="line.operator && !/^\d+$/.test(line.operator)" class="line-status__geo">{{ line.operator }}</span>
         </div>
       </div>
       <span v-if="version" class="line-status__version">{{ version }}</span>
@@ -592,7 +585,7 @@ onBeforeUnmount(() => {
     <div v-if="open" class="line-status-pop">
       <header class="line-status-pop__head">
         <span class="line-status-pop__title">{{ t('homesim.quota.title') }}</span>
-        <span v-if="facts.formatted" class="line-status-pop__number">{{ facts.formatted || t('calls.unknownNumber') }}</span>
+        <span v-if="lineNumber" class="line-status-pop__number">{{ lineNumber || t('calls.unknownNumber') }}</span>
       </header>
 
       <div v-if="quotaRings.length" class="line-status-pop__quota">
