@@ -52,6 +52,35 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             native.verify(self.file,pub)
 
+    def test_cached_bundle_is_copied_and_verified(self):
+        self.create()
+        priv,pub=self.root/'testkey',self.root/'public'
+        native.run('openssl','genpkey','-algorithm','Ed25519','-out',priv)
+        native.run('openssl','pkey','-in',priv,'-pubout','-out',pub)
+        store=self.root/'homesim/updates/hub'/self.tag
+        store.mkdir(parents=True)
+        source=store/'nassimhub-linux-arm64.tgz'
+        out=self.root/'copy.tgz'
+        with patch.object(native,'DATA',self.root),patch.object(native,'KEY',pub),patch.object(native,'ARCH','arm64'):
+            self.assertFalse(native.cached(self.tag,out))
+            self.file.rename(source)
+            native.run('openssl','pkeyutl','-sign','-rawin','-inkey',priv,'-in',source,'-out',str(source)+'.sig')
+            self.assertTrue(native.cached(self.tag,out))
+            self.assertEqual(out.read_bytes(),source.read_bytes())
+            out.unlink()
+            Path(str(out)+'.sig').unlink()
+            content=source.read_bytes()
+            source.write_bytes(content+b'x')
+            self.assertFalse(native.cached(self.tag,out))
+            source.unlink()
+            real=self.root/'real'
+            real.write_bytes(content)
+            source.symlink_to(real)
+            self.assertFalse(native.cached(self.tag,out))
+            self.assertFalse(out.exists() or Path(str(out)+'.sig').exists())
+            with self.assertRaises(ValueError):
+                native.cached('../../x',out)
+
     def test_version_and_architecture(self):
         self.create()
         native.unpack(self.file,self.new,self.tag,'arm64')

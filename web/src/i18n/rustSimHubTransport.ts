@@ -1,6 +1,6 @@
 const zh = {
   autoCatalog:'自动检查 GitHub 正式版',
-  autoCatalogHint:'默认关闭。开启时及用本浏览器打开此管理页时，NAS 每 24 小时最多自动查询一次官方发布目录。不会上传设备数据，也不会自动下载或安装。',
+  autoCatalogHint:'默认关闭。开启时及用本浏览器打开此管理页时，NAS 每 24 小时最多自动查询一次官方发布目录。不会上传设备数据，此选项本身也不会下载或安装。后台自动下载在“控制中心 › 升级”的“自动更新”里设置。',
   recentCatalog:'过去 24 小时已自动查询过。如需最新列表，请手动检查。',
   catalogPackages:'个正式版安装包',
   preferenceFailed:'无法保存浏览器偏好，自动检查设置未生效。可手动查询。',
@@ -101,7 +101,7 @@ const zh = {
 }
 const en:typeof zh={
   autoCatalog:'Automatically check stable GitHub releases',
-  autoCatalogHint:'Off by default. When enabled or when this management page opens in this browser, the NAS checks the official catalog at most once every 24 hours. No device data is uploaded. No automatic downloads or installations.',
+  autoCatalogHint:'Off by default. When enabled or when this management page opens in this browser, the NAS checks the official catalog at most once every 24 hours. No device data is uploaded, and this option itself never downloads or installs. Background downloads are set under Automatic updates in the control center.',
   recentCatalog:'An automatic check ran in the last 24 hours. Check manually to get the latest list.',
   catalogPackages:'stable packages',
   preferenceFailed:'Browser preferences could not be saved. Check manually instead.',

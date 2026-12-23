@@ -7,6 +7,7 @@ import {hubBase} from '../api/hubExtras'
 import {requestConfirmation} from '../state/confirmation'
 import SelectControl from './SelectControl.vue'
 import SoftwareUpdateCard from './SoftwareUpdateCard.vue'
+import AutoUpdateCard from './AutoUpdateCard.vue'
 import './hubPanels.css'
 type Item={tag:string;preview:boolean;artifact:string;url:string;packaged:boolean}
 type State={arch:string;current:string;trusted:boolean;worker:boolean;native:boolean;managed:boolean;pending:boolean;newer?:boolean;release?:Item|null;job:{status?:string;tag?:string}}
@@ -48,6 +49,7 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
   <p v-if="error" role="alert" class="hub-warn">{{error}}</p>
   <p v-if="status?.pending||status?.job.status" class="hub-tip">{{status.pending?hubWord('k151'):names[status.job.status??'']||hubWord('k152')}} {{status.job.tag}}</p>
  </section>
+ <AutoUpdateCard/>
  <SoftwareUpdateCard v-if="status?.managed"/>
  <div class="hub-split">
   <div class="hub-card">

@@ -21,10 +21,12 @@ it.each(['empty','bad digest','verified'])('release selection is opt-in and neve
   const view=mount(Transport,{global:{plugins:[createI18n({legacy:false,locale:'en-US'})]}})
   try{
     await flushPromises()
-    expect(request).toHaveBeenCalledTimes(1)
+    const remote=()=>request.mock.calls.filter(call=>!String(call[0]).endsWith('/auto-update'))
+    expect(remote()).toHaveLength(1)
+    expect(request.mock.calls.filter(call=>!remote().includes(call)).every(call=>call[2].action==='status')).toBe(true)
     await view.get('.check-releases').trigger('click')
     await flushPromises()
-    expect(request.mock.calls.at(-1)?.[2]).toEqual({action:'release_list'})
+    expect(remote().at(-1)?.[2]).toEqual({action:'release_list'})
     expect(fetchPackage).not.toHaveBeenCalled()
     if(mode==='empty'){
       expect(view.text()).toContain('No eligible stable packages')

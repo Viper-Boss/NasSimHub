@@ -1,0 +1,58 @@
+# 自动更新
+
+有新版本时，NasSimHub 会在后台下载并验证签名。顶栏出现一个会转的圆圈表示正在下载，下载完成后变成“更新”按钮。**安装始终要由管理员点击。**
+
+适用范围：安装包方式（`/opt/nassimhub`）的 NasSimHub，以及已配对的 RustSimHub 棒子。Docker 安装的 NasSimHub 继续用原来的“软件更新”卡片拉取镜像，不走 BT，但仍会为棒子下载升级包。
+
+## 下载来源
+
+1. 内置 GitHub 地址：`Viper-Boss/NasSimHub` 和 `Viper-Boss/RustSimHub` 的 Releases。
+2. BT 网络：GitHub 连不上、失败或 30 秒内平均低于 32 KB/s 时改用 BT。
+
+启动 1 分钟后检查一次，之后每 6 小时检查一次，失败时 30 分钟后重试。
+
+设置在“控制中心 › 升级 › 自动更新”：自动下载（默认开）、BT 网络互传（默认开）、接收测试版（默认关；当前装的就是测试版时默认开）。
+
+**BT 互传会让其他节点看到你的公网 IP。** 上传限速 1 MB/s，只分享通过签名验证的升级包，关闭开关后立即停止。监听端口是 TCP 47577，没有端口映射也能下载，有映射时别人更容易从你这里下载。
+
+## 怎样保证安全
+
+- 每个包都用内置或已安装的 Ed25519 发布公钥验证。来源是 GitHub 还是 BT 都一样，验证不过就删除。
+- NasSimHub 的包由 root 安装器复制后再验证一次，棒子也会自己再验证一次签名和型号。
+- 不会降级，只接受更高的版本。
+- 更新前仍会确认没有通话并备份，启动检查失败会自动切回原版本。
+
+## 给局域网内的棒子升级
+
+每种型号（UFI003 v02、UFI001C）只下载一个包。在“设备 › 节点配对”输入一次棒子的管理员账号，确认后 NAS 逐台安装：
+
+- 只更新在线、空闲、版本较旧的棒子。这些棒子要使用同一个管理员账号。
+- 上一台装好并连续两次报告正常后才继续下一台，出现失败、回退或结果不明时停止。
+- 需要通过 HTTPS 打开管理页，过程中不要关闭页面。
+- 型号由棒子判断。NAS 不知道型号时会依次试两种包的预检，棒子会拒绝不符的包。
+
+## 旧的 root 安装器
+
+安装器本身不随应用更新。旧安装器可以照常升级，只是会从 GitHub 再下载一次；GitHub 连不上时需要新版安装器才能用 BT 下载的包。在新版源码目录执行一次即可替换：
+
+```bash
+sudo install -m 0755 deploy/native/nsh-native.py /usr/local/lib/nassimhub/nsh-native
+```
+
+## 发布者要做的事
+
+`scripts/build-signed-release.sh` 会一并生成 `nassimhub-update.feed`。把它和升级包一起上传到同一个 Release。棒子的 `rustsimhub-update.feed` 由 RustSimHub 的发布工具生成。
+
+Feed 是一份签过名的小清单，内容是版本号、文件哈希和 BT 标识。第一批能访问 GitHub 的安装会把它放到 BT 的 DHT 网络，此后完全连不上 GitHub 的安装也能找到新版本。没有 feed 的 Release 仍可从 GitHub 下载，但只能从 GitHub 得知。
+
+给已有的 Release 补一份 feed（在保管签名密钥的机器上执行）：
+
+```bash
+python3 scripts/update-feed.py --product nassimhub --channel beta --tag v1.16.0-rc.1 --signing-key KEY.pem --out . nassimhub-linux-amd64.tgz nassimhub-linux-arm64.tgz
+```
+
+`.sig` 文件要放在对应的包旁边。测试版只写进 `beta` 通道，正式版只写进 `stable`；收测试版的安装两个通道都会看。
+
+## 协议
+
+BitTorrent v1 单文件种子，分块固定 256 KiB，`info` 只含 `length`、`name`、`piece length`、`pieces`，因此同一个文件在任何一端算出的 infohash 都相同。使用 BEP 3、5、9、10、43、44，只用 IPv4 和 TCP，不用 tracker。实现在 `internal/btlite` 和 `internal/autoupdate`，RustSimHub 有同协议的 Rust 实现。

@@ -134,18 +134,15 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_argument", "未知操作", "")
 		return
 	}
-	exists := func(p string) bool { i, e := os.Stat(p); return e == nil && i.Mode().IsRegular() }
-	key := exists("/etc/nassimhub/native-release.pub")
-	worker := exists("/usr/local/lib/nassimhub/nsh-native") && exists("/etc/systemd/system/multi-user.target.wants/nassimhub-native.path")
+	exists := regularFile
+	key := exists(nativeKeyPath)
+	worker := exists(nativeWorkerPath) && exists("/etc/systemd/system/multi-user.target.wants/nassimhub-native.path")
 	state := map[string]any{}
 	if data, e := os.ReadFile(nativeDir + "/native-status.json"); e == nil {
 		_ = json.Unmarshal(data, &state)
 	}
-	current := "v" + strings.TrimPrefix(api.applicationVersion, "v")
-	if v, e := os.ReadFile(nativeDir + "/current/NATIVE_VERSION"); e == nil && nativeTag.MatchString(strings.TrimSpace(string(v))) {
-		current = strings.TrimSpace(string(v))
-	}
-	supported := runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64") && exists(nativeDir+"/current/modemdeck")
+	current := api.nativeCurrent()
+	supported := nativeSupported()
 	wait := filepath.Join(api.hub.dir, "native-request.json")
 	pending := exists(wait)
 	result := map[string]any{"arch": runtime.GOARCH, "current": current, "trusted": key, "worker": worker, "native": supported, "managed": api.updateManager != nil, "job": state, "pending": pending}
@@ -153,7 +150,14 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, result)
 		return
 	}
-	item, err := lookupNative(r.Context(), in.Channel)
+	var item *hubVersion
+	var err error
+	if tag, ready := api.updates.Load().HubReady(); ready && in.Action == "install" && tag == in.Tag {
+		// Already downloaded and verified: GitHub does not have to be reachable now.
+		item = &hubVersion{tag, strings.Contains(tag, "-"), "nassimhub-linux-" + runtime.GOARCH + ".tgz", true, repositoryURL + "/releases/tag/" + tag}
+	} else {
+		item, err = lookupNative(r.Context(), in.Channel)
+	}
 	if err != nil {
 		writeError(w, 503, "release_unavailable", "GitHub 发布源暂不可访问或请求过于频繁", "")
 		return

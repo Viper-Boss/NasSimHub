@@ -254,6 +254,7 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 	if err != nil {
 		h.event("warning", "配置读取失败，自动化已暂停")
 	}
+	api.startAutoUpdate(ctx)
 	go api.hubWatch(ctx)
 	go api.hubCalls(ctx)
 }

@@ -108,7 +108,11 @@ build_arch amd64 "${NAS_CC_AMD64:-x86_64-linux-gnu-gcc}" "${NAS_CFLAGS_AMD64:-}"
 build_arch arm64 "${NAS_CC_ARM64:-aarch64-linux-gnu-gcc}" "${NAS_CFLAGS_ARM64:-}" "${NAS_LDFLAGS_ARM64:-}"
 
 cd "$WORK/artifacts"
-sha256sum nassimhub-linux-*.tgz nassimhub-linux-*.tgz.sig > SHA256SUMS
+channel=stable
+[[ "$VERSION" != *-* ]] || channel=beta
+python3 "$ROOT/scripts/update-feed.py" --product nassimhub --channel "$channel" --tag "$VERSION" \
+  --signing-key "$SIGNING_KEY" --out . nassimhub-linux-*.tgz
+sha256sum nassimhub-linux-*.tgz nassimhub-linux-*.tgz.sig nassimhub-update.feed > SHA256SUMS
 python3 - "$USE_TEST_KEY" <<'PY'
 import hashlib
 import json
