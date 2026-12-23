@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-import hashlib
 import re
 import socket
 import struct
 import time
 import uuid
+from types import SimpleNamespace
+from urllib.request import HTTPDigestAuthHandler, HTTPPasswordMgrWithDefaultRealm
 
 SERVER=("127.0.0.1",15060)
 
@@ -28,19 +29,16 @@ def digest(username,password,method,uri,challenge):
  for key,quoted,bare in re.findall(r'(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]+))',challenge):
   fields[key]=quoted or bare
  assert fields.get("algorithm","").upper()=="SHA-256",fields
- def digest_sha256(value):return hashlib.sha256(value.encode()).hexdigest()
- realm,nonce=fields["realm"],fields["nonce"]
- ha1=digest_sha256(f"{username}:{realm}:{password}")
- ha2=digest_sha256(f"{method}:{uri}")
- auth=f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{uri}", algorithm=SHA-256'
- if "qop" in fields:
-  assert "auth" in fields["qop"]
-  cnonce=token()
-  response=digest_sha256(f"{ha1}:{nonce}:00000001:{cnonce}:auth:{ha2}")
-  auth+=f', qop=auth, nc=00000001, cnonce="{cnonce}"'
- else:response=digest_sha256(f"{ha1}:{nonce}:{ha2}")
- if "opaque" in fields:auth+=f', opaque="{fields["opaque"]}"'
- return auth+f', response="{response}"'
+ # RFC 8760 SIP authentication uses RFC 7616 Digest. Delegate the
+ # challenge-response computation to the standard library; provide the SIP
+ # Request-URI as selector instead of an HTTP path. No digest is stored.
+ credentials=HTTPPasswordMgrWithDefaultRealm()
+ lookup="http://127.0.0.1/"
+ credentials.add_password(fields["realm"],lookup,username,password)
+ request=SimpleNamespace(full_url=lookup,selector=uri,data=None,get_method=lambda:method)
+ header=HTTPDigestAuthHandler(credentials).get_authorization(request,fields)
+ assert header
+ return "Digest "+header
 
 class UA:
  def __init__(self,number,password):
