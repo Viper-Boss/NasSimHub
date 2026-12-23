@@ -70,7 +70,7 @@ func TestBluetoothProfilesKeepLineAuthorizationAndCallStateSeparate(t *testing.T
 		t.Fatalf("unrelated line did not use fallback: %v %v", line, err)
 	}
 	filtered := WithManagedAgentFilter(wrapped, func(agent string) bool { return agent == "first" })
-	if _, err := filtered.Line(t.Context(), airsimgw.Identity{LineID: "one"}); !errors.Is(err, airsimgw.ErrForbidden) || len(fallback.checked) != 2 {
+	if _, err := filtered.Line(t.Context(), airsimgw.Identity{LineID: "one"}); !errors.Is(err, airsimgw.ErrLineLost) || errors.Is(err, airsimgw.ErrForbidden) || len(fallback.checked) != 2 {
 		t.Fatal("migrated direct Bluetooth route was not fenced")
 	}
 	if _, err := filtered.Line(t.Context(), airsimgw.Identity{LineID: "two"}); !errors.Is(err, airsimgw.ErrForbidden) || len(fallback.checked) != 3 {

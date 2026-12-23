@@ -34,11 +34,13 @@ var (
 // Pairing is one paired iPhone. The VoWLAN secret never leaves this package:
 // the API and the settings page only ever see the metadata.
 type Pairing struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"user_id"`
-	LineID     string    `json:"line_id"`
-	LineIDs    []string  `json:"line_ids,omitempty"`
-	DeviceHint string    `json:"device_hint,omitempty"`
+	ID         string   `json:"id"`
+	UserID     string   `json:"user_id"`
+	LineID     string   `json:"line_id"`
+	LineIDs    []string `json:"line_ids,omitempty"`
+	DeviceHint string   `json:"device_hint,omitempty"`
+	// ClientHash identifies the app installation, if the app says which it is.
+	ClientHash string    `json:"client_hash,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at,omitempty"`
 	LastPeer   string    `json:"last_peer,omitempty"`

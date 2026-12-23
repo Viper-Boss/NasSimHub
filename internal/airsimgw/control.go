@@ -29,14 +29,17 @@ const (
 	gatewayAgentKind = "nassimhub"
 )
 
-// The routes the AirSIM Android gateway forwards (VoWLANControlPolicy); the
-// app gets 404 for everything else, exactly as there.
+// The routes the AirSIM Android gateway forwards (VoWLANControlPolicy), plus
+// the app's optional dial recovery query. The app gets 404 for everything
+// else, which it takes as "not supported" for its newer optional routes
+// (early media, call resolve, history ack, push mode, local mode, feedback).
 var (
 	controlGetRoutes = map[string]bool{
 		"/v1/health": true, "/api/health": true, "/api/status": true, "/api/debug": true,
 		"/api/events": true, "/api/calls/status": true, "/api/calls/events": true,
 		"/api/calls/audio/host/config": true, "/api/push/status": true,
-		"/api/sms": true, "/api/sms/status": true,
+		"/api/calls/operation": true,
+		"/api/sms":             true, "/api/sms/status": true,
 	}
 	controlPostRoutes = map[string]bool{
 		"/api/calls/dial": true, "/api/calls/answer": true, "/api/calls/reject": true,
@@ -54,7 +57,7 @@ type controlRequest struct {
 	nonce    string
 	pairing  Pairing
 	identity Identity
-	backend  Backend
+	backend  scopedBackend
 }
 
 func (c *controlRequest) ctx() context.Context { return c.request.Context() }
@@ -94,15 +97,13 @@ func (g *Gateway) serveControl(response http.ResponseWriter, request *http.Reque
 		writeFixedJSON(response, http.StatusServiceUnavailable, map[string]string{"error": "gateway_disabled"})
 		return
 	}
-	var backend Backend
-	if raw := g.currentBackend(); raw != nil {
-		backend = scopedBackend{Backend: raw, gateway: g}
-	}
-	if backend == nil {
+	raw := g.currentBackend()
+	if raw == nil {
 		writeFixedJSON(response, http.StatusServiceUnavailable, map[string]string{"error": "agent_unavailable"})
 		return
 	}
-	if err := backend.Authorize(request.Context(), identity); err != nil {
+	backend := scopedBackend{Backend: raw, gateway: g}
+	if identity, err = backend.authorizeAny(request.Context(), identity); err != nil {
 		// The account behind this pairing is gone or no longer an
 		// administrator: the pairing is dead, not merely refused.
 		if errors.Is(err, ErrForbidden) {
@@ -142,6 +143,8 @@ func (g *Gateway) serveControl(response http.ResponseWriter, request *http.Reque
 		call.write(http.StatusOK, status.Call)
 	case "/api/calls/dial":
 		g.dial(call)
+	case "/api/calls/operation":
+		g.dialOperation(call)
 	case "/api/calls/answer", "/api/calls/reject", "/api/calls/hangup", "/api/calls/dtmf":
 		g.callControl(call, strings.TrimPrefix(path, "/api/calls/"))
 	case "/api/calls/audio/mute":
@@ -272,15 +275,18 @@ func (g *Gateway) backendError(call *controlRequest, err error) {
 }
 
 func (g *Gateway) health(call *controlRequest) {
-	line, err := call.backend.Line(call.ctx(), call.identity)
+	lines, err := call.backend.lines(call.ctx(), call.identity)
 	if err != nil {
 		g.backendError(call, err)
 		return
 	}
-	slots, err := g.slots(call)
-	if err != nil {
-		g.backendError(call, err)
-		return
+	// The first line names the gateway even while it is unreachable, as long
+	// as it has ever answered.
+	line := lines[0].value
+	for _, read := range lines {
+		if line.DeviceName == "" {
+			line = read.value
+		}
 	}
 	agentID := g.store.agentID()
 	call.write(http.StatusOK, map[string]any{
@@ -290,21 +296,15 @@ func (g *Gateway) health(call *controlRequest) {
 		"agent_id":           agentID,
 		"identity_proof":     airsimproto.HealthProof(call.pairing.secret, call.nonce, agentID),
 		"canonical_call_ids": true,
-		"agent_kind":         gatewayAgentKind,
-		"device_name":        line.DeviceName,
-		"manufacturer":       line.Manufacturer,
-		"model":              line.Model,
-		"phone_number":       line.PhoneNumber,
-		"sim_slots":          slots,
+		// Without it the app hangs up when a call's audio is interrupted.
+		"call_scoped_pcm_version": 2,
+		"agent_kind":              gatewayAgentKind,
+		"device_name":             line.DeviceName,
+		"manufacturer":            line.Manufacturer,
+		"model":                   line.Model,
+		"phone_number":            line.PhoneNumber,
+		"sim_slots":               withSignal(simSlots(call.identity, lines), lines, g.now()),
 	})
-}
-
-func simSlots(line Line) []map[string]any {
-	return []map[string]any{{
-		"id": "nassimhub-line", "label": firstNonEmpty(line.Operator, "SIM"),
-		"number": line.PhoneNumber, "default": true, "slot_index": 0,
-		"carrier_name": line.Operator, "is_default_voice": true, "is_default_sms": true,
-	}}
 }
 
 func cellularState(line Line) string {
@@ -319,7 +319,7 @@ func cellularState(line Line) string {
 }
 
 func (g *Gateway) agentHealth(call *controlRequest) {
-	line, err := call.backend.Line(call.ctx(), call.identity)
+	line, err := call.backend.primaryLine(call.ctx(), call.identity)
 	if err != nil {
 		g.backendError(call, err)
 		return
@@ -331,7 +331,7 @@ func (g *Gateway) agentHealth(call *controlRequest) {
 }
 
 func (g *Gateway) modemStatus(call *controlRequest) {
-	line, err := call.backend.Line(call.ctx(), call.identity)
+	line, err := call.backend.primaryLine(call.ctx(), call.identity)
 	if err != nil {
 		g.backendError(call, err)
 		return
@@ -351,18 +351,21 @@ func (g *Gateway) modemStatus(call *controlRequest) {
 // --- calls --------------------------------------------------------------
 
 type callRecord struct {
-	LineID     string  `json:"line_id,omitempty"`
-	SIMAccount string  `json:"sim_account,omitempty"`
-	ID         string  `json:"id"`
-	Index      int     `json:"index"`
-	Direction  string  `json:"direction"`
-	State      string  `json:"state"`
-	Number     string  `json:"number"`
-	StartedAt  string  `json:"started_at"`
-	UpdatedAt  string  `json:"updated_at"`
-	EndedAt    *string `json:"ended_at,omitempty"`
-	Missed     bool    `json:"missed"`
-	AndroidID  string  `json:"android_id"`
+	LineID      string  `json:"line_id,omitempty"`
+	SIMAccount  string  `json:"sim_account,omitempty"`
+	ID          string  `json:"id"`
+	Index       int     `json:"index"`
+	Direction   string  `json:"direction"`
+	State       string  `json:"state"`
+	Number      string  `json:"number"`
+	StartedAt   string  `json:"started_at"`
+	UpdatedAt   string  `json:"updated_at"`
+	EndedAt     *string `json:"ended_at,omitempty"`
+	ConnectedAt *string `json:"connected_at,omitempty"`
+	Missed      bool    `json:"missed"`
+	AndroidID   string  `json:"android_id"`
+	SlotIndex   *int    `json:"slot_index,omitempty"`
+	SlotID      *int    `json:"slot_id,omitempty"`
 }
 
 type callStatus struct {
@@ -387,8 +390,8 @@ type eventStatus struct {
 // eventWatch turns snapshots into the monotonically changing revisions the
 // app long-polls on.
 type eventWatch struct {
-	callPrint, smsPrint string
-	revision, smsRev    uint64
+	callPrint, smsPrint, simPrint string
+	revision, smsRev, simRev      uint64
 }
 
 func airsimState(call Call) string {
@@ -431,6 +434,13 @@ func toRecord(call Call, index int) callRecord {
 		Number: call.Number, StartedAt: iso(call.CreatedAt), UpdatedAt: iso(call.UpdatedAt),
 		Missed: call.Missed, AndroidID: call.ID,
 	}
+	if index, ok := slotIndex(call.SIMAccount); ok {
+		record.SlotIndex, record.SlotID = &index, &index
+	}
+	if !call.ConnectedAt.IsZero() {
+		connected := iso(call.ConnectedAt)
+		record.ConnectedAt = &connected
+	}
 	if record.Direction != "incoming" {
 		record.Direction = "outgoing"
 	}
@@ -468,8 +478,12 @@ func (g *Gateway) snapshot(call *controlRequest) (eventStatus, bool, error) {
 	if current != nil {
 		record := toRecord(*current, 1)
 		status.Active = &record
-	} else if owned != "" {
-		g.setOwned(call.pairing.ID, "")
+		g.noteCall(call.pairing.ID, current.LineID)
+	} else {
+		g.noteCall(call.pairing.ID, "")
+		if owned != "" {
+			g.setOwned(call.pairing.ID, "")
+		}
 	}
 	for index, item := range history {
 		status.History = append(status.History, toRecord(item, index+1))
@@ -480,11 +494,17 @@ func (g *Gateway) snapshot(call *controlRequest) (eventStatus, bool, error) {
 		smsIDs = append(smsIDs, message.DeliveryID)
 	}
 	smsPrint := fingerprint(smsIDs)
+	lines, err := call.backend.lines(call.ctx(), call.identity)
+	if err != nil {
+		return eventStatus{}, false, err
+	}
+	slots := simSlots(call.identity, lines)
+	simPrint := fingerprint(slots)
 
 	g.mu.Lock()
 	watch := g.watches[call.pairing.ID]
 	if watch == nil {
-		watch = &eventWatch{revision: randomStart(), smsRev: randomStart()}
+		watch = &eventWatch{revision: randomStart(), smsRev: randomStart(), simRev: randomStart()}
 		g.watches[call.pairing.ID] = watch
 	}
 	changed := false
@@ -499,18 +519,20 @@ func (g *Gateway) snapshot(call *controlRequest) (eventStatus, bool, error) {
 		watch.revision++
 		changed = true
 	}
-	revision, smsRevision := watch.revision, watch.smsRev
+	if watch.simPrint != simPrint {
+		watch.simPrint = simPrint
+		watch.simRev++
+		watch.revision++
+		changed = true
+	}
+	revision, smsRevision, simRevision := watch.revision, watch.smsRev, watch.simRev
 	g.mu.Unlock()
 
-	slots, err := g.slots(call)
-	if err != nil {
-		return eventStatus{}, false, err
-	}
 	status.Revision = revision
 	return eventStatus{
 		Revision: revision, SMSRevision: smsRevision, SMSPending: len(messages),
-		Call: status, SIMRevision: 1,
-		SIMSlots: slots,
+		Call: status, SIMRevision: simRevision,
+		SIMSlots: withSignal(slots, lines, g.now()),
 	}, changed, nil
 }
 
@@ -600,13 +622,16 @@ func (g *Gateway) dial(call *controlRequest) {
 		call.fail(http.StatusBadRequest, "invalid_sim_account")
 		return
 	}
+	finish := g.beginOperation(call.pairing.ID, input.OperationID)
 	created, err := call.backend.Dial(call.ctx(), selected, number,
 		operationRequestID("airsim-dial-", input.OperationID))
+	finish(created.ID, err)
 	if err != nil {
 		g.backendError(call, err)
 		return
 	}
 	g.setOwned(call.pairing.ID, created.ID)
+	g.noteCall(call.pairing.ID, selected.LineID)
 	result := map[string]any{"ok": true, "call_id": created.ID}
 	if input.OperationID != "" {
 		result["operation_id"] = input.OperationID
@@ -673,6 +698,7 @@ func (g *Gateway) callControl(call *controlRequest, action string) {
 	switch action {
 	case "answer":
 		g.setOwned(call.pairing.ID, target.ID)
+		g.noteCall(call.pairing.ID, target.LineID)
 	case "hangup", "reject":
 		g.setOwned(call.pairing.ID, "")
 	}
@@ -720,6 +746,10 @@ func (g *Gateway) listMessages(call *controlRequest) {
 			"timestamp": iso(message.Timestamp), "delivery_id": message.DeliveryID,
 			"direction":   "incoming",
 			"sim_account": message.SIMAccount, "line_id": message.LineID,
+		}
+		// The app shows this on the message and picks the reply SIM by it.
+		if index, ok := slotIndex(message.SIMAccount); ok {
+			item["sim_slot"] = "SIM " + strconv.Itoa(index+1)
 		}
 		if code := verificationCode(message.Content); code != "" {
 			item["code"] = code

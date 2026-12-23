@@ -3,6 +3,7 @@ package airsimgw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -46,6 +47,7 @@ type Call struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	EndedAt        time.Time
+	ConnectedAt    time.Time // zero if never answered or not known
 	Missed         bool
 	MediaAvailable bool
 }
@@ -95,6 +97,11 @@ var (
 	ErrNotFound    = errors.New("airsim: not found")
 	ErrConflict    = errors.New("airsim: conflict")
 	ErrUnavailable = errors.New("airsim: unavailable")
+	// ErrLineLost means this one line is unassigned or gone while the account
+	// is fine: the pairing's other lines keep working. A line that merely
+	// cannot be read right now is ErrUnavailable, so its calls and messages
+	// are never reported as vanished.
+	ErrLineLost = fmt.Errorf("%w: line lost", ErrUnavailable)
 )
 
 // BackendError carries a message the app may show.

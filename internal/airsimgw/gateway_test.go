@@ -285,6 +285,12 @@ func (h *harness) pair(t *testing.T, code string) (*app, int, []byte) {
 	if status != http.StatusOK {
 		return nil, status, payload
 	}
+	return h.pairAs(t, code, "", payload)
+}
+
+// pairAs claims with an installation ID, as the app does since 0.9.12.
+func (h *harness) pairAs(t *testing.T, code, installation string, payload []byte) (*app, int, []byte) {
+	t.Helper()
 	var info pairingInfo
 	if err := json.Unmarshal(payload, &info); err != nil {
 		t.Fatal(err)
@@ -295,11 +301,15 @@ func (h *harness) pair(t *testing.T, code string) (*app, int, []byte) {
 	serverKey, _ := airsimproto.DecodeBase64URL(info.ServerPublicKey)
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret)
-	registration, _ := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"cloud_enabled": false, "local_mode": true, "device_id": "ios-device-ABCD",
 		"device_secret": "x", "voip_token": "", "alert_token": "", "relay_url": "",
 		"vowlan_secret": airsimproto.Base64URL(secret),
-	})
+	}
+	if installation != "" {
+		fields["pairing_client_id"] = installation
+	}
+	registration, _ := json.Marshal(fields)
 	client, _ := ecdh.X25519().GenerateKey(rand.Reader)
 	sealed, err := airsimproto.SealRegistration(client, serverKey, registration, info.SessionID, code, nil)
 	if err != nil {
@@ -308,7 +318,7 @@ func (h *harness) pair(t *testing.T, code string) (*app, int, []byte) {
 	clientKey := airsimproto.Base64URL(client.PublicKey().Bytes())
 	claim, _ := json.Marshal(pairingClaim{Version: 1, SessionID: info.SessionID, ClientPublicKey: clientKey,
 		SealedRegistration: airsimproto.Base64URL(sealed), WantDirectRoute: true})
-	status, head, payload = rawHTTP(t, h.ports["pairing"], "POST", "/pair/v1/claim", claim)
+	status, head, payload := rawHTTP(t, h.ports["pairing"], "POST", "/pair/v1/claim", claim)
 	assertAppParsable(t, head, payload)
 	if status != http.StatusOK {
 		return nil, status, payload

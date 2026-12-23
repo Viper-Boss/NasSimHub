@@ -1,23 +1,29 @@
 package airsimgw
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/human-agent65535/modemdeck/internal/airsimproto"
 )
 
+var clientIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 type pairingInfo struct {
-	Product         string `json:"product"`
-	Version         int    `json:"version"`
-	SessionID       string `json:"session_id"`
-	ServerPublicKey string `json:"server_public_key"`
-	ExpiresAt       int64  `json:"expires_at"`
-	ServerTime      int64  `json:"server_time"`
+	Product         string         `json:"product"`
+	Version         int            `json:"version"`
+	SessionID       string         `json:"session_id"`
+	ServerPublicKey string         `json:"server_public_key"`
+	ExpiresAt       int64          `json:"expires_at"`
+	ServerTime      int64          `json:"server_time"`
+	Capabilities    map[string]int `json:"capabilities"`
 }
 
 type pairingClaim struct {
@@ -34,6 +40,7 @@ type pairingClaim struct {
 type pairingRegistration struct {
 	VoWLANSecret string `json:"vowlan_secret"`
 	DeviceID     string `json:"device_id"`
+	ClientID     string `json:"pairing_client_id"`
 }
 
 type pairingResult struct {
@@ -72,6 +79,7 @@ func (g *Gateway) servePairing(response http.ResponseWriter, request *http.Reque
 			ServerPublicKey: airsimproto.Base64URL(window.session.PublicKey()),
 			ExpiresAt:       window.session.ExpiresAt.UnixMilli(),
 			ServerTime:      g.now().UnixMilli(),
+			Capabilities:    map[string]int{"pairing_client_id": 1},
 		})
 	case request.Method == http.MethodPost && request.URL.Path == "/pair/v1/claim":
 		g.claim(response, request, window)
@@ -120,6 +128,11 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 	}
 	defer clear(secret)
 	hint := deviceHint(registration.DeviceID)
+	client := clientHash(registration.ClientID)
+	if g.installationBusy(window.userID, client) {
+		writeFixedJSON(response, http.StatusConflict, map[string]string{"error": "call_in_progress"})
+		return
+	}
 	g.mu.Lock()
 	currentWindow := g.window == window && g.openWindowLocked() != nil
 	g.mu.Unlock()
@@ -151,6 +164,7 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		UserID:     window.userID,
 		LineIDs:    window.lineIDs,
 		DeviceHint: hint,
+		ClientHash: client,
 		CreatedAt:  g.now().UTC(),
 		LastSeenAt: g.now().UTC(),
 		LastPeer:   remoteHost(request.RemoteAddr),
@@ -158,6 +172,7 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 	if err == nil {
 		g.window = nil
 		paired := pairing
+		paired.ClientHash = ""
 		g.lastPaired = &paired
 	}
 	g.mu.Unlock()
@@ -170,6 +185,7 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		writeFixedJSON(response, http.StatusInternalServerError, map[string]string{"error": "pairing_store_failed"})
 		return
 	}
+	g.replacePairing(pairing)
 	agentID := g.store.agentID()
 	g.logger.Info("AirSIM iPhone paired", "component", "airsim", "pairing_id", pairing.ID)
 	writeFixedJSON(response, http.StatusOK, pairingResult{
@@ -181,6 +197,16 @@ func (g *Gateway) claim(response http.ResponseWriter, request *http.Request, win
 		RouteProof: airsimproto.DirectRouteProof(secret, window.session.ID, claim.ClientPublicKey,
 			agentID, g.config.ControlPort, g.config.PCMPort),
 	})
+}
+
+// clientHash is empty unless id is a UUID, the only form the app sends.
+func clientHash(id string) string {
+	id = strings.ToLower(id)
+	if !clientIDPattern.MatchString(id) {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(digest[:])
 }
 
 func deviceHint(deviceID string) string {

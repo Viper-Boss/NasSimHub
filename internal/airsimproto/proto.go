@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -106,6 +107,13 @@ func DialProof(secret []byte, nonce, operationID, androidID, backendID string) s
 	return Sign(secret, "AIRSIM-DIAL1\n"+nonce+"\n"+operationID+"\n"+androidID+"\n"+backendID)
 }
 
+// OperationProof signs the present state of one dial operation, so the app can
+// recover a call whose dial response was lost. Empty fields stay in place.
+func OperationProof(secret []byte, nonce, agentID, operationID, status, androidID, backendID, callState, endedAt string) string {
+	return Sign(secret, strings.Join([]string{"AIRSIM-OPERATION1", nonce, agentID, operationID, status,
+		androidID, backendID, callState, endedAt}, "\n"))
+}
+
 // DirectRouteProof lets a manually paired app trust the returned ports.
 func DirectRouteProof(secret []byte, sessionID, clientKey, agentID string, controlPort, pcmPort int) string {
 	return Sign(secret, "AIRSIM-DIRECT1\n"+sessionID+"\n"+clientKey+"\n"+agentID+"\n"+
@@ -173,4 +181,63 @@ func ParsePCMPreface(line string) (PCMPreface, error) {
 // PCMCanonical is what a PCM preface signature covers.
 func PCMCanonical(preface PCMPreface) string {
 	return Canonical("PCM", "/v1/pcm", nil, preface.Timestamp, preface.Nonce)
+}
+
+// PCMCallMagic opens a PCM connection that is bound to one call, which is
+// what lets the app reconnect the audio of a call without ever reaching
+// another one:
+// "AIRSIMVWL2 <unix seconds> <nonce> <signature> <base64 binding>\n".
+const PCMCallMagic = "AIRSIMVWL2"
+
+type PCMCallPreface struct {
+	PCMPreface
+	AgentID, BackendID, AndroidID string
+}
+
+func (p PCMCallPreface) binding() string {
+	return p.AgentID + "\n" + p.BackendID + "\n" + p.AndroidID
+}
+
+// Line is the preface as it goes over the wire.
+func (p PCMCallPreface) Line() string {
+	return PCMCallMagic + " " + strconv.FormatInt(p.Timestamp, 10) + " " + p.Nonce + " " + p.Signature + " " +
+		base64.StdEncoding.EncodeToString([]byte(p.binding())) + "\n"
+}
+
+func ParsePCMCallPreface(line string) (PCMCallPreface, error) {
+	rest, encoded, ok := cutLast(strings.TrimSuffix(line, "\n"), " ")
+	if !ok || len(line) > 1024 || !strings.HasSuffix(line, "\n") || !strings.HasPrefix(rest, PCMCallMagic+" ") {
+		return PCMCallPreface{}, ErrInvalid
+	}
+	// Apart from the binding the fields are those of the first version.
+	preface, err := ParsePCMPreface(PCMMagic + strings.TrimPrefix(rest, PCMCallMagic) + "\n")
+	if err != nil {
+		return PCMCallPreface{}, err
+	}
+	binding, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || !utf8.Valid(binding) {
+		return PCMCallPreface{}, ErrInvalid
+	}
+	ids := strings.Split(string(binding), "\n")
+	if len(ids) != 3 {
+		return PCMCallPreface{}, ErrInvalid
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || len(id) > 128 || strings.ContainsAny(id, "\r\x00") {
+			return PCMCallPreface{}, ErrInvalid
+		}
+	}
+	return PCMCallPreface{PCMPreface: preface, AgentID: ids[0], BackendID: ids[1], AndroidID: ids[2]}, nil
+}
+
+func cutLast(value, separator string) (before, after string, found bool) {
+	index := strings.LastIndex(value, separator)
+	if index < 0 {
+		return value, "", false
+	}
+	return value[:index], value[index+len(separator):], true
+}
+
+func PCMCallCanonical(preface PCMCallPreface) string {
+	return Canonical("PCM", "/v2/pcm/call", []byte(preface.binding()), preface.Timestamp, preface.Nonce)
 }

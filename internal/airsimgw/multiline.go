@@ -44,6 +44,18 @@ func slotID(index int) string {
 	}
 	return "nassimhub-line-" + strconv.Itoa(index+1)
 }
+
+// slotIndex is the inverse of slotID; false for a value it did not produce.
+func slotIndex(account string) (int, bool) {
+	if account == slotID(0) {
+		return 0, true
+	}
+	number, err := strconv.Atoi(strings.TrimPrefix(account, slotID(0)+"-"))
+	if err != nil || number < 2 || slotID(number-1) != account {
+		return 0, false
+	}
+	return number - 1, true
+}
 func (g *Gateway) ConfigureLines(enabled bool, ids []string) error {
 	lines, err := normalizeLines(ids)
 	if err != nil {
@@ -116,20 +128,41 @@ func (b scopedBackend) Authorize(ctx context.Context, id Identity) error {
 	}
 	return b.Backend.Authorize(ctx, id)
 }
+
+// authorizeAny returns base acting for the first of its lines that is still
+// usable, for requests that are not about one particular line.
+func (b scopedBackend) authorizeAny(ctx context.Context, base Identity) (Identity, error) {
+	ids, err := b.identities(ctx, base)
+	if err != nil {
+		return Identity{}, err
+	}
+	return ids[0], nil
+}
+
+// identities returns the lines the pairing can use now, leaving out lost ones.
+// It fails if none is left or if any line's state cannot be determined.
 func (b scopedBackend) identities(ctx context.Context, base Identity) ([]Identity, error) {
 	out := []Identity{}
+	var lost error
 	for i := range base.LineIDs {
 		id, err := b.gateway.selectedIdentity(base, i)
 		if err != nil {
 			continue
 		}
 		if err = b.Backend.Authorize(ctx, id); err != nil {
+			if errors.Is(err, ErrLineLost) {
+				lost = err
+				continue
+			}
 			return nil, err
 		}
 		out = append(out, id)
 	}
 	if len(out) == 0 {
-		return nil, ErrForbidden
+		if lost == nil {
+			lost = &BackendError{Kind: ErrLineLost, Message: "line_not_selected"}
+		}
+		return nil, lost
 	}
 	return out, nil
 }
@@ -144,20 +177,30 @@ func (b scopedBackend) Calls(ctx context.Context, base Identity, limit int) ([]C
 	if err != nil {
 		return nil, nil, err
 	}
+	type lists struct{ active, history []Call }
+	reads, err := readLines(ctx, b.gateway, ids, func(ctx context.Context, id Identity) (lists, error) {
+		active, history, err := b.Backend.Calls(ctx, id, limit)
+		return lists{active, history}, err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	active, history := []Call{}, []Call{}
-	for _, id := range ids {
-		a, h, err := b.Backend.Calls(ctx, id, limit)
-		if err != nil {
-			return nil, nil, err
+	for _, read := range reads {
+		if read.err != nil {
+			if b.gateway.carriesCall(read.id) {
+				return nil, nil, read.err
+			}
+			continue
 		}
-		account := slotID(slices.Index(base.LineIDs, id.LineID))
-		for _, item := range a {
-			item.LineID = id.LineID
+		account := slotID(slices.Index(base.LineIDs, read.id.LineID))
+		for _, item := range read.value.active {
+			item.LineID = read.id.LineID
 			item.SIMAccount = account
 			active = append(active, item)
 		}
-		for _, item := range h {
-			item.LineID = id.LineID
+		for _, item := range read.value.history {
+			item.LineID = read.id.LineID
 			item.SIMAccount = account
 			history = append(history, item)
 		}
@@ -227,12 +270,17 @@ func (b scopedBackend) Messages(ctx context.Context, base Identity, since time.T
 		return nil, err
 	}
 	out := []Message{}
-	for _, id := range ids {
-		messages, err := b.Backend.Messages(ctx, id, since, limit)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range messages {
+	reads, err := readLines(ctx, b.gateway, ids, func(ctx context.Context, id Identity) ([]Message, error) {
+		return b.Backend.Messages(ctx, id, since, limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, read := range reads {
+		// An unreachable line has no messages here: the app keeps the ones it
+		// already has and gets the others once the line is back.
+		id := read.id
+		for _, item := range read.value {
 			item.LineID = id.LineID
 			item.SIMAccount = slotID(slices.Index(base.LineIDs, id.LineID))
 			if len(base.LineIDs) > 1 {
@@ -244,18 +292,34 @@ func (b scopedBackend) Messages(ctx context.Context, base Identity, since time.T
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp.Before(out[j].Timestamp) })
 	return out, nil
 }
-func (g *Gateway) slots(call *controlRequest) ([]map[string]any, error) {
+
+func simSlots(base Identity, lines []lineRead[Line]) []map[string]any {
 	out := []map[string]any{}
-	for index := range call.identity.LineIDs {
-		id, err := g.selectedIdentity(call.identity, index)
-		if err != nil {
+	for position, read := range lines {
+		index, line, first := slices.Index(base.LineIDs, read.id.LineID), read.value, position == 0
+		out = append(out, map[string]any{
+			"id": slotID(index), "sim_account": slotID(index), "line_id": read.id.LineID,
+			"label": firstNonEmpty(line.Operator, "SIM"), "number": line.PhoneNumber, "default": first,
+			"slot_index": index, "carrier_name": line.Operator, "is_default_voice": first, "is_default_sms": first,
+		})
+	}
+	return out
+}
+
+// withSignal adds each SIM's reception. It is kept out of simSlots because a
+// moving signal is not a SIM change that should wake the app.
+func withSignal(slots []map[string]any, lines []lineRead[Line], now time.Time) []map[string]any {
+	for index, read := range lines {
+		if read.err != nil || !read.value.Registered || read.value.SignalDBM == nil {
 			continue
 		}
-		line, err := call.backend.Line(call.ctx(), id)
-		if err != nil {
-			return nil, err
+		level := 0
+		for _, threshold := range []int{-109, -99, -89, -79} {
+			if *read.value.SignalDBM >= threshold {
+				level++
+			}
 		}
-		out = append(out, map[string]any{"id": slotID(index), "sim_account": slotID(index), "line_id": id.LineID, "label": firstNonEmpty(line.Operator, "SIM"), "number": line.PhoneNumber, "default": index == 0, "slot_index": index, "carrier_name": line.Operator, "is_default_voice": index == 0, "is_default_sms": index == 0})
+		slots[index]["signal"] = map[string]any{"level": level, "observed_at_ms": now.UnixMilli()}
 	}
-	return out, nil
+	return slots
 }

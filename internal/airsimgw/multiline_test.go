@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func (b *routedBackend) Authorize(ctx context.Context, id Identity) error {
 	b.routeMu.Lock()
 	revoked := b.revoked
 	b.routeMu.Unlock()
-	if id.LineID == revoked {
-		return &BackendError{Kind: ErrUnavailable, Message: "line_not_assigned"}
+	if id.LineID == revoked || revoked == "*" {
+		return &BackendError{Kind: ErrLineLost, Message: "line_not_assigned"}
 	}
 	return b.fakeBackend.Authorize(ctx, id)
 }
@@ -147,9 +148,10 @@ func TestMultilineSMSAggregationACKSourceAndCurrentRevocation(t *testing.T) {
 	b.routeMu.Lock()
 	b.revoked = "line-2"
 	b.routeMu.Unlock()
-	status, _, _ = phone.do("GET", "/api/sms", nil)
-	if status == 200 {
-		t.Fatal("revoked line included")
+	// The other line goes on working; line-2's messages must not be shown.
+	status, raw, _ = phone.do("GET", "/api/sms", nil)
+	if status != 200 || strings.Contains(string(raw), "line-2") {
+		t.Fatal("revoked line included", status, string(raw))
 	}
 	status, _, _ = phone.do("POST", "/api/sms/send", map[string]any{"phone": "+15555550100", "message": "synthetic", "sim_account": 2})
 	if status == 200 {
