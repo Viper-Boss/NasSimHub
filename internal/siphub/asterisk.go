@@ -53,6 +53,7 @@ type=auth
 auth_type=userpass
 username=%[1]s
 password=%[3]s
+supported_algorithms_uas=SHA-256,MD5
 
 [%[1]s]
 type=aor

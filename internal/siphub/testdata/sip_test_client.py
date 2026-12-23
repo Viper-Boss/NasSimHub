@@ -17,25 +17,28 @@ def parse(data):
  fields={}
  for line in lines[1:]:
   key,_,value=line.partition(":")
-  fields[key.lower()]=value.strip()
+  key=key.lower()
+  if key=="www-authenticate" and "SHA-256" in fields.get(key,"").upper():
+   continue
+  fields[key]=value.strip()
  return lines[0],fields,body
 
 def digest(username,password,method,uri,challenge):
  fields={}
  for key,quoted,bare in re.findall(r'(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]+))',challenge):
   fields[key]=quoted or bare
- assert fields.get("algorithm","MD5").upper()=="MD5",fields
- def md5(value):return hashlib.md5(value.encode()).hexdigest()
+ assert fields.get("algorithm","").upper()=="SHA-256",fields
+ def digest_sha256(value):return hashlib.sha256(value.encode()).hexdigest()
  realm,nonce=fields["realm"],fields["nonce"]
- ha1=md5(f"{username}:{realm}:{password}")
- ha2=md5(f"{method}:{uri}")
- auth=f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{uri}", algorithm=MD5'
+ ha1=digest_sha256(f"{username}:{realm}:{password}")
+ ha2=digest_sha256(f"{method}:{uri}")
+ auth=f'Digest username="{username}", realm="{realm}", nonce="{nonce}", uri="{uri}", algorithm=SHA-256'
  if "qop" in fields:
   assert "auth" in fields["qop"]
   cnonce=token()
-  response=md5(f"{ha1}:{nonce}:00000001:{cnonce}:auth:{ha2}")
+  response=digest_sha256(f"{ha1}:{nonce}:00000001:{cnonce}:auth:{ha2}")
   auth+=f', qop=auth, nc=00000001, cnonce="{cnonce}"'
- else:response=md5(f"{ha1}:{nonce}:{ha2}")
+ else:response=digest_sha256(f"{ha1}:{nonce}:{ha2}")
  if "opaque" in fields:auth+=f', opaque="{fields["opaque"]}"'
  return auth+f', response="{response}"'
 

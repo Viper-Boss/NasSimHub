@@ -65,7 +65,7 @@ func TestRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"bind=192.168.1.100:5060", "context=nsh-201", "permit=192.168.1.0/24", "allow=alaw,ulaw", "username=203", "direct_media=no"} {
+	for _, value := range []string{"bind=192.168.1.100:5060", "context=nsh-201", "permit=192.168.1.0/24", "allow=alaw,ulaw", "username=203", "direct_media=no", "supported_algorithms_uas=SHA-256,MD5"} {
 		if !strings.Contains(pjsip, value) {
 			t.Fatalf("missing %q", value)
 		}
