@@ -5,6 +5,7 @@ import { sipText } from '../../i18n/sipMessages'
 import SelectControl from '../SelectControl.vue'
 import { Copy, Network, Phone, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
 import { readSIPSettings, saveSIPSettings, type SIPConfiguration, type SIPExtension, type SIPStatus } from '../../api/sip'
+import { lineDisplayLabel } from '../../utils/lineIdentity'
 import { bootstrapResource, devicesResource, displayModuleLines, lineKey } from '../../state/workspace'
 
 const { locale } = useI18n()
@@ -20,7 +21,7 @@ const copied = ref('')
 const lineToAdd = ref('')
 const lines = computed(() => displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data))
 const options = computed(() => lines.value.map(line => ({
-  id: lineKey(line), label: [line.line_label || lineKey(line), line.phone_number].filter(Boolean).join(' · ')
+  id: lineKey(line), label: lineDisplayLabel(line)
 })))
 const remaining = computed(() => options.value.filter(line => !config.value?.lines.some(route => route.line_id === line.id)))
 const dirty = computed(() => !!config.value && JSON.stringify(config.value) !== JSON.stringify(status.value?.configuration))

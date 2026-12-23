@@ -7,7 +7,7 @@ import { ApiError } from '../../api/types'
 import {
   cancelScheduledSMS, listScheduledSMS, scheduleSMS, type ScheduledSMS, type ScheduledSMSDraft
 } from '../../api/scheduledSMS'
-import { lineForKey } from '../../state/workspace'
+import { lineName } from '../../state/workspace'
 import { requestConfirmation } from '../../state/confirmation'
 import { groupedPhone, messageTime } from '../../utils/homesimDisplay'
 import { homeTime, localTimeInput, parseLocalSchedule } from './communicationTime'
@@ -32,11 +32,6 @@ const label = computed(() => creating.value ? copy.value.book : copy.value.list)
 let timer: number | undefined
 let disposed = false
 let booking = { at: '', id: '' }
-
-function lineName(id: string): string {
-  const line = lineForKey(id)
-  return line?.line_label || line?.phone_number || line?.operator || id
-}
 
 function problem(cause: unknown, fallback: string) {
   return cause instanceof ApiError && cause.code ? (copy.value.problems as Record<string, string>)[cause.code] || fallback : fallback

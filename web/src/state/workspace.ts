@@ -29,6 +29,7 @@ import { ApiError } from '../api/types'
 import { translate } from '../i18n'
 import { reconcileDeviceConfigurationLines } from './deviceConfiguration'
 import { formatPhoneNumber } from '../utils/format'
+import { lineDisplayLabel } from '../utils/lineIdentity'
 import { playOutgoingMessageSound } from './browserSounds'
 import { normalizedPhoneIdentity } from '../utils/lineIdentity'
 import {
@@ -291,16 +292,7 @@ export function lineKey(line: LineSummary): string {
 }
 
 export function lineLabel(line: LineSummary): string {
-  const explicit = line.line_label.trim()
-  if (explicit) return explicit
-
-  const moduleName = line.device_name.trim() || line.model?.trim()
-  if (moduleName) return moduleName
-
-  const identifier = (line.iccid || line.id || line.device_imei).trim()
-  return identifier
-    ? translate('runtime.lineSuffix', { suffix: identifier.slice(-4) })
-    : translate('runtime.unnamedLine')
+  return lineDisplayLabel(line)
 }
 
 export function lineName(key: string): string {

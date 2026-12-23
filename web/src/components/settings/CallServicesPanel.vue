@@ -17,7 +17,7 @@ import {
   displayModuleLines,
   lineKey
 } from '../../state/workspace'
-import { lineTagFallback } from '../../utils/lineIdentity'
+import { lineDisplayLabel } from '../../utils/lineIdentity'
 import SelectControl from '../SelectControl.vue'
 
 // Forwarding and call waiting, read from the operator rather than from disk.
@@ -69,16 +69,10 @@ watch(
 // The same name the rest of the app shows for a line. line_label is blank on
 // most installs, so using it alone produced an empty dropdown -- which is what
 // the first render of this panel actually did.
-const defaultLineID = computed(
-  () => bootstrapResource.data?.line_settings.default_line_id || ''
-)
 const lineOptions = computed(() =>
   lines.value.map(line => ({
     value: lineKey(line),
-    label:
-      line.line_label?.trim() ||
-      lineTagFallback(line, lines.value, defaultLineID.value, lineKey(line)) ||
-      lineKey(line)
+    label: lineDisplayLabel(line)
   }))
 )
 

@@ -145,7 +145,7 @@ import {
   isVoiceServiceReady
 } from '../utils/operatorNetwork'
 import { formatRelativeDate, primaryPhone, primaryPhoneDestination } from '../utils/format'
-import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
+import { lineDisplayLabel, lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 import GatewayOverview from '../components/GatewayOverview.vue'
 import { accessTechnologyLabel } from '../utils/phoneRegion'
 
@@ -184,9 +184,7 @@ const dashboardDeviceList = computed(() =>
 )
 
 function deviceGroupTitle(device: DashboardDevice): string {
-  const copy = deviceGroupCopy.value
-  if (device.kind === 'node') return copy.nodeTitle(device.line.model || copy.unknown)
-  return device.line.model === 'QDC507' ? copy.hostDji : device.line.model || copy.hostModem
+  return lineDisplayLabel(device.line)
 }
 
 function deviceGroupTag(device: DashboardDevice): string {
@@ -439,21 +437,11 @@ function avatarForNumber(number: string): string {
 }
 
 function callLineFallback(call: CallRecord): string {
-  return lineTagFallback(
-    lineForCall(call),
-    lines.value,
-    defaultLineID.value,
-    call.line_id
-  )
+  return lineTagFallback(lineForCall(call), call.line_id)
 }
 
 function threadLineFallback(thread: MessageThread): string {
-  return lineTagFallback(
-    lineForThread(thread),
-    lines.value,
-    defaultLineID.value,
-    thread.line_id
-  )
+  return lineTagFallback(lineForThread(thread), thread.line_id)
 }
 
 function activityHasReadState(activity: CommunicationActivity): boolean {
@@ -923,16 +911,16 @@ onBeforeUnmount(() => {
             <RouterLink v-for="{ line, number, ip, usb } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
               <span class="sim-symbol" :class="{ registered: isRegisteredNetwork(line) }"><Smartphone :size="21" /></span>
               <span class="home-line__identity">
-                <strong :title="[line.model, line.serving_operator_name || line.operator, line.firmware].filter(Boolean).join(' · ')">
-                  {{ line.line_label || line.model || line.device_name || t('lines.line') }}
+                <strong :title="lineDisplayLabel(line)">
+                  {{ lineDisplayLabel(line) }}
                 </strong>
                 <small class="home-line__contact">
-                  <span><Phone :size="13" aria-hidden="true" /><bdi dir="ltr">{{ number || t('calls.unknownNumber') }}</bdi></span>
+                  <span v-if="!number">{{ t('calls.unknownNumber') }}</span>
                   <span v-if="isAdmin && (ip || line.iccid.startsWith('rsh:'))"><b>{{ usb ? 'USB' : 'IP' }}</b><bdi dir="ltr">{{ ip || '—' }}</bdi></span>
                 </small>
               </span>
               <span class="signal">
-                <b v-if="isRegisteredNetwork(line)">{{ accessTechnologyLabel(line.serving_radio?.access_technology) || line.serving_operator_name || line.operator }}</b>
+                <b v-if="isRegisteredNetwork(line)">{{ accessTechnologyLabel(line.serving_radio?.access_technology) }}</b>
                 <small v-if="line.signal_quality != null">{{ line.signal_quality }}%</small>
                 <small v-else>{{ t('signal.unknown') }}</small>
               </span>

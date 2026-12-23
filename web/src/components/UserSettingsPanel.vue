@@ -68,7 +68,7 @@ const lineScopeOptions = computed(() =>
   lines.value.map(line => ({
     id: lineKey(line),
     label: lineLabel(line),
-    details: line.phone_number || t('lines.cellularLine'),
+    details: t('lines.cellularLine'),
     line
   }))
 )

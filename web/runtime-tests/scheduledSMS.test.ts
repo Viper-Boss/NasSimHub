@@ -7,7 +7,7 @@ import SmsScheduleDialog from '../src/components/workspace/SmsScheduleDialog.vue
 vi.mock('../src/api/client', () => ({
   API_ROOT: '/api/v1', fixtureMode: false, get: vi.fn(), writeJSON: vi.fn()
 }))
-vi.mock('../src/state/workspace', () => ({ lineForKey: () => ({ line_label: 'Line A' }) }))
+vi.mock('../src/state/workspace', () => ({ lineName: () => 'Line A' }))
 vi.mock('../src/state/confirmation', () => ({ requestConfirmation: vi.fn(async () => true) }))
 
 const draft = { to: '+12025550123', line_id: 'test-sim', content: 'local mock' }

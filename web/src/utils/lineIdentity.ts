@@ -1,7 +1,64 @@
 import type { LineSummary } from '../api/types'
 import { translate } from '../i18n'
+import { formatPhoneNumber } from './format'
+import { isRoamingNetwork } from './operatorNetwork'
+import { cnOperatorNameOf } from './phoneRegion'
 
 export type LineTagLine = Pick<LineSummary, 'id' | 'line_label' | 'line_color'>
+
+type DisplayLine = Pick<LineSummary, 'id'> & Partial<LineSummary>
+
+function carrierName(...candidates: (string | undefined)[]): string {
+  for (const candidate of candidates) {
+    const value = candidate?.trim()
+    if (!value) continue
+    const mapped = cnOperatorNameOf(value)
+    if (mapped) return mapped
+    if (!/^\d+$/.test(value)) return value
+  }
+  return ''
+}
+
+export function lineDisplayNumber(line?: DisplayLine): string {
+  const raw = line?.phone_number?.trim() || ''
+  const region = line?.home_country_iso?.trim() ||
+    (line?.home_operator_code?.startsWith('460') ? 'CN' : '')
+  return formatPhoneNumber(raw, region, true)
+}
+
+export function lineDisplayCarrier(line?: DisplayLine): string {
+  if (!line) return ''
+  const home = carrierName(line.home_operator_name, line.home_operator_code)
+  // The visited network changes when a SIM roams. Use a known home carrier
+  // to identify the card and reserve serving-network details for diagnostics.
+  return home || (isRoamingNetwork(line) ? '' : carrierName(
+    line.operator, line.serving_operator_name, line.serving_operator_code
+  ))
+}
+
+export function lineDisplayAlias(line: DisplayLine): string {
+  const alias = line.line_label?.trim() || ''
+  if (!alias) return ''
+  const lower = alias.toLocaleLowerCase()
+  return [line.model, line.device_name, lineDisplayNumber(line), lineDisplayCarrier(line)]
+    .some(value => value?.trim().toLocaleLowerCase() === lower) ? '' : alias
+}
+
+export function lineDisplayName(line: DisplayLine): string {
+  const carrier = lineDisplayCarrier(line)
+  const number = lineDisplayNumber(line)
+  if (number) return [carrier, number].filter(Boolean).join(' ')
+
+  const identifier = line.id.trim()
+  const fallback = identifier
+    ? translate('runtime.lineSuffix', { suffix: identifier.slice(-4) })
+    : translate('runtime.unnamedLine')
+  return [carrier, fallback].filter(Boolean).join(' · ')
+}
+
+export function lineDisplayLabel(line: DisplayLine): string {
+  return [lineDisplayName(line), lineDisplayAlias(line)].filter(Boolean).join(' · ')
+}
 
 export function normalizedPhoneIdentity(value: string | undefined): string {
   const source = value?.trim() || ''
@@ -32,19 +89,9 @@ export function lineTagLine(
 
 export function lineTagFallback(
   line: LineSummary | undefined,
-  lines: LineSummary[],
-  defaultLineID: string,
   lineID?: string
 ): string {
-  if (line) {
-    const moduleName = line.device_name.trim() || line.model?.trim()
-    if (moduleName) return moduleName
-    if (line.id === defaultLineID) {
-      return translate('lines.primaryLine')
-    }
-    const index = lines.findIndex(candidate => candidate === line)
-    return translate('device.lineNumber', { number: index >= 0 ? index + 1 : 1 })
-  }
+  if (line) return lineDisplayLabel(line)
   const identifier = lineID?.trim()
   return identifier
     ? translate('runtime.lineSuffix', { suffix: identifier.slice(-4) })

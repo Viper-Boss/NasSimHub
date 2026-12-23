@@ -11,7 +11,8 @@ import {
 import { useI18n } from 'vue-i18n'
 import { CardSim, ChevronDown, ListFilter, Star } from '@lucide/vue'
 import type { CommunicationCapabilityName, LineSummary } from '../api/types'
-import { lineKey, lineLabel, lineSupports } from '../state/workspace'
+import { lineKey, lineSupports } from '../state/workspace'
+import { lineDisplayAlias, lineDisplayName, lineDisplayNumber } from '../utils/lineIdentity'
 import { lineTone } from '../utils/lineTone'
 import LineIdentity from './LineIdentity.vue'
 import { lineTrustReminder } from '../i18n/lineTrustCopy'
@@ -137,12 +138,9 @@ const identityVariant = computed<'control' | 'compact' | 'filter'>(() =>
 )
 
 function lineDetails(line: LineSummary, value: string): string {
-  const name = lineLabel(line)
   const details = [
-    // The number the SIM or the gateway's settings report, or the words
-    // "unknown number". Never anything worked out from an ICCID, IMSI or IMEI.
-    line.phone_number.trim() || t('calls.unknownNumber'),
-    line.operator && line.operator !== name ? line.operator : ''
+    lineDisplayAlias(line),
+    lineDisplayNumber(line) ? '' : t('calls.unknownNumber')
   ].filter(Boolean)
   if (
     props.capability &&
@@ -153,7 +151,7 @@ function lineDetails(line: LineSummary, value: string): string {
   if (disabledValueSet.value.has(value) && props.disabledValueLabel) {
     details.push(props.disabledValueLabel)
   }
-  return details.join(' · ') || t('lines.cellularLine')
+  return details.join(' · ')
 }
 
 const options = computed<SelectorOption[]>(() => {
@@ -174,7 +172,7 @@ const options = computed<SelectorOption[]>(() => {
     if (!value) continue
     result.push({
       value,
-      name: lineLabel(line),
+      name: lineDisplayName(line),
       details: lineDetails(line, value),
       status: statusValueSet.value.has(value) ? props.statusValueLabel : '',
       line,
@@ -189,7 +187,7 @@ const options = computed<SelectorOption[]>(() => {
     if (value && !result.some(option => option.value === value)) {
       result.push({
         value,
-        name: lineLabel(offline),
+        name: lineDisplayName(offline),
         details: t('lines.deviceOffline'),
         status: '',
         line: offline,
@@ -209,7 +207,7 @@ const displayName = computed(
 )
 const displayDetails = computed(
   () =>
-    selectedOption.value?.details ||
+    selectedOption.value?.details ??
     (options.value.some(option => !option.disabled)
       ? t('lines.chooseLine')
       : resolvedUnavailableLabel.value)
@@ -375,6 +373,7 @@ onBeforeUnmount(() => {
       type="button"
       :disabled="disabled"
       :aria-label="`${resolvedLabel}: ${displayName}`"
+      :title="displayName"
       aria-haspopup="listbox"
       :aria-expanded="open"
       :aria-controls="listboxID"
@@ -438,7 +437,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="line-selector__option-copy">
             <strong>{{ option.name }}</strong>
-            <small>
+            <small v-if="option.details || option.status">
               <span>{{ option.details }}</span>
               <em v-if="option.status">{{ option.status }}</em>
             </small>
@@ -595,7 +594,7 @@ onBeforeUnmount(() => {
 }
 
 .line-selector.is-compact {
-  width: clamp(128px, 17vw, 252px);
+  width: clamp(178px, 18vw, 260px);
   flex: 0 0 auto;
   gap: 0;
 }
@@ -686,7 +685,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 560px) {
   .line-selector.is-compact {
-    width: 112px;
+    width: clamp(136px, 40vw, 176px);
   }
 }
 

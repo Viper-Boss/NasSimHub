@@ -17,7 +17,6 @@ import {
   type NetworkCounterSample,
   type NetworkRate
 } from '../utils/networkRate'
-import LineTag from './LineTag.vue'
 import TrafficUsage from './TrafficUsage.vue'
 import { trafficLineState } from './trafficLineState'
 
@@ -81,23 +80,13 @@ watch(
 
 onBeforeUnmount(clearRateIdleTimer)
 
-function primaryIdentity(): string {
-  return props.line.phone_number.trim() || props.fallback
-}
-
-function secondaryIdentity(): string {
-  const operator = props.line.operator.trim()
-  return operator && operator !== primaryIdentity() ? operator : ''
-}
 </script>
 
 <template>
   <article class="traffic-line-card">
     <header>
       <div class="traffic-line-card__identity">
-        <LineTag :line="line" :fallback="fallback" />
-        <strong>{{ primaryIdentity() }}</strong>
-        <small v-if="secondaryIdentity()">{{ secondaryIdentity() }}</small>
+        <strong>{{ fallback }}</strong>
       </div>
       <span
         class="traffic-line-card__state"

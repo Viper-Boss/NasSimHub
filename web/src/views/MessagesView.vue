@@ -427,12 +427,7 @@ function activeLineForThread(thread?: MessageThread): LineSummary | undefined {
 
 function threadLineFallback(thread: MessageThread): string {
   const line = lineForThread(thread)
-  return lineTagFallback(
-    line,
-    lines.value,
-    defaultLineID.value,
-    thread.line_id
-  )
+  return lineTagFallback(line, thread.line_id)
 }
 
 function avatarForNumber(number: string): string {

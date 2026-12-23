@@ -20,7 +20,7 @@ import {
   displayModuleLines,
   lineKey
 } from '../../state/workspace'
-import { lineTagFallback } from '../../utils/lineIdentity'
+import { lineDisplayLabel } from '../../utils/lineIdentity'
 
 // Settings for the AirSIM iPhone app gateway (internal/airsimgw). The
 // gateway stands in for the Android phone the app pairs with: the
@@ -58,16 +58,10 @@ let poller: ReturnType<typeof setInterval> | undefined
 const lines = computed(() =>
   displayModuleLines(bootstrapResource.data?.lines || [], devicesResource.data)
 )
-const defaultLineID = computed(
-  () => bootstrapResource.data?.line_settings.default_line_id || ''
-)
 const lineOptions = computed(() =>
   lines.value.map((line) => ({
     value: lineKey(line),
-    label:
-      line.line_label?.trim() ||
-      lineTagFallback(line, lines.value, defaultLineID.value, lineKey(line)) ||
-      lineKey(line)
+    label: lineDisplayLabel(line)
   }))
 )
 const host = computed(() => window.location.hostname)
@@ -283,11 +277,12 @@ onBeforeUnmount(() => {
                   saving ||
                   (lineIDs.length >= 32 && !lineIDs.includes(option.value))
                 "
-              />{{ option.label
-              }}<small v-if="lineIDs.includes(option.value)">
-                · {{ lineIDs.indexOf(option.value) + 1 }}</small
-              ></label
-            >
+              />
+              <span>{{ option.label }}</span>
+              <small v-if="lineIDs.includes(option.value)" class="airsim-panel__position">
+                {{ lineIDs.indexOf(option.value) + 1 }}
+              </small>
+            </label>
           </fieldset>
         </div>
       </div>
@@ -413,9 +408,28 @@ onBeforeUnmount(() => {
 .airsim-panel__line {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0;
+  gap: 0.65rem;
+  min-height: 40px;
+  padding: 4px 0;
   overflow-wrap: anywhere;
+}
+.airsim-panel__line > input.ui-check {
+  flex: 0 0 18px;
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+}
+.airsim-panel__line > span {
+  flex: 1;
+  min-width: 0;
+}
+.airsim-panel__position {
+  padding: 2px 7px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
 }
 .airsim-panel {
   display: flex;

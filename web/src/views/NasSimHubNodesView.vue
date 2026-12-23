@@ -12,6 +12,8 @@ import { nodeSecurityCopy } from '../i18n/nodeSecurityCopy'
 import { fixtureMode } from '../api/client'
 import { rustSimHubPairing } from '../i18n/rustSimHubPairing'
 import { sessionState } from '../state/session'
+import { bootstrapResource } from '../state/workspace'
+import { lineDisplayLabel } from '../utils/lineIdentity'
 
 // The agent-update panel is opened for one device at a time and most visits
 // to this page never open it, so its code waits for the first click.
@@ -22,6 +24,7 @@ const NodeUpdatePanel = defineAsyncComponent(() => import('../components/NodeUpd
 // needs to recognise and manage the device.
 type NodeView = {
   node_id: string
+  line_endpoint_id?: string
   display_name: string
   platform: string
   model?: string
@@ -63,6 +66,15 @@ type NodeView = {
 	  process_count: number
 	  processes: { pid: number; name: string; rss_bytes: number }[]
 	}
+}
+
+function nodeDisplayLabel(node: NodeView): string {
+  const line = node.online && !node.revoked
+    ? bootstrapResource.data?.lines.find(item =>
+        !item.module_only && (item.id === node.line_endpoint_id || item.device_imei === node.node_id)
+      )
+    : undefined
+  return lineDisplayLabel(line || { id: node.node_id, operator: node.operator })
 }
 
 // Mirrors nassimhubnode.Candidate.
@@ -455,7 +467,7 @@ onBeforeUnmount(() => {
       <p class="node-inventory__notice" role="status">{{ securityCopy.updates.forbidden }}</p>
     </div>
     <div v-else class="node-inventory">
-    <RustSimHubTransport v-if="admin" />
+    <RustSimHubTransport v-if="admin" :lines="bootstrapResource.data?.lines" />
     <details class="legacy" :open="nodes.length > 0">
     <summary class="ui-disclosure-summary">{{ transportWords(String(locale)).legacy }} ({{ nodes.length }})</summary>
     <div class="node-inventory__heading">
@@ -574,7 +586,7 @@ onBeforeUnmount(() => {
     <div v-else class="node-inventory__list">
       <article v-for="node in nodes" :key="node.node_id" class="node-inventory__card">
         <div class="node-inventory__card-head">
-          <h2>{{ node.display_name || node.node_id }}</h2>
+          <h2>{{ nodeDisplayLabel(node) }}</h2>
           <span
             class="node-inventory__badge"
             :class="node.revoked ? 'is-warn' : node.online ? 'is-ok' : 'is-off'"

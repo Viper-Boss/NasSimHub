@@ -49,16 +49,16 @@ test('shared line tags use only stable line ids', () => {
 
   assert.equal(main, lines[0])
   assert.equal(secondary, lines[1])
-  assert.equal(lineTagFallback(main, lines, 'line-main', 'line-main'), 'Primary line')
+  assert.equal(lineTagFallback(main, 'line-main'), '+1 202 555 0101')
   assert.equal(
-    lineTagFallback(secondary, lines, 'line-main', 'line-secondary'),
-    'Line 2'
+    lineTagFallback(secondary, 'line-secondary'),
+    '+1 202 555 0102 · 工作'
   )
   assert.equal(
-    lineTagFallback(undefined, lines, 'line-main', 'removed-line-1937'),
+    lineTagFallback(undefined, 'removed-line-1937'),
     'Line 1937'
   )
-  assert.equal(lineTagFallback(undefined, lines, 'line-main'), 'Unknown line')
+  assert.equal(lineTagFallback(undefined), 'Unknown line')
   assert.deepEqual(lineTagLine(undefined, 'removed-line-1937'), {
     id: 'removed-line-1937',
     line_label: ''

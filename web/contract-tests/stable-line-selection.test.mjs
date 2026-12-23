@@ -321,13 +321,13 @@ test('rendered: a line with no number says "unknown number", never digits from i
   for (const tail of [ICCID_TAIL, IMSI_TAIL, IMEI_TAIL]) {
     assert.ok(!html.includes(tail), `an identifier ending ${tail} reached the selector`)
   }
-  // A number the SIM or the gateway's settings do report is shown as given.
+  // A number reported by the SIM or saved in settings is shown in international format.
   const numbered = await render(
     Selector,
-    { modelValue: 'line-host', lines: [{ ...live, phone_number: '+10000000000' }] },
+    { modelValue: 'line-host', lines: [{ ...live, phone_number: '+12025550101' }] },
     [i18n]
   )
-  assert.ok(textOf(numbered).includes('+10000000000'))
+  assert.ok(textOf(numbered).includes('+1 202 555 0101'))
   assert.ok(!textOf(numbered).includes(unknown))
 })
 
@@ -339,7 +339,8 @@ test('rendered: the selected offline line is named in the control as offline, no
     [i18n]
   )
   const text = textOf(html)
-  assert.ok(text.includes('fixture stick'), `the offline line is not named: ${text}`)
+  assert.ok(text.includes(i18n.global.t('runtime.lineSuffix', { suffix: 'ST01' })), `the offline line is not named: ${text}`)
+  assert.ok(!text.includes('fixture stick'))
   assert.ok(text.includes(i18n.global.t('lines.deviceOffline')))
   assert.ok(!text.includes(i18n.global.t('lines.selectLine')))
   // The control does not show the line that is up in its place.
@@ -382,9 +383,9 @@ test('no screen works a phone number out of an ICCID, IMSI or IMEI', async () =>
     }
   }
   // The top bar and the selector fall back to the words, not to an identifier.
-  assert.match(strip, /\{\{ facts\.formatted \|\| t\('calls\.unknownNumber'\) \}\}/)
-  assert.match(strip, /ownNumberFacts\(line\.value\?\.phone_number \|\| '', line\.value\?\.operator\)/)
-  assert.match(selector, /line\.phone_number\.trim\(\) \|\| t\('calls\.unknownNumber'\)/)
+  assert.match(strip, /\{\{ lineNumber \|\| t\('calls\.unknownNumber'\) \}\}/)
+  assert.match(strip, /lineDisplayNumber\(line\.value\)/)
+  assert.match(selector, /lineDisplayNumber\(line\) \? '' : t\('calls\.unknownNumber'\)/)
   // The selection itself is a line ID and holds no number or identifier.
   assert.doesNotMatch(code(selection), /iccid|imsi|imei/i)
 })

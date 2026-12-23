@@ -290,12 +290,7 @@ function lineForCall(call: CallRecord) {
 
 function callLineFallback(call: CallRecord): string {
   const line = lineForCall(call)
-  return lineTagFallback(
-    line,
-    lines.value,
-    defaultLineID.value,
-    call.line_id
-  )
+  return lineTagFallback(line, call.line_id)
 }
 
 function actionLineKey(call: CallRecord): string {

@@ -74,8 +74,7 @@ const hangupCall = (event: MouseEvent) => hangupSession(renderedCall(event))
 function queueLabel(id: string, index: number): string {
   const item = lineForKey(id)
   if (!item) return '#' + (index + 1)
-  const suffix = item.phone_number?.replace(/\D/g, '').slice(-4)
-  return lineLabel(item) + (suffix ? ' · ••' + suffix : '')
+  return lineLabel(item)
 }
 const dtmfDigits = computed(() => callState.dtmfDigits)
 const lineID = computed(() => pendingDial.value?.lineID || session.value?.line_id || '')

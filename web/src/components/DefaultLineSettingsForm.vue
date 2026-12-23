@@ -25,8 +25,7 @@ const lines = computed(() => bootstrapResource.data?.lines || [])
 const options = computed(() =>
   lines.value.map(line => ({
     value: lineKey(line),
-    label: lineLabel(line),
-    description: line.phone_number || ''
+    label: lineLabel(line)
   }))
 )
 const loading = computed(

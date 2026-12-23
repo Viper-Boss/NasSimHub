@@ -110,6 +110,7 @@ import LineTag from './LineTag.vue'
 import ModuleCard from './ModuleCard.vue'
 import SensitiveValue from './SensitiveValue.vue'
 import { maskIdentifier } from '../utils/privacy'
+import { lineDisplayAlias, lineDisplayCarrier, lineDisplayName } from '../utils/lineIdentity'
 import SelectControl from './SelectControl.vue'
 import SignalBars from './SignalBars.vue'
 import StatePanel from './StatePanel.vue'
@@ -311,6 +312,7 @@ const selectedModuleName = computed(() => {
     selectedLineID.value
   )
 })
+const selectedLineTitle = computed(() => selectedLine.value ? lineDisplayName(selectedLine.value) : selectedModuleName.value)
 const selectedStoredModuleName = computed(
   () => selectedDevice.value?.name.trim() || selectedLine.value?.device_name.trim() || ''
 )
@@ -328,13 +330,13 @@ watch(
 const currentSIMIdentity = computed(() => {
   const line = selectedLine.value
   if (!line) return ''
-  const label = lineLabel(line).trim()
+  const alias = lineDisplayAlias(line)
   const number = line.phone_number.trim()
   if (number) {
     const masked = maskIdentifier(number)
-    return label && !label.includes(number) ? [label, masked].join(' · ') : masked
+    return [lineDisplayCarrier(line), masked, alias].filter(Boolean).join(' · ')
   }
-  if (label) return label
+  if (alias) return alias
   const identifier = simStatus.value?.identifier.trim()
   return identifier ? t('device.iccidSuffix', { suffix: identifier.slice(-4) }) : ''
 })
@@ -1665,7 +1667,7 @@ const channelBandwidthLabel = computed(() => {
               </button>
             </form>
             <template v-else>
-              <strong>{{ selectedModuleName }}</strong>
+              <strong>{{ selectedLineTitle }}</strong>
               <button
                 v-if="sessionState.role === 'admin' && selectedLine?.device_imei"
                 class="module-name-edit-button"
@@ -1779,7 +1781,7 @@ const channelBandwidthLabel = computed(() => {
                       line_label: lineLabelDraft.trim(),
                       line_color: lineColorDraft
                     }"
-                    :fallback="selectedLineFallback"
+                    :fallback="lineLabel({ ...selectedLine, line_label: lineLabelDraft.trim() })"
                   />
                 </div>
               </div>
