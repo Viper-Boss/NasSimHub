@@ -34,17 +34,20 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Revision        int64                 `json:"revision"`
-		Address         string                `json:"address"`
-		Username        string                `json:"username"`
-		Password        string                `json:"password"`
-		Policy          *rustsimbt.Policy     `json:"policy"`
-		Action          string                `json:"action"`
-		ID              string                `json:"id"`
-		Code            string                `json:"code"`
-		Paths           rustsimbt.Paths       `json:"paths"`
-		ImportBluetooth bool                  `json:"import_bluetooth"`
-		VoiceCheck      *rustsimbt.VoiceCheck `json:"voice_check"`
+		Revision        int64                  `json:"revision"`
+		Address         string                 `json:"address"`
+		Username        string                 `json:"username"`
+		Password        string                 `json:"password"`
+		Policy          *rustsimbt.Policy      `json:"policy"`
+		Action          string                 `json:"action"`
+		ID              string                 `json:"id"`
+		Code            string                 `json:"code"`
+		Paths           rustsimbt.Paths        `json:"paths"`
+		ImportBluetooth bool                   `json:"import_bluetooth"`
+		VoiceCheck      *rustsimbt.VoiceCheck  `json:"voice_check"`
+		Manifest        string                 `json:"manifest"`
+		Board           string                 `json:"board"`
+		Target          rustsimbt.UpdateTarget `json:"target"`
 	}
 	if !decodeJSONBodyWithLimit(w, r, &in, 4096) {
 		return
@@ -52,6 +55,8 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "cached_update":
+		api.rustCachedUpdate(w, r, cachedUpdate{in.ID, in.Username, in.Password, in.Manifest, in.Board, in.Target})
 	case "restore_paths":
 		if !secureManagementRequest(r) {
 			writeError(w, 403, "rsh_https", "HTTPS required", "")

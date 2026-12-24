@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/airsimgw"
 	"github.com/human-agent65535/modemdeck/internal/applepush"
 	"github.com/human-agent65535/modemdeck/internal/auth"
+	"github.com/human-agent65535/modemdeck/internal/autoupdate"
 	"github.com/human-agent65535/modemdeck/internal/calllease"
 	"github.com/human-agent65535/modemdeck/internal/communication"
 	"github.com/human-agent65535/modemdeck/internal/diagnostics"
@@ -366,6 +368,7 @@ type API struct {
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
 	updateBusy                 sync.Mutex
+	updates                    atomic.Pointer[autoupdate.Manager]
 	rustSimHubUSB              *rustsimusb.Service
 	rustSIMLANLock             sync.Mutex
 	contactBackupMu            sync.Mutex
@@ -732,6 +735,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.homeSIMForwarderSimulate)
 	case "/api/v1/settings/hub/upgrade":
 		api.postOnly(response, request, api.nativeUpdate)
+	case "/api/v1/settings/hub/auto-update":
+		api.postOnly(response, request, api.autoUpdate)
 	case "/api/v1/settings/hub/fleet":
 		api.postOnly(response, request, api.fleetAdmin)
 	case "/api/v1/settings/hub/data":

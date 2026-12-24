@@ -103,6 +103,8 @@ import PopoverTransition from './PopoverTransition.vue'
 // module restart) and its own gauge CSS -- which is 0.9 KiB of the startup
 // budget, measured, for a panel most visits never open.
 const RuntimeStatusCard = defineAsyncComponent(() => import('./RuntimeStatusCard.vue'))
+// Loaded after the shell: it only draws something while an update is on its way.
+const UpdateButton = defineAsyncComponent(() => import('./UpdateButton.vue'))
 import { profileAvatarState } from '../state/profileAvatar'
 
 import type { NKNNetworkStatus } from '../api/client'
@@ -721,6 +723,7 @@ onBeforeUnmount(() => {
             class="shell-header__controls"
             :class="{ 'is-hidden-on-mobile': mobileDrilldownControlsHidden }"
           >
+            <UpdateButton v-if="sessionState.role === 'admin' && !fixtureMode" />
             <IncomingCallModeControl v-if="sessionState.role === 'admin'" />
             <button v-if="fleetWarning" type="button" class="icon-button fleet-warning" :aria-label="fleetWarning" :title="fleetWarning" @click="router.push('/devices/node-pairing')"><Activity :size="18"/></button>
             <AppearanceToggle />

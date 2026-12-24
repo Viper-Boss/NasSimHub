@@ -13,6 +13,14 @@ afterEach(()=>{
   localStorage.clear()
 })
 
+// The page also reads the local update status of its own gateway. That request
+// carries nothing but its action and never starts a check.
+function requests(){
+  const local=send.mock.calls.filter(call=>String(call[0]).endsWith('/auto-update'))
+  expect(local.every(call=>JSON.stringify(call[2])==='{"action":"status"}')).toBe(true)
+  return send.mock.calls.filter(call=>!local.includes(call))
+}
+
 async function openPage(inCall=false) {
   const diagnostics={signal:90,alerts:[],voice:'unknown',restarts:1,history:[
     {at:'2026-12-20T12:00:00Z',signal:90,uptime:1234},
@@ -28,11 +36,11 @@ async function openPage(inCall=false) {
 it('only checks after opt-in, with no downloads or device identifiers, and throttles revisits',async()=>{
   const page=await openPage()
   try{
-    expect(send).toHaveBeenCalledTimes(1)
+    expect(requests()).toHaveLength(1)
     expect(automaticCatalogEnabled()).toBe(false)
     await page.get('.auto-catalog').setValue(true)
     await flushPromises()
-    expect(send.mock.calls.at(-1)?.[2]).toEqual({action:'release_list'})
+    expect(requests().at(-1)?.[2]).toEqual({action:'release_list'})
     expect(page.text()).toContain('No eligible stable packages')
   }finally{page.unmount()}
   const returnVisit=await openPage()
@@ -70,7 +78,7 @@ it('requests audio only after a click, releases late streams after unmount and m
     await flushPromises()
     expect(capture).toHaveBeenCalledWith({audio:true,video:false})
     expect(page.get('.fleet-inspect').attributes('disabled')).toBeDefined()
-    expect(send.mock.calls.every(call=>call[2].action==='list')).toBe(true)
+    expect(requests().every(call=>call[2].action==='list')).toBe(true)
   }finally{page.unmount()}
   const track={readyState:'live',enabled:true,muted:false,stop:vi.fn()}
   finish({getAudioTracks:()=>[track],getTracks:()=>[track]})

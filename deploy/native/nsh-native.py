@@ -23,6 +23,7 @@ BINS = ('modemdeck', 'modemdeck-agent', 'modemdeck-call-watchdog')
 TAG = re.compile(r'v(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})(?:-(beta|rc)\.([1-9][0-9]{0,5}))?')
 ARCH = {'aarch64':'arm64','x86_64':'amd64'}.get(platform.machine())
 MIB = 1 << 20
+# The web service checks for this marker: NASSIMHUB_CACHED_BUNDLE_V1
 
 def require(condition):
     if not condition:
@@ -62,6 +63,32 @@ def download(tag, bundle):
                 total+=len(block)
                 require(total<=limit)
                 output.write(block)
+
+def cached(tag, bundle):
+    """Copy a bundle the web service already downloaded.
+
+    The cache belongs to that service, so only this root-owned copy is verified
+    and installed. Any problem falls back to a fresh download.
+    """
+    version(tag)
+    require(ARCH)
+    src=DATA/'homesim/updates/hub'/tag/f'nassimhub-linux-{ARCH}.tgz'
+    try:
+        for suffix,limit in [('.sig',512),('',96*MIB)]:
+            fd=os.open(str(src)+suffix,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as source,open(str(bundle)+suffix,'xb') as output:
+                require(stat.S_ISREG(os.fstat(fd).st_mode))
+                total=0
+                while block:=source.read(256*1024):
+                    total+=len(block)
+                    require(total<=limit)
+                    output.write(block)
+        verify(bundle,KEY)
+        return True
+    except (OSError,ValueError,subprocess.SubprocessError):
+        for suffix in ('.sig',''):
+            Path(str(bundle)+suffix).unlink(missing_ok=True)
+        return False
 
 def verify(bundle,key):
     require(key.is_file() and not key.is_symlink() and key.stat().st_uid==os.geteuid() and not key.stat().st_mode&0o022)
@@ -165,8 +192,9 @@ def install(tag):
     with tempfile.TemporaryDirectory(prefix='.native-',dir=ROOT/'releases') as directory:
         temp=Path(directory)
         archive=temp/'update.tgz'
-        download(tag,archive)
-        verify(archive,KEY)
+        if not cached(tag,archive):
+            download(tag,archive)
+            verify(archive,KEY)
         built=temp/'release'
         built.mkdir()
         unpack(archive,built,tag,ARCH)

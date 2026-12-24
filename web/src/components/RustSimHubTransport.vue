@@ -8,6 +8,9 @@ import { issues } from '../i18n/fleetHealth'
 import { ApiError, type LineSummary } from '../api/types'
 import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '../api/client'
 import { useI18n } from 'vue-i18n'
+import { updateWord } from '../i18n/autoUpdate'
+import { isWorking, progressOf, refreshUpdates, stickItems, useAutoUpdate } from '../state/autoUpdate'
+import UpdateRing from './UpdateRing.vue'
 import { requestConfirmation } from '../state/confirmation'
 import { transportWords } from '../i18n/rustSimHubTransport'
 import { upgradeHealthy, watchStickUpgrade } from '../state/stickUpgradeHealth'
@@ -161,17 +164,30 @@ function chooseFile(e:Event){
   catalogStatus.value=''
   file.value=(e.target as HTMLInputElement).files?.[0]
 }
-async function upgrade(){
+useAutoUpdate()
+const installedVersion=(d:Device)=>d.resources?.firmware_epoch || d.resources?.build_epoch || 0
+const readyEpoch=computed(()=>Math.max(0,...stickItems.value.filter(i=>i.phase==='ready').map(i=>i.epoch??0)))
+const outdated=computed(()=>eligible.value.filter(d=>installedVersion(d)>0 && installedVersion(d)<readyEpoch.value))
+type Preview={epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string;board?:string}
+// Without a chosen file, every stick gets the package the NAS already holds.
+async function upgrade(cached=false){
   const pkg=file.value
-  if(!pkg || stale.value || busy.value || upgrading.value || fixtureMode || catalogBusy.value) return
-  const targets=eligible.value.filter(d=>selected.value.includes(d.id))
-  if(!targets.length || targets.length!==selected.value.length){
-    error.value=words.value.changedTarget
-    return
-  }
-  if(!/\.rshapp$/i.test(pkg.name) || pkg.size<76 || pkg.size>24*1024*1024+8192+76){
-    error.value=words.value.badPackage
-    return
+  if(stale.value || busy.value || upgrading.value || fixtureMode || catalogBusy.value) return
+  const targets=cached?[...outdated.value]:eligible.value.filter(d=>selected.value.includes(d.id))
+  if(cached){
+    if(!targets.length || !await requestConfirmation({title:updateWord(locale.value,'updateAll')+' · '+readyEpoch.value,
+      message:updateWord(locale.value,'sticksConfirm')+' '+targets.map(d=>networkIP(d)).join(' · ')}))return
+    if(disposed || stale.value || busy.value || upgrading.value || catalogBusy.value)return
+  }else{
+    if(!pkg)return
+    if(!targets.length || targets.length!==selected.value.length){
+      error.value=words.value.changedTarget
+      return
+    }
+    if(!/\.rshapp$/i.test(pkg.name) || pkg.size<76 || pkg.size>24*1024*1024+8192+76){
+      error.value=words.value.badPackage
+      return
+    }
   }
   upgrading.value=true
   stopAfter.value=false
@@ -179,7 +195,7 @@ async function upgrade(){
   notes.value={}
   const auth={username:ownerName.value.normalize('NFC'),password:ownerPass.value.normalize('NFC')}
   ownerPass.value=''
-  const version=(d:Device)=>d.resources.firmware_epoch || d.resources.build_epoch
+  const version=installedVersion
   const route=(d:Device)=>d.transport==='usb' && d.paths.usb ? d.paths.usb : d.paths.wifi || d.paths.usb
   let current='',failure=words.value.changedTarget
   try {
@@ -190,7 +206,7 @@ async function upgrade(){
       const expected=route(target)
       const installed=version(target)
       const approved={address:expected?.address,certificate:expected?.certificate,line_epoch:target.line_epoch,installed}
-      const post=async(manifest='')=>{
+      const post=async(manifest='',board='')=>{
         const live=devices.value.find(d=>d.id===id)
         failure=words.value.changedTarget
         if(stale.value||!live?.online||live.in_call||!expected||route(live)?.certificate!==expected.certificate||
@@ -200,21 +216,27 @@ async function upgrade(){
           failure=words.value.healthFailed
           throw Error()
         }
+        failure=manifest?words.value.unknownUpdate:words.value.failedUpdate
+        if(cached)return await writeJSON(endpoint,'POST',{action:'cached_update',id,...auth,manifest,board,target:approved},200,undefined,60000) as Preview
         const body=new FormData()
         body.append('metadata',JSON.stringify({id,...auth,manifest,target:approved}))
-        body.append('package',pkg)
-        failure=manifest?words.value.unknownUpdate:words.value.failedUpdate
-        return await submitStickPackage(body) as {epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string}
+        body.append('package',pkg!)
+        return await submitStickPackage(body) as Preview
       }
       notes.value[id]=words.value.progress+' · '+(index+1)+' / '+targets.length
-      const preview=await post()
+      let preview:Preview
+      try{preview=await post()}catch(e){
+        if(!cached || !(e instanceof ApiError) || e.code!=='rsh_current')throw e
+        notes.value[id]=updateWord(locale.value,'skipped')
+        continue
+      }
       if(preview.state!=='preview'||preview.verified!==true||!Number.isSafeInteger(preview.epoch)||
         preview.epoch<=installed||!/^[a-f0-9]{64}$/i.test(preview.manifest_sha256)) throw Error()
-      if(disposed || stopAfter.value || !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+installed+' → '+preview.epoch}) || disposed || stopAfter.value){
+      if(disposed || stopAfter.value || !cached && !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+installed+' → '+preview.epoch}) || disposed || stopAfter.value){
         notes.value[id]=words.value.cancel
         break
       }
-      const receipt=await post(preview.manifest_sha256)
+      const receipt=await post(preview.manifest_sha256,preview.board)
       if(receipt.state!=='received' || receipt.epoch!==preview.epoch || receipt.manifest_sha256!==preview.manifest_sha256 || !receipt.request_id) throw Error()
       notes.value[id]=words.value.queued
       const lastSeen=devices.value.find(d=>d.id===id)?.last_seen
@@ -252,6 +274,7 @@ async function upgrade(){
   } finally {
     auth.password=''
     upgrading.value=false
+    if(cached)void refreshUpdates()
   }
 }
 const address = ref('')
@@ -463,6 +486,20 @@ onUnmounted(() => {
       <div class="rsh-row"><button type="submit" :disabled="busy || upgrading || fixtureMode">{{ editing ? words.save : words.pair }}</button><button v-if="editing" type="button" @click="editing = ''">{{ words.cancel }}</button><small>{{ words.order }}</small></div>
     </form>
     </details>
+    <form v-if="stickItems.length" class="lan-update" autocomplete="off" @submit.prevent="upgrade(true)">
+      <div class="rsh-row">
+        <h3><UpdateRing :size="30" :progress="progressOf(stickItems)" :active="upgrading||isWorking(stickItems)" :ready="!!readyEpoch&&!upgrading"/>{{updateWord(locale,'stick')}} {{stickItems[0]?.epoch}}</h3>
+        <small role="status">{{isWorking(stickItems)?updateWord(locale,'downloading')+' '+Math.floor(progressOf(stickItems)*100)+'%':readyEpoch?outdated.length+' '+updateWord(locale,'sticks'):updateWord(locale,'available')}}</small>
+      </div>
+      <p>{{updateWord(locale,'sticksHint')}} {{updateWord(locale,'busySticks')}}</p>
+      <div v-if="readyEpoch" class="rsh-row update-login">
+        <input v-model.trim="ownerName" required autocomplete="off" maxlength="32" :disabled="upgrading" :aria-label="words.username" :placeholder="words.username"/>
+        <input v-model="ownerPass" type="password" required minlength="8" maxlength="64" autocomplete="new-password" :disabled="upgrading" :aria-label="words.password" :placeholder="words.password"/>
+        <button v-if="upgrading" type="button" :disabled="stopAfter" @click="stopAfter=true">{{words.cancelBatch}}</button>
+        <button v-else class="primary" type="submit" :disabled="busy||catalogBusy||stale||!outdated.length">{{updateWord(locale,'updateAll')}}</button>
+      </div>
+      <p v-for="(note,id) in notes" :key="id" role="status">{{id}} · {{note}}</p>
+    </form>
     <details v-if="devices.length || upgrading || Object.keys(notes).length">
       <summary class="ui-disclosure-summary">{{ words.upgrade }}<span v-if="catalog.length"> · {{catalog.length}} {{words.catalogPackages}}</span></summary>
       <label class="rsh-check"><input class="ui-switch auto-catalog" type="checkbox" :checked="autoCatalog" :disabled="fixtureMode||busy||catalogBusy||upgrading" @change="setAutoCheck"/>{{words.autoCatalog}}</label>
@@ -479,7 +516,7 @@ onUnmounted(() => {
       <p v-if="file">{{words.selectedPackage}} · {{file.name}} · {{mib(file.size)}}</p>
       <p>{{fleetWord(locale,'eachDeviceVerifiesTheSignature')}}</p>
       <button type="button" :disabled="upgrading" @click="selected=eligible.filter(d=>visible.includes(d)).map(d=>d.id)">{{fleetWord(locale,'selectVisibleIdleDevices')}} · {{selected.length}}</button>
-      <form autocomplete="off" @submit.prevent="upgrade">
+      <form autocomplete="off" @submit.prevent="upgrade()">
         <button v-if="selected.length && !upgrading" type="button" @click="selected=[]">{{words.clearSelection}}</button>
         <div class="found">
           <label v-for="d in eligible" :key="d.id" class="rsh-check">
@@ -585,6 +622,9 @@ onUnmounted(() => {
 .rsh-transport :is(summary,a){cursor:pointer;color:var(--accent);margin:12px 10px 12px 0}
 .rsh-transport details{margin:18px 0;border-block:1px solid var(--border)}
 .rsh-transport .service{margin-top:22px;font-size:15px}
+.lan-update{margin:18px 0;padding:14px 16px;border:1px solid var(--accent-border,var(--border));border-radius:14px;background:var(--accent-soft)}
+.lan-update p,.lan-update .rsh-row{margin:6px 0}
+.update-login input{flex:1 1 170px;min-width:0;padding:10px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px}
 .found,.stats{display:flex;flex-wrap:wrap;gap:10px;padding:0;list-style:none;margin:14px 0}
 .stats span{flex:1 1 105px;color:var(--muted);font-size:13px}.stats b{display:block;font-size:17px;color:var(--text)}
 .options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 18px}
