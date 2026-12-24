@@ -316,7 +316,8 @@ func (s *session) extended(id byte, body []byte) (bool, error) {
 	}
 	kind, a := field[int64](value, "msg_type")
 	part, b := field[int64](value, "piece")
-	if !a || !b || part < 0 || part*blockSize >= maxInfo {
+	// Compared without multiplying: a huge number would wrap around the limit.
+	if !a || !b || part < 0 || part >= maxInfo/blockSize {
 		return false, errPeer
 	}
 	info := s.torrent.metadata()

@@ -291,3 +291,13 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestMetadataPieceNumberCannotWrapAroundItsLimit(t *testing.T) {
+	s := &session{torrent: &torrent{}, infoSize: 2 * blockSize}
+	for _, part := range []int64{-1, maxInfo / blockSize, 1 << 50, 1<<50 + 1, 1<<63 - 1} {
+		body := append(Encode(dict{"msg_type": int64(1), "piece": part}), "data"...)
+		if _, err := s.extended(metadataID, body); err == nil || len(s.infoPart) != 0 {
+			t.Fatalf("piece %d was accepted", part)
+		}
+	}
+}

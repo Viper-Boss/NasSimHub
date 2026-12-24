@@ -10,6 +10,7 @@ package btlite
 
 import (
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 )
@@ -165,7 +166,7 @@ func (d *decoder) number(end byte) (int64, error) {
 
 func (d *decoder) text() (string, error) {
 	n, err := d.number(':')
-	if err != nil || n < 0 || n > int64(len(d.data)-d.at) {
+	if err != nil || n < 0 || n > math.MaxInt32 || n > int64(len(d.data)-d.at) {
 		return "", errBencode
 	}
 	start := d.at
