@@ -108,7 +108,7 @@ watch(() => status.value?.checked, (_, previous) => { if (previous) void refresh
     <p v-if="failed" class="hub-warn" role="alert">{{word('readFailed')}}</p>
     <p v-else-if="!loading && !devices.length">{{word('noList')}}</p>
     <details v-for="log in logs" :key="log.kinds[0]" class="hub-tip">
-      <summary><FileText :size="15"/> {{word('notes')}} · {{log.title}}
+      <summary class="ui-disclosure-summary"><FileText :size="15"/> {{word('notes')}} · {{log.title}}
         <small v-if="log.kinds[0]!=='hub'">{{log.kinds.join(' / ')}}</small>
       </summary>
       <p dir="auto">{{log.notes}}</p>
