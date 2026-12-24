@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -154,7 +155,7 @@ onBeforeUnmount(clearRateIdleTimer)
     <TrafficAlerts v-if="scope" :scope="scope" :id="line.id.trim()" :month="month"
       :rate="bootEpoch ? rate : undefined" :stale="stale" />
     <small v-else-if="userId" class="traffic-line-card__state">
-      {{ locale.startsWith('zh') ? '卡身份未确认，无法设置提醒。' : 'SIM identity unavailable. Alerts disabled.' }}
+      {{ usageWord(locale, 'noCard') }}
     </small>
   </article>
 </template>

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ChevronRight } from '@lucide/vue'
+import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
 import type { NetworkUsage } from '../api/types'
 import type { NetworkRate } from '../utils/networkRate'
@@ -7,7 +9,6 @@ import { defaults, preferenceKey, readLimits, trafficWarnings, validLimits, type
 
 const props = defineProps<{ scope: string; id: string; month?: NetworkUsage; rate?: NetworkRate; stale?: boolean }>()
 const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 const key = ref('')
 const settings = ref(defaults())
 const draft = ref(defaults())
@@ -62,35 +63,35 @@ function apply(next: Limits) {
 <template>
   <section class="alerts">
     <label class="toggle">
-      {{ zh ? '本卡流量提醒' : 'SIM usage alerts' }}
+      {{ usageWord(locale, 'alerts') }}
       <input class="ui-switch" type="checkbox" :disabled="busy" :checked="settings.enabled"
         @change="apply({ ...settings, enabled: !settings.enabled })">
     </label>
-    <small v-if="temporary">{{ zh ? '无法保存，仅本次查看有效。' : 'Storage unavailable. Changes apply to this view only.' }}</small>
+    <small v-if="temporary">{{ usageWord(locale, 'storage') }}</small>
     <template v-if="settings.enabled">
-      <p v-if="summary.month" role="alert">{{ zh ? '本月收发已达' : 'Monthly usage reached' }} {{ settings.monthMiB }} MiB</p>
+      <p v-if="summary.month" role="alert">{{ usageWord(locale, 'monthly') }} {{ settings.monthMiB }} MiB</p>
       <p v-if="lastPeak && !stale" role="alert">
-        {{ lastPeak }} · {{ zh ? '收发速率达到' : 'Traffic reached' }} {{ settings.peakMbps }} Mbps
-        <button v-if="!summary.peak" type="button" @click="lastPeak = ''">{{ zh ? '知道了' : 'Dismiss' }}</button>
+        {{ lastPeak }} · {{ usageWord(locale, 'reached') }} {{ settings.peakMbps }} Mbps
+        <button v-if="!summary.peak" type="button" @click="lastPeak = ''">{{ usageWord(locale, 'dismiss') }}</button>
       </p>
-      <small v-if="stale">{{ zh ? '采样过期，暂停判断。' : 'Stale data. Alerts paused.' }}</small>
-      <small v-else-if="summary.month === null && summary.peak === null">{{ zh ? '等待流量和速率采样。' : 'Waiting for usage and rate samples.' }}</small>
-      <small v-else-if="summary.month === null">{{ zh ? '尚无本月流量读数。' : 'Monthly usage unavailable.' }}</small>
-      <small v-else-if="summary.peak === null">{{ zh ? '等待连续的速率采样。' : 'Waiting for consecutive rate samples.' }}</small>
+      <small v-if="stale">{{ usageWord(locale, 'stale') }}</small>
+      <small v-else-if="summary.month === null && summary.peak === null">{{ usageWord(locale, 'waiting') }}</small>
+      <small v-else-if="summary.month === null">{{ usageWord(locale, 'usageMissing') }}</small>
+      <small v-else-if="summary.peak === null">{{ usageWord(locale, 'speedMissing') }}</small>
       <details>
-        <summary>{{ zh ? '提醒阈值' : 'Thresholds' }} · {{ settings.monthMiB || '—' }} MiB / {{ settings.peakMbps || '—' }} Mbps</summary>
+        <summary class="ui-disclosure-summary"><ChevronRight class="ui-disclosure-summary__chevron" :size="15" aria-hidden="true" />{{ usageWord(locale, 'thresholds') }} · {{ settings.monthMiB || '—' }} MiB / {{ settings.peakMbps || '—' }} Mbps</summary>
         <form @submit.prevent="apply(draft)">
-          <label>{{ zh ? '本月总量' : 'Monthly total' }} (MiB)
+          <label>{{ usageWord(locale, 'usage') }} (MiB)
             <input type="number" v-model.number="draft.monthMiB" min="0" max="10000000" step="1" required>
           </label>
-          <label>{{ zh ? '突增速率' : 'Peak rate' }} (Mbps)
+          <label>{{ usageWord(locale, 'speed') }} (Mbps)
             <input type="number" v-model.number="draft.peakMbps" min="0" max="10000000" step="1" required>
           </label>
-          <small>{{ zh ? '填 0 关闭单项，至少保留一项。' : 'Use 0 to disable one threshold. Keep at least one active.' }}</small>
-          <button type="submit" class="secondary-button" :disabled="!validLimits(draft) || busy">{{ zh ? '应用' : 'Apply' }}</button>
+          <small>{{ usageWord(locale, 'hint') }}</small>
+          <button type="submit" class="secondary-button" :disabled="!validLimits(draft) || busy">{{ usageWord(locale, 'apply') }}</button>
         </form>
       </details>
-      <small>{{ zh ? '按 NAS 上报的收发合计，仅在本页提醒。' : 'Uses combined traffic reported by the NAS. Alerts appear only here.' }}</small>
+      <small>{{ usageWord(locale, 'where') }}</small>
     </template>
   </section>
 </template>

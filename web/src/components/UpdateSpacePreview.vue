@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronRight } from '@lucide/vue'
+import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
 import { formatSpace, type stickSpace } from './updateSpace'
 
@@ -10,41 +12,40 @@ const props = defineProps<{
   candidate: boolean
 }>()
 const { locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
-const unknown = computed(() => zh.value ? '未知' : 'Unknown')
+const unknown = computed(() => usageWord(locale.value, 'unknown'))
 const display = (bytes: number | null) => formatSpace(bytes, unknown.value)
 const low = computed(() => props.space.low)
 </script>
 
 <template>
   <details class="space" :class="{low}">
-    <summary>
-      {{ zh ? '升级空间预览' : 'Storage preview' }} ·
-      {{ hub ? (zh ? '数据卷可用' : 'Data volume free') : (zh ? '应用区可用' : 'App space free') }}
+    <summary class="ui-disclosure-summary"><ChevronRight class="ui-disclosure-summary__chevron" :size="15" aria-hidden="true" />
+      {{ usageWord(locale, 'title') }} ·
+      {{ hub ? (usageWord(locale, 'dataFree')) : (usageWord(locale, 'appFree')) }}
       <strong>{{ display(space.free) }}</strong>
-      <span v-if="low" role="status">{{ zh ? '空间紧张' : 'Low space' }}</span>
+      <span v-if="low" role="status">{{ usageWord(locale, 'low') }}</span>
     </summary>
     <dl>
       <div v-if="candidate">
-        <dt>{{ zh ? '安装包大小' : 'Package size' }}</dt>
+        <dt>{{ usageWord(locale, 'size') }}</dt>
         <dd>{{ display(space.size) }}</dd>
       </div>
       <div v-if="!hub && candidate">
-        <dt>{{ zh ? '扣除一份包后' : 'After one package' }}</dt>
+        <dt>{{ usageWord(locale, 'after') }}</dt>
         <dd>{{ display(space.margin) }}</dd>
       </div>
       <div>
-        <dt>{{ zh ? '需保留当前版本' : 'Keep for fallback' }}</dt>
+        <dt>{{ usageWord(locale, 'keep') }}</dt>
         <dd>{{ installed && installed !== '—' ? installed : unknown }}</dd>
       </div>
       <div>
-        <dt>{{ zh ? '可回收空间' : 'Reclaimable' }}</dt>
+        <dt>{{ usageWord(locale, 'reclaim') }}</dt>
         <dd>{{ unknown }}</dd>
       </div>
     </dl>
-    <p v-if="hub">{{ zh ? '备份卷需超过 528 MiB，另需留出备份和解压空间。数据卷、备份卷和安装目录可能分开。' : 'Backups need over 528 MiB plus variable backup space. Data, backups and installation may use different volumes. Extraction size is unknown.' }}</p>
-    <p v-else>{{ zh ? '仅按包大小估算，不含临时文件。应用区余量在 32 MiB 及以下时会告警。' : 'The estimate excludes temporary files. The app partition warns at 32 MiB or less.' }}</p>
-    <p>{{ zh ? '未上报回退副本清单。请保留回退版本，预览不会清理文件。' : 'Rollback inventory is unavailable. Keep existing rollback copies. Preview deletes nothing.' }}</p>
+    <p v-if="hub">{{ usageWord(locale, 'hubNote') }}</p>
+    <p v-else>{{ usageWord(locale, 'appNote') }}</p>
+    <p>{{ usageWord(locale, 'retained') }}</p>
   </details>
 </template>
 
