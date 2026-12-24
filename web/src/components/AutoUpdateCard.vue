@@ -7,6 +7,8 @@ import { updateWord } from '../i18n/autoUpdate'
 import { requestConfirmation } from '../state/confirmation'
 import { autoUpdateState, checkUpdates, installHub, saveUpdateSettings, useAutoUpdate, type UpdateItem, type UpdateSettings } from '../state/autoUpdate'
 import UpdateRing from './UpdateRing.vue'
+import FleetVersions from './FleetVersions.vue'
+const fleet = ref<InstanceType<typeof FleetVersions>>()
 
 useAutoUpdate()
 const { locale } = useI18n()
@@ -17,13 +19,16 @@ const status = computed(() => autoUpdateState.status)
 const size = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MB'
 const working = (item: UpdateItem) => item.phase === 'downloading' || item.phase === 'verifying' || item.kind === 'hub' && autoUpdateState.installing
 const summary = computed(() => !status.value ? word('unknown') : status.value.checking ? word('checking')
-  : status.value.failed ? word('unreachable') : status.value.checked.startsWith('0001') ? word('unknown') : word('current'))
+  : status.value.failed ? word('unreachable') : status.value.checked.startsWith('0001') ? word('unknown') : word('checkDone'))
 
 function describe(item: UpdateItem) {
   if (item.kind === 'hub' && autoUpdateState.installing) return word('installing')
   if (item.phase === 'error') return word(item.error === 'signature' ? 'signature' : 'failed')
   if (item.phase === 'downloading') return `${word('downloading')} · ${size(item.done)} / ${size(item.total)} · ${word(item.via === 'bt' ? 'viaBt' : 'viaGithub')}`
   return word(item.phase === 'idle' ? 'available' : item.phase)
+}
+async function checkAll() {
+  await Promise.all([checkUpdates(), fleet.value?.refresh()])
 }
 async function guard(work: () => Promise<unknown>, message: 'saveFailed' | 'installFailed' | 'unreachable') {
   error.value = ''
@@ -44,13 +49,16 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
   <section class="hub-card auto-update">
     <div class="hub-row hub-between">
       <h3>{{ word('title') }}</h3>
-      <button type="button" class="hub-btn" :disabled="fixtureMode || saving || status?.checking" @click="guard(() => checkUpdates(), 'unreachable')">{{ word('check') }}</button>
+      <button type="button" class="hub-btn" :disabled="fixtureMode || saving || status?.checking || autoUpdateState.installing" @click="guard(checkAll, 'unreachable')">{{ word('check') }}</button>
     </div>
+    <p v-if="status?.checking || status?.failed || !status?.items.length" role="status" :class="{'hub-warn':status?.failed}">{{ summary }}</p>
+    <FleetVersions ref="fleet" />
     <ul v-if="status?.items.length">
       <li v-for="item in status.items" :key="item.kind">
         <UpdateRing :size="38" :progress="item.total ? item.done / item.total : 0" :active="working(item)" :ready="item.phase === 'ready' && !working(item)" />
         <div>
           <strong>{{ word(item.kind === 'hub' ? 'hub' : 'stick') }} {{ item.kind === 'hub' ? hubVersion(item.tag) : stickVersion(item.epoch) + ' · ' + item.kind }}</strong>
+          <progress v-if="item.phase==='downloading'" :aria-label="word('downloading')" :value="item.total>0?item.done:undefined" :max="item.total>0?item.total:1"/>
           <small role="status">{{ describe(item) }}<template v-if="item.targets"> · {{ item.targets }} {{ word('sticks') }}</template></small>
         </div>
         <button v-if="item.phase === 'available' || item.phase === 'error'" type="button" class="hub-btn" :disabled="saving" @click="guard(() => checkUpdates(true), 'unreachable')">{{ word('download') }}</button>
@@ -58,7 +66,6 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
         <RouterLink v-else-if="item.phase === 'ready'" class="hub-btn hub-cta" to="/devices/node-pairing">{{ word('select') }}</RouterLink>
       </li>
     </ul>
-    <p v-else role="status">{{ summary }}</p>
     <p v-if="autoUpdateState.result" role="status" :class="{'hub-warn':autoUpdateState.result!=='installed'}">{{word(autoUpdateState.result)}}</p>
     <p v-if="error" role="alert" class="hub-warn">{{ error }}</p>
     <template v-if="status">
@@ -73,8 +80,9 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
 
 <style scoped>
 .auto-update ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.auto-update li { display: flex; align-items: center; gap: 13px; }
-.auto-update li > div { display: grid; flex: 1; min-width: 0; }
+.auto-update progress { width:100%; accent-color:var(--accent);height:7px;margin:5px 0 }
+.auto-update li { display: flex;flex-wrap:wrap; align-items: center; gap: 13px; }
+.auto-update li > div { display: grid; flex: 1 1 12rem; min-width: 0;overflow-wrap:anywhere; }
 .auto-update .switch { display: flex; align-items: flex-start; gap: 11px; }
 .auto-update .switch span { display: grid; gap: 2px; min-width: 0; }
 </style>

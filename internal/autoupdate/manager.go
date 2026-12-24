@@ -73,15 +73,26 @@ type Item struct {
 	Targets int `json:"targets,omitempty"`
 }
 
+// Published is for comparison, never proof that a package is installable.
+// Unlike Items, it includes versions at or below the locally installed one.
+type Published struct {
+	Kind  string `json:"kind"`
+	Tag   string `json:"tag"`
+	Epoch uint64 `json:"epoch,omitempty"`
+	Notes string `json:"notes,omitempty"`
+}
+
 type Status struct {
-	Settings Settings  `json:"settings"`
-	Checking bool      `json:"checking"`
-	Checked  time.Time `json:"checked"`
-	Failed   bool      `json:"failed"`
-	Items    []Item    `json:"items"`
-	Peers    int       `json:"peers"`
-	Uploaded int64     `json:"uploaded"`
-	Sharing  int       `json:"sharing"`
+	Settings Settings          `json:"settings"`
+	Checking bool              `json:"checking"`
+	Checked  time.Time         `json:"checked"`
+	Failed   bool              `json:"failed"`
+	Items    []Item            `json:"items"`
+	Peers    int               `json:"peers"`
+	Uploaded int64             `json:"uploaded"`
+	Sharing  int               `json:"sharing"`
+	Latest   []Published       `json:"latest"`
+	Boards   map[string]string `json:"boards"`
 }
 
 type cached struct {
@@ -105,6 +116,7 @@ type Manager struct {
 	mu       sync.Mutex
 	settings Settings
 	boards   map[string]string
+	latest   []Published
 	items    map[string]*Item
 	ready    map[string]*cached
 	feeds    map[string]*btlite.Item
@@ -180,6 +192,7 @@ func (m *Manager) SetSettings(next Settings) error {
 	if before.Channel != next.Channel {
 		// Don't present a queued beta as stable while the next check is pending.
 		clear(m.items)
+		m.latest, m.checked, m.failed = nil, time.Time{}, false
 		for kind, c := range m.ready {
 			if c.release.Preview && next.Channel != "beta" {
 				if m.client != nil {
@@ -257,6 +270,14 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := Status{Settings: m.settings, Checking: m.checking, Checked: m.checked, Failed: m.failed, Items: []Item{}}
+	s.Latest = append([]Published{}, m.latest...)
+	s.Boards = make(map[string]string)
+	// Never expose a saved board binding for a device no longer paired.
+	for _, stick := range m.options.Sticks() {
+		if board := m.boards[stick.ID]; board != "" {
+			s.Boards[stick.ID] = board
+		}
+	}
 	for _, kind := range append([]string{Hub}, Boards...) {
 		item := m.items[kind]
 		if item == nil {
@@ -384,16 +405,28 @@ func (m *Manager) round(parent context.Context, download bool) error {
 		failure = errors.Join(failure, err)
 		for i := range found {
 			r := &found[i]
-			if best := newest[r.Kind]; best == nil || m.newer(r, best) || r.Tag == best.Tag && best.Torrent == nil {
-				if best != nil && r.Tag == best.Tag {
+			if best := newest[r.Kind]; best == nil || m.newer(r, best) || r.Tag == best.Tag && r.Name == best.Name && best.Torrent == nil {
+				if best != nil && r.Tag == best.Tag && r.Name == best.Name {
 					r.Asset = r.Asset || best.Asset
+					if r.Notes == "" {
+						r.Notes = best.Notes
+					}
 				}
 				newest[r.Kind] = r
 			}
 		}
 	}
 	m.mu.Lock()
-	m.checking, m.failed, m.checked = false, failure != nil, time.Now()
+	m.checking = false
+	if ctx.Err() == nil && settings == m.settings {
+		m.failed, m.checked = failure != nil, time.Now()
+		m.latest = nil
+		for _, kind := range append([]string{Hub}, Boards...) {
+			if r := newest[kind]; r != nil {
+				m.latest = append(m.latest, Published{Kind: kind, Tag: r.Tag, Epoch: r.Epoch, Notes: r.Notes})
+			}
+		}
+	}
 	m.mu.Unlock()
 	for _, kind := range append([]string{Hub}, Boards...) {
 		r := newest[kind]

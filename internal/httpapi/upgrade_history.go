@@ -38,11 +38,10 @@ type upgradeSummary struct {
 // survives a NAS restart; login material, phone numbers and raw errors do not.
 type upgradeEntry struct {
 	upgradeSummary
-	Request   string `json:"request,omitempty"`
-	Manifest  string `json:"manifest,omitempty"`
-	Line      uint64 `json:"line,omitempty"`
-	Seen      int64  `json:"seen,omitempty"`
-	Delegated bool   `json:"delegated,omitempty"`
+	Request  string `json:"request,omitempty"`
+	Manifest string `json:"manifest,omitempty"`
+	Line     uint64 `json:"line,omitempty"`
+	Seen     int64  `json:"seen,omitempty"`
 }
 
 type upgradeLog struct {
@@ -144,9 +143,9 @@ func (api *API) showUpgradeHistory(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": rows, "persistent": ok})
 }
 
-func (l *upgradeLog) start(source, device, from, to string, line uint64, delegated bool) string {
+func (l *upgradeLog) start(source, device, from, to string, line uint64) string {
 	id := uuid.NewString()
-	l.add(upgradeEntry{upgradeSummary: upgradeSummary{ID: id, Source: source, Device: device, From: from, To: to, Status: "pending", Started: time.Now().UnixMilli()}, Line: line, Delegated: delegated})
+	l.add(upgradeEntry{upgradeSummary: upgradeSummary{ID: id, Source: source, Device: device, From: from, To: to, Status: "pending", Started: time.Now().UnixMilli()}, Line: line})
 	return id
 }
 
@@ -172,7 +171,7 @@ func (api *API) submitStick(ctx context.Context, source, caller, id, user, passw
 	log := &api.hub.upgrades
 	key := ""
 	if manifest != "" && api.rustTransport.ManagesAgent(id) {
-		key = log.start(source, id, strconv.FormatUint(target.Installed, 10), requestedEpoch(pkg), target.LineEpoch, user == "" && password == "")
+		key = log.start(source, id, strconv.FormatUint(target.Installed, 10), requestedEpoch(pkg), target.LineEpoch)
 	}
 	receipt, err := api.rustTransport.SignedUpdate(ctx, caller, id, user, password, pkg, manifest, target)
 	if key != "" {
@@ -217,7 +216,7 @@ func (l *upgradeLog) receipt(device string, receipt rustsimlan.UpdateReceipt) {
 		if row.Device != device || row.Request != receipt.Request || row.Manifest != receipt.Manifest || row.To != strconv.FormatUint(receipt.Epoch, 10) {
 			continue
 		}
-		if row.Status == "confirmed" || row.Status == "rollback" {
+		if row.Status == "confirmed" || (row.Status == "rollback" && row.Reason != "reverted") {
 			return
 		}
 		switch receipt.Phase {
@@ -234,8 +233,14 @@ func (l *upgradeLog) receipt(device string, receipt rustsimlan.UpdateReceipt) {
 }
 
 func (row *upgradeEntry) observe(d rustsimbt.DeviceView) {
-	if row.Finished != 0 || row.Request == "" || d.ID != row.Device || d.LineEpoch != row.Line ||
-		!d.Online || d.Seen.UnixMilli() <= max(row.Started, row.Seen) {
+	if row.Finished != 0 || row.Request == "" {
+		return
+	}
+	if d.ID != row.Device || d.LineEpoch != row.Line || !d.Online || !d.Registered {
+		row.interrupt()
+		return
+	}
+	if d.Seen.UnixMilli() <= max(row.Started, row.Seen) {
 		return
 	}
 	version := d.Resources.Version
@@ -243,12 +248,13 @@ func (row *upgradeEntry) observe(d rustsimbt.DeviceView) {
 		version = d.Resources.Build
 	}
 	if version == 0 {
+		row.interrupt()
 		return
 	}
 	actual := strconv.FormatUint(version, 10)
 	if actual == row.From && row.Seen != 0 && row.From != row.To {
 		row.finish("rollback", "reverted", d.Seen.UnixMilli())
-	} else if actual == row.To && d.Registered {
+	} else if actual == row.To {
 		if row.Seen == 0 {
 			row.Seen = d.Seen.UnixMilli()
 		} else if row.Status != "running" {
@@ -257,6 +263,15 @@ func (row *upgradeEntry) observe(d rustsimbt.DeviceView) {
 			// A subsequent return to the previous version is still significant.
 			row.Seen = d.Seen.UnixMilli()
 		}
+	} else {
+		row.interrupt()
+	}
+}
+
+func (row *upgradeEntry) interrupt() {
+	row.Seen = 0
+	if row.Status == "running" {
+		row.Status = "received"
 	}
 }
 
@@ -341,6 +356,10 @@ func (l *upgradeLog) managed(op updatecheck.Operation, from string) {
 	case updatecheck.OperationSucceeded:
 		row.finish("success", "", at.UnixMilli())
 	case updatecheck.OperationFailed:
+		if op.ErrorCode == "apply_and_rollback_failed" {
+			row.finish("rollback_failed", "restore", at.UnixMilli())
+			break
+		}
 		row.finish("failed", "install", at.UnixMilli())
 		for _, c := range op.Components {
 			if c.State == updatecheck.OperationComponentRolledBack {
@@ -432,26 +451,15 @@ func (api *API) refreshUpgrades(ctx context.Context, periodic bool) {
 			log.managed(op, "")
 		}
 	}
+	// Explicit receipt queries use the exclusive update path. Background
+	// observation must never reserve a stick while a call or SMS arrives.
 	if len(pending) > 0 && api.rustTransport != nil {
+		views := make(map[string]rustsimbt.DeviceView)
 		for _, d := range api.rustTransport.List() {
-			row, ok := pending[d.ID]
-			if !ok || ctx.Err() != nil || !d.Online || d.LineEpoch != row.Line {
-				continue
-			}
-			log.change(row.ID, func(current *upgradeEntry) { current.observe(d) })
-			if !periodic || !row.Delegated || !d.UpdateAuthorized || d.InCall {
-				continue
-			}
-			target, ok := stickTarget(d)
-			if !ok {
-				continue
-			}
-			limit, cancel := context.WithTimeout(ctx, 4*time.Second)
-			receipt, err := api.rustTransport.UpdateReceipt(limit, d.ID, target)
-			cancel()
-			if err == nil {
-				log.receipt(d.ID, receipt)
-			}
+			views[d.ID] = d
+		}
+		for id, row := range pending {
+			log.change(row.ID, func(current *upgradeEntry) { current.observe(views[id]) })
 		}
 	}
 	log.expire(time.Now())

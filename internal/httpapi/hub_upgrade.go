@@ -183,7 +183,7 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.updateBusy.Unlock()
-	historyID := api.hub.upgrades.start("native", "", current, item.Tag, 0, false)
+	historyID := api.hub.upgrades.start("native", "", current, item.Tag, 0)
 	if e := api.beforeHubUpdate(r.Context()); e != nil {
 		api.hub.upgrades.failure(historyID, "backup")
 		writeError(w, 409, "not_ready", "未确认通话空闲或备份失败，已取消升级", "")

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/human-agent65535/modemdeck/internal/btlite"
 )
@@ -192,6 +193,48 @@ func feed(key ed25519.PrivateKey, p product, channel, tag string, files map[stri
 	signed = append(signed, "3:seqi7e1:v"...)
 	signed = append(signed, value...)
 	return btlite.Encode(map[string]any{"k": []byte(public(key)), "salt": salt, "seq": int64(7), "sig": ed25519.Sign(key, signed), "v": value})
+}
+
+func TestFleetComparisonIsIndependentOfDownloadEligibility(t *testing.T) {
+	f := setup(t)
+	f.native, f.current = true, "v4"
+	f.sticks = []Stick{{"paired", 220}, {"unknown", 219}, {"removed", 200}}
+	f.manager.Learn("removed", "ufi003-v02")
+	f.manager.Learn("paired", "ufi001c")
+	f.sticks = f.sticks[:2]
+	_, hub := hubAssets("v3")
+	f.github.publish(hubProduct, "v3", false, hub...)
+	f.github.repos[hubProduct.repo][0].Body = " NAS notes "
+	bundle := stickBundle(testKey(2), "ufi001c", 218, []byte("app"))
+	f.github.publish(stickProduct, "fw-218", false,
+		asset{"rustsimhub-ufi001c-218.rshapp", bundle},
+		asset{"rustsimhub-ufi001c-210.rshapp", bundle})
+	f.github.repos[stickProduct.repo][0].Body = strings.Repeat("更新", 900)
+	f.github.publish(stickProduct, "fw-221-beta", true, asset{"rustsimhub-ufi001c-221.rshapp", bundle})
+	if err := f.manager.round(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	s := f.manager.Status()
+	if len(s.Items) != 0 || len(s.Latest) != 2 || s.Latest[0].Notes != "NAS notes" || s.Latest[1].Epoch != 218 {
+		t.Fatalf("wrong public release or suggested downgrade: %+v", s)
+	}
+	if got := s.Latest[1].Notes; len(got) > 4096 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatal("expected bounded UTF-8 release notes")
+	}
+	if len(s.Boards) != 1 || s.Boards["paired"] != "ufi001c" {
+		t.Fatal("unexpected board disclosure", s.Boards)
+	}
+	s.Latest[1].Epoch = 42
+	delete(s.Boards, "paired")
+	if next := f.manager.Status(); next.Latest[1].Epoch != 218 || next.Boards["paired"] == "" {
+		t.Fatal("response aliases manager data")
+	}
+	if err := f.manager.SetSettings(Settings{Channel: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	if next := f.manager.Status(); len(next.Latest) != 0 || !next.Checked.IsZero() {
+		t.Fatal("old channel shown after switching")
+	}
 }
 
 func TestStickPackagesAreDownloadedOncePerBoardAndNarrowedToUsedBoards(t *testing.T) {

@@ -31,7 +31,7 @@ const labels: Record<string, [string, string]> = {
  install: ['安装器报告失败，请查看主机日志。','Installation failed. Check the host logs.'],
  backup: ['无法确认通话空闲或备份失败。','Could not verify call state or complete backup.'],
  queue: ['无法提交任务，请检查升级目录。','Cannot queue installation. Check the update directory.'],
- timeout: ['等待超过 15 分钟，请核对实际版本。','No result after 15 minutes. Verify the installed version.'],
+ timeout: ['等待超过 15 分钟，请核对实际版本和更新日志，勿重复提交。','No result after 15 minutes. Check the installed version and update log before retrying.'],
  submission: ['未收到可靠回执，请核对版本后再操作。','No reliable receipt. Verify the version before retrying.'],
  package: ['升级包无效或与设备不匹配。','Invalid or incompatible package.'],
  login: ['设备登录失败。','Device sign-in failed.'],

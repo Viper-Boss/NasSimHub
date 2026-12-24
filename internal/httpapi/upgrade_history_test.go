@@ -19,7 +19,7 @@ func TestUpgradeHistoryPersistenceAndBinding(t *testing.T) {
 	var log upgradeLog
 	log.open(dir)
 	device := "device-private-01234567"
-	key := log.start("cached", device, "218", "219", 9, true)
+	key := log.start("cached", device, "218", "219", 9)
 	r := rustsimlan.UpdateReceipt{Request: "private-request", Manifest: "private-manifest", Epoch: 219, State: "received"}
 	log.change(key, func(row *upgradeEntry) { row.submitted(r, nil, time.Now().UnixMilli()) })
 	st, err := os.Stat(log.path)
@@ -65,7 +65,7 @@ func TestUpgradeHistoryPersistenceAndBinding(t *testing.T) {
 }
 
 func TestUpgradeHistoryObservations(t *testing.T) {
-	row := upgradeEntry{upgradeSummary: upgradeSummary{Device: "test", From: "218", To: "219", Started: 1000, Status: "received"}, Line: 9, Request: "request", Delegated: true}
+	row := upgradeEntry{upgradeSummary: upgradeSummary{Device: "test", From: "218", To: "219", Started: 1000, Status: "received"}, Line: 9, Request: "request"}
 	d := rustsimbt.DeviceView{ID: "test", Online: true, Registered: true, LineEpoch: 10, Seen: time.Unix(2, 0)}
 	d.Resources.Version = 219
 	row.observe(d)
@@ -90,7 +90,7 @@ func TestUpgradeHistoryObservations(t *testing.T) {
 
 func TestUpgradeHistoryInstaller(t *testing.T) {
 	var log upgradeLog
-	log.start("native", "", "v1.1.0", "v1.2.0", 0, false)
+	log.start("native", "", "v1.1.0", "v1.2.0", 0)
 	at := time.Now().Unix()
 	s := installerStatus{Tag: "v1.2.0", Status: "success", At: at - 10}
 	log.native(s)
@@ -104,7 +104,7 @@ func TestUpgradeHistoryInstaller(t *testing.T) {
 	if len(log.entries) != 1 || log.entries[0].Status != "rollback_failed" {
 		t.Fatal(log.entries)
 	}
-	log.start("native", "", "v1.1.0", "v1.2.0", 0, false)
+	log.start("native", "", "v1.1.0", "v1.2.0", 0)
 	log.native(s)
 	if log.entries[0].Status != "pending" {
 		t.Fatal("reused receipt")
@@ -123,7 +123,7 @@ func TestUpgradeHistoryInstaller(t *testing.T) {
 
 func TestUpgradeHistoryBoundsAndFailure(t *testing.T) {
 	var l upgradeLog
-	key := l.start("native", "", "", "", 0, false)
+	key := l.start("native", "", "", "", 0)
 	for i := 0; i < historyLimit+5; i++ {
 		l.add(upgradeEntry{upgradeSummary: upgradeSummary{Finished: 1, Status: "success"}})
 	}
@@ -136,7 +136,7 @@ func TestUpgradeHistoryBoundsAndFailure(t *testing.T) {
 	}
 	var broken upgradeLog
 	broken.open(d)
-	broken.start("native", "", "", "", 0, false)
+	broken.start("native", "", "", "", 0)
 	if _, ok := broken.snapshot(); ok {
 		t.Fatal("false storage health")
 	}
@@ -158,5 +158,47 @@ func TestUpgradeHistoryBoundsAndFailure(t *testing.T) {
 	row.submitted(rustsimlan.UpdateReceipt{}, rustsimlan.UpdateError("transfer"), 56)
 	if row.Status != "unknown" {
 		t.Fatal(row)
+	}
+}
+
+func TestUpgradeObservationBreaksAndLateReceipt(t *testing.T) {
+	d := rustsimbt.DeviceView{ID: "stick", Online: true, Registered: true, LineEpoch: 1, Seen: time.Unix(2, 0)}
+	d.Resources.Version = 220
+	for _, gap := range []rustsimbt.DeviceView{{}, {ID: d.ID, LineEpoch: 1, Online: true}, {ID: d.ID, LineEpoch: 1, Registered: true}, {ID: d.ID, LineEpoch: 2, Online: true, Registered: true}} {
+		var log upgradeLog
+		log.open(t.TempDir())
+		row := upgradeEntry{upgradeSummary: upgradeSummary{Device: d.ID, From: "219", To: "220", Status: "received"}, Line: 1, Request: "req", Manifest: "m"}
+		row.observe(d)
+		row.observe(gap)
+		next := d
+		next.Seen = time.Unix(3, 0)
+		row.observe(next)
+		if row.Status != "received" {
+			t.Fatal("counted interrupted samples", row)
+		}
+		next.Seen = time.Unix(4, 0)
+		next.Resources.Version = 219
+		row.observe(next)
+		if row.Reason != "reverted" {
+			t.Fatal(row)
+		}
+		log.add(row)
+		log.receipt(d.ID, rustsimlan.UpdateReceipt{Request: "req", Manifest: "m", Epoch: 220, Phase: "confirmed"})
+		if log.entries[0].Status != "confirmed" {
+			t.Fatal(log.entries)
+		}
+	}
+}
+
+func TestPartialComponentRollbackCannotMaskRestoreFailure(t *testing.T) {
+	var log upgradeLog
+	log.open(t.TempDir())
+	op := updatecheck.Operation{ID: "mixed", State: updatecheck.OperationRunning, TargetVersion: "1.220", StartedAt: time.Now().Format(time.RFC3339)}
+	log.managed(op, "1.219")
+	op.State, op.ErrorCode = updatecheck.OperationFailed, "apply_and_rollback_failed"
+	op.Components = []updatecheck.OperationComponent{{State: updatecheck.OperationComponentRolledBack}}
+	log.managed(op, "")
+	if len(log.entries) != 1 || log.entries[0].Status != "rollback_failed" {
+		t.Fatal(log.entries)
 	}
 }

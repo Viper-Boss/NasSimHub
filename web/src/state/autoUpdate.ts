@@ -15,7 +15,10 @@ export type UpdateItem = {
   error?: 'download' | 'signature'
   targets?: number
 }
+export type PublishedUpdate = { kind: string; tag: string; epoch?: number; notes?: string }
 export type UpdateStatus = {
+  latest?: PublishedUpdate[]
+  boards?: Record<string, string>
   settings: UpdateSettings
   checking: boolean
   checked: string
