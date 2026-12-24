@@ -173,6 +173,31 @@ useAutoUpdate()
 const installedVersion=(d:Device)=>d.resources?.firmware_epoch || d.resources?.build_epoch || 0
 const routeOf=(d:Device)=>d.transport==='usb' && d.paths.usb ? d.paths.usb : d.paths.wifi || d.paths.usb
 const targetOf=(d:Device)=>({...routeOf(d),line_epoch:d.line_epoch,installed:installedVersion(d)})
+type UpdateObservation={state?:string;epoch?:number;manifest_sha256?:string;request_id?:string;phase?:string}
+const verification=ref<{key:string;message:string}>()
+const verificationKey=(d:Device)=>JSON.stringify([d.id,d.line_epoch,routeOf(d)?.address,routeOf(d)?.certificate,d.resources?.firmware_epoch])
+async function checkInstalled(d:Device){
+  if(fixtureMode||disposed||busy.value||upgrading.value||stale.value||!d.update_authorized||!d.online||d.in_call||!routeOf(d))return
+  busy.value=true
+  revision++
+  const key=verificationKey(d)
+  verification.value={key,message:words.value.progress}
+  try{
+    const result=await send('update_receipt',{id:d.id,target:targetOf(d)}) as UpdateObservation
+    const own=result.state==='received' && !!result.request_id
+    const installed=result.state==='installed' && !result.request_id && !result.phase
+    if(own && result.phase==='restored'){
+      verification.value={key,message:words.value.rollbackDetected}
+      return
+    }
+    if(!(installed || own && result.phase==='confirmed') || !Number.isSafeInteger(result.epoch) ||
+        !result.epoch || result.epoch!==d.resources?.firmware_epoch || !/^[a-f0-9]{64}$/i.test(result.manifest_sha256??''))throw Error()
+    verification.value={key,message:[stickVersion(result.epoch),installed?words.value.installedOnly:words.value.confirmedReceipt,
+      'SHA-256 '+result.manifest_sha256!.slice(0,12)+'…'].join(' · ')}
+  }catch{
+    verification.value={key,message:words.value.unconfirmedReceipt}
+  }finally{busy.value=false}
+}
 const grantDevice=computed(()=>devices.value.find(d=>d.id===grantID.value))
 const manualLogin=computed(()=>eligible.value.some(d=>selected.value.includes(d.id)&&!d.update_authorized))
 async function grant(){
@@ -211,6 +236,7 @@ async function upgrade(cached=false){
     }
   }
   upgrading.value=true
+  verification.value=undefined
   stopAfter.value=false
   error.value=''
   notes.value={}
@@ -281,8 +307,8 @@ async function upgrade(cached=false){
         }
         if(!confirmed&&upgradeHealthy(live)&&live.registered&&(version(live)===receipt.epoch||n%4===3)){
             try{
-              const end=await send('update_receipt',{id,target:targetOf(live)}) as {request_id?:string;manifest_sha256?:string;phase?:string}
-              if(end.request_id===receipt.request_id&&end.manifest_sha256===receipt.manifest_sha256){
+              const end=await send('update_receipt',{id,target:targetOf(live)}) as UpdateObservation
+              if(end.state==='received'&&end.epoch===receipt.epoch&&end.request_id===receipt.request_id&&end.manifest_sha256===receipt.manifest_sha256){
                 if(end.phase==='restored'){failure=words.value.rollbackDetected;throw Error()}
                 confirmed=end.phase==='confirmed'
               }
@@ -299,6 +325,7 @@ async function upgrade(cached=false){
         notes.value[id]=words.value.running+' · '+stickVersion(receipt.epoch)+' · '+(ready?2:1)+' / 2'
         if(ready)break
       }
+      if(!confirmed)failure=words.value.unconfirmedReceipt
       if(!ready) throw Error()
     }
   } catch (cause) {
@@ -552,7 +579,9 @@ onUnmounted(() => {
       <p>{{words.grantManual}}</p>
       <div v-for="d in devices" :key="'grant-'+d.id" class="rsh-row">
         <span>{{networkIP(d)||d.id}} · {{d.update_authorized?(words.authorized):(words.notAuthorized)}}</span>
+        <button v-if="d.update_authorized" class="verify-installed" type="button" :disabled="busy||upgrading||stale||!d.online||d.in_call||fixtureMode||!routeOf(d)" @click="checkInstalled(d)">{{words.checkInstalled}}</button>
         <button type="button" :disabled="busy||upgrading||!d.online||d.in_call||fixtureMode" @click="grantPass='';grantName='';grantID=grantID===d.id?'':d.id">{{d.update_authorized?(words.revoke):(words.authorize)}}</button>
+        <small v-if="d.update_authorized && d.online && !stale && verification?.key===verificationKey(d)" role="status">{{verification.message}}</small>
       </div>
       <form v-if="grantDevice" autocomplete="off" @submit.prevent="grant">
         <p>{{networkIP(grantDevice)}} · {{words.grantHint}}</p>

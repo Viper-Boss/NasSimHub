@@ -151,7 +151,7 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 		return zero, nil
 	}
 	if action == "receipt" {
-		return rustsimlan.ReadUpdateReceipt(ctx, target, key, names)
+		return rustsimlan.ReadUpdateReceipt(ctx, target, key, names, status.Resources.Version)
 	}
 	return peer.upload.Send(ctx, binding, target, "", "", key, pkg, manifest, names)
 }

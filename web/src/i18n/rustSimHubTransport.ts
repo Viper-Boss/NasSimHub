@@ -1,4 +1,8 @@
 const zh = {
+  checkInstalled:"核验已装版本",
+  installedOnly:"设备已确认此版本，当前授权下无对应请求回执",
+  confirmedReceipt:"本次升级回执已确认",
+  unconfirmedReceipt:"暂未确认升级回执。请在棒子上核对，切勿重复提交。",
   grantFailed:"未能确认授权。请检查设备是否支持升级授权、管理员账号及更新器状态。",
   pairUpdate:"配对时授权 NAS 免密升级，每次安装仍需点击确认",
   grantTitle:"免密升级授权",
@@ -112,6 +116,10 @@ const zh = {
  links:{usb:'USB','wifi':'Wi-Fi',bluetooth:'蓝牙'} as Record<string,string>
 }
 const en:typeof zh={
+  checkInstalled:"Verify installed version",
+  installedOnly:"Installation confirmed by device. No matching request receipt for this identity.",
+  confirmedReceipt:"Update receipt confirmed",
+  unconfirmedReceipt:"Receipt unavailable. Check the device before submitting again.",
   grantFailed:"Check firmware support, administrator login and updater status.",
   pairUpdate:"Authorize signed updates when pairing. Each installation needs your confirmation.",
   grantTitle:"Update permissions",

@@ -77,7 +77,14 @@ type uploadStatus struct {
 	Available  bool
 	Submit     bool `json:"can_submit"`
 	Delegation bool `json:"nas_update"`
-	Receipt    UpdateReceipt
+	Receipt    *UpdateReceipt
+	Retention  struct {
+		Format  int
+		Current struct {
+			Epoch    uint64
+			Manifest string `json:"manifest_sha256"`
+		}
+	}
 }
 
 func (c *client) uploadStatus(ctx context.Context, token string) (uploadStatus, error) {
@@ -148,7 +155,7 @@ func GrantUpdate(ctx context.Context, target Target, user, pass string, key ed25
 	return nil
 }
 
-func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKey, names []string) (UpdateReceipt, error) {
+func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKey, names []string, liveEpoch uint64) (UpdateReceipt, error) {
 	var empty UpdateReceipt
 	if !validHex(target.Certificate, 32) || len(key) != ed25519.PrivateKeySize {
 		return empty, ErrInvalid
@@ -167,7 +174,29 @@ func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKe
 	if e != nil {
 		return empty, UpdateError("status")
 	}
-	return status.Receipt, nil
+	return status.observation(liveEpoch)
+}
+
+// A completed upload belongs only to the identity that submitted it. If the
+// device does not expose a receipt for this principal, its root-maintained
+// retention.current snapshot may still attest the running installation.
+// Never manufacture a request ID, phase, or successful upload from a version.
+func (s uploadStatus) observation(liveEpoch uint64) (UpdateReceipt, error) {
+	if !s.Available || !s.Submit {
+		return UpdateReceipt{}, ErrDenied
+	}
+	if s.Receipt != nil {
+		r := *s.Receipt
+		if r.State != "received" || r.Request == "" || r.Epoch == 0 || !validHex(r.Manifest, 32) {
+			return UpdateReceipt{}, ErrProtocol
+		}
+		return r, nil
+	}
+	current := s.Retention.Current
+	if !s.Delegation || s.Retention.Format != 1 || liveEpoch == 0 || current.Epoch != liveEpoch || !validHex(current.Manifest, 32) {
+		return UpdateReceipt{}, UpdateError("status")
+	}
+	return UpdateReceipt{State: "installed", Epoch: liveEpoch, Manifest: current.Manifest}, nil
 }
 
 func (c *client) transfer(ctx context.Context, token string, pkg []byte, manifest string) (UpdateReceipt, error) {

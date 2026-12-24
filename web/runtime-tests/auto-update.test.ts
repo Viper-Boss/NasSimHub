@@ -183,7 +183,7 @@ it('submits only the selected authorized stick and never sends a password', asyn
         operator:'', policy:{}, diagnostics:{alerts:[]}, resources:{firmware_epoch:index?version:200},
         paths:{wifi:{address:'192.168.1.'+(20+index),certificate:'ab'}}}))}
     }
-    if (input.action === 'update_receipt') return {request_id:'r',manifest_sha256:manifest,phase:'confirmed'}
+    if (input.action === 'update_receipt') return {state:'received',epoch:210,request_id:'r',manifest_sha256:manifest,phase:'confirmed'}
     if (input.action !== 'cached_update') return {...base,items:[{kind:'ufi001c',phase:'ready',epoch:210,done:9,total:9,targets:2}]}
     calls.push(input)
     if (input.manifest) version=210
