@@ -29,6 +29,7 @@ const props = defineProps<{
   month?: NetworkUsage
   bootEpoch?: string
   observedAt?: string
+  stale?: boolean
 }>()
 
 const connection = computed(() => trafficLineState(props.runtime))
@@ -43,17 +44,22 @@ function clearRateIdleTimer(): void {
 }
 
 watch(
-  () => [
-    props.bootEpoch,
-    props.observedAt,
-    props.runtime?.connected,
-    props.runtime?.interface,
-    props.runtime?.rx_bytes,
-    props.runtime?.tx_bytes
+  // Runtime events can repeat a snapshot. Watch scalar values so a new
+  // object with unchanged counters cannot clear the rate or renew its TTL.
+  [
+    () => props.line.id,
+    () => props.bootEpoch,
+    () => props.observedAt,
+    () => props.stale,
+    () => props.runtime?.connected,
+    () => props.runtime?.interface,
+    () => props.runtime?.rx_bytes,
+    () => props.runtime?.tx_bytes
   ],
-  () => {
+  ([lineID], [oldLineID]) => {
     clearRateIdleTimer()
-    if (!props.runtime || !props.observedAt) {
+    if (oldLineID !== lineID) previousSample = undefined
+    if (props.stale || !props.runtime?.connected || !props.observedAt || !Number.isFinite(Date.parse(props.observedAt))) {
       rate.value = undefined
       previousSample = undefined
       return
@@ -66,14 +72,19 @@ watch(
       rxBytes: props.runtime.rx_bytes,
       txBytes: props.runtime.tx_bytes
     }
+    if (previousSample && Date.parse(sample.observedAt) - Date.parse(previousSample.observedAt) > 10_000) {
+      // The browser may suspend timers in the background.
+      previousSample = undefined
+    }
     rate.value = calculateNetworkRate(previousSample, sample)
     previousSample = sample
-    if (rate.value) {
-      rateIdleTimer = globalThis.setTimeout(() => {
-        rateIdleTimer = undefined
-        rate.value = { rxBytesPerSecond: 0, txBytesPerSecond: 0 }
-      }, 10_000)
-    }
+    // Only two fresh, unchanged counters prove an idle connection. Without
+    // another sample, expire the baseline too so recovery starts cleanly.
+    rateIdleTimer = globalThis.setTimeout(() => {
+      rateIdleTimer = undefined
+      rate.value = undefined
+      previousSample = undefined
+    }, 10_000)
   },
   { immediate: true }
 )

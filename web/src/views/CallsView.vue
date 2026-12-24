@@ -109,10 +109,13 @@ const favoriteOnly = ref(
   !props.embeddedCallId && route.query.favorite === '1'
 )
 const callMutationError = ref('')
+const selectedReadError = ref('')
 const deletingCallID = ref('')
 const favoritePendingCallID = ref('')
 const batchBusy = ref(false)
 const manuallyUnreadCallIDs = ref(new Set<string>())
+// A fleet refresh can replace the row object while its write is still in flight.
+const pendingReadIDs = ref(new Set<string>())
 const selection = useListSelection<CallRecord>(call => call.id)
 const selecting = selection.active
 const selectionCount = selection.count
@@ -203,6 +206,7 @@ const dialUnavailable = computed(() => capabilityReason('dial'))
 const messageUnavailable = computed(() => capabilityReason('message'))
 const batchCalls = computed(() => selection.selected(filteredCalls.value))
 const batchMissedCalls = computed(() => batchCalls.value.filter(call => call.missed))
+const batchReading = computed(() => batchMissedCalls.value.some(call => pendingReadIDs.value.has(call.id)))
 const batchHasUnread = computed(() =>
   batchMissedCalls.value.some(call => !call.read)
 )
@@ -300,22 +304,36 @@ function actionLineKey(call: CallRecord): string {
 
 function selectCall(call: CallRecord): void {
   manuallyUnreadCallIDs.value.delete(call.id)
-  void router
-    .push({
-      name: 'calls',
-      query: { selected: call.id, ...callFilterQuery() }
-    })
-    .then(() => acknowledgeSelectedMissedCall())
+  // The selection watcher handles navigation. Reopening the same row is an
+  // explicit retry and does not trigger the watcher.
+  if (selectedId.value === call.id) {
+    acknowledgeSelectedMissedCall()
+    return
+  }
+  void router.push({
+    name: 'calls',
+    query: { selected: call.id, ...callFilterQuery() }
+  })
 }
 
 async function acknowledgeMissedCall(call: CallRecord): Promise<void> {
+  if (pendingReadIDs.value.has(call.id)) return
+  pendingReadIDs.value.add(call.id)
+  const selectionAtStart = selectedId.value
+  selectedReadError.value = ''
   callMutationError.value = ''
   try {
     await markMissedCallRead(call)
   } catch (error) {
-    callMutationError.value = t('calls.markReadFailed', {
+    const current = callsResource.data.find(row => row.id === call.id)
+    if (selectionAtStart !== selectedId.value || !current?.missed || current.read) return
+    const message = t('calls.markReadFailed', {
       error: error instanceof Error ? error.message : String(error)
     })
+    if (selectionAtStart === call.id) selectedReadError.value = message
+    else callMutationError.value = message
+  } finally {
+    pendingReadIDs.value.delete(call.id)
   }
 }
 
@@ -390,9 +408,10 @@ async function removeCall(call: CallRecord): Promise<void> {
 
 async function batchSetRead(read: boolean): Promise<void> {
   const calls = batchMissedCalls.value
-  if (batchBusy.value || calls.length === 0) return
+  if (batchBusy.value || batchReading.value || calls.length === 0) return
   batchBusy.value = true
   callMutationError.value = ''
+  if (read) for (const call of calls) pendingReadIDs.value.add(call.id)
   const insertedManualIDs: string[] = []
   if (!read) {
     for (const call of calls) {
@@ -415,6 +434,7 @@ async function batchSetRead(read: boolean): Promise<void> {
           error: error instanceof Error ? error.message : String(error)
         })
   } finally {
+    if (read) for (const call of calls) pendingReadIDs.value.delete(call.id)
     batchBusy.value = false
   }
 }
@@ -598,6 +618,7 @@ function onCallWindowFocus(): void {
 watch(
   [selectedId, selected],
   ([id], [previousID]) => {
+    if (id !== previousID || !selected.value?.missed || selected.value.read) selectedReadError.value = ''
     if (id && id !== previousID) manuallyUnreadCallIDs.value.delete(id)
     acknowledgeSelectedMissedCall()
   },
@@ -726,11 +747,11 @@ onBeforeUnmount(() => {
         {{ callState.syncError }}
       </div>
       <div
-        v-if="callMutationError"
+        v-if="callMutationError || selectedReadError"
         class="call-sync-status call-sync-status--error"
         role="alert"
       >
-        {{ callMutationError }}
+        {{ callMutationError || selectedReadError }}
       </div>
 
       <LoadingSkeletonBoundary
@@ -789,7 +810,8 @@ onBeforeUnmount(() => {
               :disabled="
                 selecting ||
                 Boolean(deletingCallID) ||
-                favoritePendingCallID === call.id
+                favoritePendingCallID === call.id ||
+                pendingReadIDs.has(call.id)
               "
               @read="toggleMissedCallRead(call)"
               @delete="removeCall(call)"
@@ -836,7 +858,7 @@ onBeforeUnmount(() => {
         <button
           v-if="batchMissedCalls.length > 0"
           type="button"
-          :disabled="batchBusy"
+          :disabled="batchBusy || batchReading"
           :title="batchHasUnread ? t('common.markRead') : t('common.markUnread')"
           @click="batchSetRead(batchHasUnread)"
         >
