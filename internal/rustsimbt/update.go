@@ -38,14 +38,14 @@ func (t UpdateTarget) route(paths Paths) *NetworkRoute {
 	return nil
 }
 
-func (f *Fleet) SignedUpdate(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
-	if len(pkg) < 76 {
+func (f *Fleet) SignedUpdate(ctx context.Context, caller, id, username, password string, pkg []byte, manifest string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
+	if caller == "" || len(pkg) < 76 {
 		return rustsimlan.UpdateReceipt{}, ErrInvalid
 	}
-	return f.updateAction(ctx, id, username, password, pkg, manifest, expected, "upload")
+	return f.updateAction(ctx, id, username, password, pkg, manifest, expected, "upload", caller)
 }
 func (f *Fleet) UpdateReceipt(ctx context.Context, id string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
-	return f.updateAction(ctx, id, "", "", nil, "", expected, "receipt")
+	return f.updateAction(ctx, id, "", "", nil, "", expected, "receipt", "")
 }
 func (f *Fleet) GrantUpdate(ctx context.Context, id, user, password string, expected UpdateTarget, revoke bool) error {
 	f.edit.Lock()
@@ -54,7 +54,7 @@ func (f *Fleet) GrantUpdate(ctx context.Context, id, user, password string, expe
 	if revoke {
 		action = "revoke"
 	}
-	_, e := f.updateAction(ctx, id, user, password, nil, "", expected, action)
+	_, e := f.updateAction(ctx, id, user, password, nil, "", expected, action, "")
 	return e
 }
 
@@ -72,7 +72,7 @@ func pairedUpdateKey(cred Credential, pin string) (ed25519.PrivateKey, error) {
 	defer clear(seed)
 	return ed25519.NewKeyFromSeed(seed), nil
 }
-func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action string) (rustsimlan.UpdateReceipt, error) {
+func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string) (rustsimlan.UpdateReceipt, error) {
 	var zero rustsimlan.UpdateReceipt
 	f.mu.RLock()
 	peer := f.peers[id]
@@ -93,6 +93,9 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 	if (action == "receipt" || (action == "upload" && username == "" && password == "")) && peer.profile.UpdatePin != route.Certificate {
 		peer.mu.Unlock()
 		return zero, rustsimlan.UpdateError("grant")
+	}
+	if action == "grant" || action == "revoke" {
+		peer.upload.Reset()
 	}
 	credential := peer.profile.Credential
 	peer.updating = true
@@ -120,8 +123,9 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 	if active, _, err := pinned.Calls(ctx); err != nil || active != nil {
 		return zero, rustsimlan.UpdateError("calls")
 	}
+	binding := rustsimlan.UploadBinding{Caller: caller, Line: expected.LineEpoch, Installed: expected.Installed}
 	if action == "upload" && (username != "" || password != "") {
-		return rustsimlan.SignedUpdate(ctx, target, username, password, pkg, manifest, names...)
+		return peer.upload.Send(ctx, binding, target, username, password, nil, pkg, manifest, names)
 	}
 	key, e := pairedUpdateKey(credential, route.Certificate)
 	if e != nil {
@@ -146,5 +150,8 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 		peer.profile.UpdatePin = profile.UpdatePin
 		return zero, nil
 	}
-	return rustsimlan.Update(ctx, target, "", "", key, pkg, manifest, names)
+	if action == "receipt" {
+		return rustsimlan.ReadUpdateReceipt(ctx, target, key, names)
+	}
+	return peer.upload.Send(ctx, binding, target, "", "", key, pkg, manifest, names)
 }

@@ -8,7 +8,7 @@ import (
 
 func TestUpgradeRequiresPinnedDeviceAndSignedFileFormat(t *testing.T) {
 	for _, p := range [][]byte{nil, []byte("RSHAPP01"), make([]byte, 100), append([]byte("RSHAPP01"), make([]byte, 100)...)} {
-		if _, e := SignedUpdate(context.Background(), Target{}, "", "", p, ""); e != ErrInvalid {
+		if _, e := new(UploadSession).Send(context.Background(), UploadBinding{Caller: "caller", Line: 1, Installed: 1}, Target{}, "", "", nil, p, "", nil); e != ErrInvalid {
 			t.Fatal(e)
 		}
 	}

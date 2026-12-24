@@ -63,13 +63,6 @@ func (c *client) updateAuthority(names []string) {
 	}
 }
 
-// Only the two signed-application operations on the enrolled device are allowed.
-// A preview never grants permission to install. Each submission needs fresh
-// authentication and is bound to the manifest approved by the user.
-func SignedUpdate(ctx context.Context, target Target, username, password string, pkg []byte, manifest string, names ...string) (UpdateReceipt, error) {
-	return Update(ctx, target, username, password, nil, pkg, manifest, names)
-}
-
 const updateScope = 1 << 8
 
 func (c *client) updateLogin(ctx context.Context, key ed25519.PrivateKey, scope int) (string, error) {
@@ -155,10 +148,9 @@ func GrantUpdate(ctx context.Context, target Target, user, pass string, key ed25
 	return nil
 }
 
-func Update(ctx context.Context, target Target, username, password string, key ed25519.PrivateKey, pkg []byte, manifest string, names []string) (UpdateReceipt, error) {
+func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKey, names []string) (UpdateReceipt, error) {
 	var empty UpdateReceipt
-	poll := pkg == nil && manifest == "" && len(key) == 64
-	if !validHex(target.Certificate, 32) || !poll && (len(pkg) < 76 || len(pkg) > MaxUpdateBytes || string(pkg[:8]) != "RSHAPP01" || manifest != "" && !validHex(manifest, 32)) {
+	if !validHex(target.Certificate, 32) || len(key) != ed25519.PrivateKeySize {
 		return empty, ErrInvalid
 	}
 	c, close, e := newClient(target)
@@ -167,18 +159,7 @@ func Update(ctx context.Context, target Target, username, password string, key e
 	}
 	defer close()
 	c.updateAuthority(names)
-	c.transport.ExpectContinueTimeout = 2 * time.Second
-	device, _ := hex.DecodeString(c.target.DeviceKey)
-	scope := updateScope
-	if key == nil {
-		key, e = OwnerKey(device, username, password)
-		if e != nil {
-			return empty, e
-		}
-		defer clear(key)
-		scope = 0
-	}
-	token, e := c.updateLogin(ctx, key, scope)
+	token, e := c.updateLogin(ctx, key, updateScope)
 	if e != nil {
 		return empty, UpdateError("login")
 	}
@@ -186,15 +167,17 @@ func Update(ctx context.Context, target Target, username, password string, key e
 	if e != nil {
 		return empty, UpdateError("status")
 	}
-	if poll {
-		return status.Receipt, nil
-	}
+	return status.Receipt, nil
+}
+
+func (c *client) transfer(ctx context.Context, token string, pkg []byte, manifest string) (UpdateReceipt, error) {
+	var empty UpdateReceipt
 	action := "preview"
 	id := ""
 	if manifest != "" {
 		action = "submit"
 		var buf [16]byte
-		if _, e = rand.Read(buf[:]); e != nil {
+		if _, e := rand.Read(buf[:]); e != nil {
 			return empty, e
 		}
 		buf[6] = buf[6]&15 | 0x40

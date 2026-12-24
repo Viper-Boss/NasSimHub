@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -198,10 +199,11 @@ func (api *API) pilotTick(ctx context.Context, m *autoupdate.Manager) {
 	if savePilot(path, p) != nil {
 		return
 	}
+	caller := "pilot-" + rand.Text()
 	send := func(hash string) (rustsimlan.UpdateReceipt, error) {
 		attempt, end := context.WithTimeout(ctx, 60*time.Second)
 		defer end()
-		return api.rustTransport.SignedUpdate(attempt, p.ID, "", "", pkg, hash, t)
+		return api.rustTransport.SignedUpdate(attempt, caller, p.ID, "", "", pkg, hash, t)
 	}
 	preview, e := send("")
 	if e != nil || !preview.Verified || preview.State != "preview" || preview.Manifest != manifest || preview.Epoch != epoch || epoch <= t.Installed || !pilotHealthy(api.pilotDevice(p.ID)) {

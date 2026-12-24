@@ -17,6 +17,11 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "rsh_https", "HTTPS required", "")
 		return
 	}
+	caller, scopeErr := api.callLeaseHolder(r.Context())
+	if scopeErr != nil {
+		writeError(w, 403, "rsh_session", "Authenticated session required", "")
+		return
+	}
 	if !api.updateBusy.TryLock() {
 		writeError(w, 409, "rsh_busy", "One stick at a time", "")
 		return
@@ -61,7 +66,7 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
-	receipt, e := api.rustTransport.SignedUpdate(ctx, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
+	receipt, e := api.rustTransport.SignedUpdate(ctx, caller, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
 	if e != nil {
 		writeUpdateError(w, ctx, e)
 		return

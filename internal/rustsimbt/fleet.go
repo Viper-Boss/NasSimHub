@@ -20,6 +20,7 @@ import (
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
+	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
 
 const fleetPrefix = "nsh:rsh-"
@@ -57,6 +58,7 @@ type DeviceView struct {
 	LineEpoch        uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
+	upload                            rustsimlan.UploadSession
 	readSync                          bool
 	afterSMS, afterCall, missedBefore int64
 	diagnostics                       Diagnostics
@@ -395,6 +397,11 @@ func applyRadioStatus(line *agentclient.Line, status LineStatus) {
 func (p *managedPeer) poll(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// The update path performs its own authenticated status and call reads.
+	// Don't contend for Core's auth lock or advance last_seen in the meantime.
+	if p.updating {
+		return nil
+	}
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
 		p.online = false

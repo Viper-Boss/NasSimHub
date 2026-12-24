@@ -200,6 +200,11 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	manager := api.updates.Load()
+	caller, scopeErr := api.callLeaseHolder(r.Context())
+	if scopeErr != nil {
+		writeError(w, 403, "rsh_session", "Authenticated session required", "")
+		return
+	}
 	if manager == nil || in.ID == "" {
 		writeError(w, 400, "rsh_package", "Invalid application or target", "")
 		return
@@ -211,7 +216,7 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 	defer api.updateBusy.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(145 * time.Second))
 	receipt, err := installCached(r.Context(), manager, in, func(ctx context.Context, data []byte, manifest string) (rustsimlan.UpdateReceipt, error) {
-		return api.rustTransport.SignedUpdate(ctx, in.ID, in.Username, in.Password, data, manifest, in.Target)
+		return api.rustTransport.SignedUpdate(ctx, caller, in.ID, in.Username, in.Password, data, manifest, in.Target)
 	})
 	if errors.Is(err, errStickCurrent) {
 		writeError(w, 409, "rsh_current", "No newer package for this stick", "")
