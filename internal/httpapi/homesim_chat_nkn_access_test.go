@@ -10,16 +10,15 @@ import (
 func TestNKNChatIsAdministratorOnly(t *testing.T) {
 	harness := newAdvHarness(t)
 
-	appendNKNChatMessage(nknChatMessage{Ts: 1, Dir: "in", Peer: "peer.nkn-address", Text: "for the owner", ID: "a1"})
-	t.Cleanup(func() {
-		nknChatMessages.mu.Lock()
-		nknChatMessages.mem = nil
-		nknChatMessages.mu.Unlock()
-	})
+	testChatStore(t)
+	if err := persistChat(nknChatMessage{Ts: 1, Dir: "in", Peer: "peer.nkn-address", Text: "for the owner", ID: "a1"}, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	member := harness.aliceClient()
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/nkn/chat/messages", ""},
+		{http.MethodGet, "/api/v1/nkn/chat/messages?attachment=1234", ""},
 		{http.MethodPost, "/api/v1/nkn/chat/clear", "{}"},
 		{http.MethodPost, "/api/v1/nkn/chat/send", `{"to":"peer.nkn-address","text":"hi"}`},
 		{http.MethodGet, "/api/v1/nkn/chat/peers", ""},

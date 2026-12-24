@@ -10,11 +10,13 @@ import (
 )
 
 func TestChatReceiptPeerAndHistory(t *testing.T) {
-	dir := t.TempDir()
-	oldDir, oldMem, oldRev := apiChatDir, nknChatMessages.mem, nknChatMessages.revision
-	apiChatDir = func() (string, bool) { return dir, true }
-	nknChatMessages.mem = nil
-	defer func() { apiChatDir = oldDir; nknChatMessages.mem = oldMem; nknChatMessages.revision = oldRev }()
+	dir := testChatStore(t)
+	appendNKNChatMessage := func(m nknChatMessage) {
+		t.Helper()
+		if err := persistChat(m, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	appendNKNChatMessage(nknChatMessage{Ts: 1, Dir: "in", Peer: "older", Text: "keep me"})
 	for i := 0; i < nknChatHistoryRead; i++ {
 		appendNKNChatMessage(nknChatMessage{Ts: 2, Dir: "in", Peer: "other", Text: "filler"})
