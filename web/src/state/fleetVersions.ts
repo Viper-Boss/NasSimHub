@@ -8,7 +8,7 @@ function nativeOrder(tag: string) {
   return [Number(match[1]), Number(match[2]), Number(match[3] || 0),
     match[4] === 'beta' ? 1 : match[4] === 'rc' ? 2 : 3, Number(match[5] || 0)]
 }
-export function compareVersions(installed: string | number, release?: PublishedUpdate) {
+export function compareVersions(installed: string | number, release?: PublishedUpdate): 'unchecked' | 'manual' | 'current' | 'ahead' | 'available' {
   if (!release) return 'unchecked'
   if (typeof installed === 'number') {
     const published = release.epoch ?? 0
