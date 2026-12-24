@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { CallSession, DeviceHardwareConfiguration, LineSummary } from '../api/types'
 import { callMediaState } from '../state/callMedia'
 import { quality } from '../state/quality'
+import { diagnostics } from '../i18n/voiceDiagnostics'
 import { voiceEvidence } from '../state/voiceEvidence'
 
 const props=defineProps<{
@@ -27,14 +28,14 @@ const rows=computed(()=>voiceEvidence(props,{
 
 <template>
   <details class="voice-evidence">
-    <summary class="ui-disclosure-summary">{{ zh?'VoLTE 通话诊断':'VoLTE diagnostics' }}</summary>
+    <summary class="ui-disclosure-summary">{{ diagnostics(zh).title }}</summary>
     <dl>
       <div v-for="[title,value,at] in rows" :key="title">
         <dt>{{ title }}</dt>
         <dd>{{ value }}<small v-if="at">{{ new Date(at).toLocaleString(locale) }}</small></dd>
       </div>
     </dl>
-    <small>{{ zh?'LTE 驻网只表示数据接入制式。IMS 为最近 24 小时内的设备检测，实际承载以当前通话上报为准。浏览器编码仅适用于本机与网关之间。':'LTE access alone cannot verify VoLTE. IMS shows a device check from the last 24 hours. The bearer comes from the active call. The browser codec covers only the link to this gateway.' }}</small>
+    <small>{{ diagnostics(zh).help }}</small>
   </details>
 </template>
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {fleetWord} from '../i18n/fleetHealth'
+import { pathName } from '../i18n/voiceDiagnostics'
 import { hubWord, issueName } from '../i18n/hubTools'
 import {onMounted, ref,computed} from 'vue'
 import {audioState} from '../state/audio'
@@ -43,7 +44,7 @@ const peak=(values:(number|null)[])=>{
 }
 const ms=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?Math.round(v)+' ms':'—'
 const pct=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v.toFixed(1)+'%':'—'
-const pathName=(path:string)=>path==='TURN 中继'?hubWord('relay'):path==='点对点直连'?hubWord('direct'):''
+
 type Metrics = {delay:number|null;jitter:number|null;loss:number|null;concealment?:number|null;firstAudioMs?:number|null}
 function metrics(row:Metrics,live=false){
   return [
