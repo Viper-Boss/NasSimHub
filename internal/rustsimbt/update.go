@@ -7,9 +7,7 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"strings"
-	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
@@ -109,6 +107,12 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 	if _, e = pinned.Device(ctx); e != nil {
 		return zero, rustsimlan.UpdateError("device")
 	}
+	// Read the device key before the final line and call checks. A busy
+	// Core can close the identity stream without producing a reply.
+	target, names, e := updateIdentity(ctx, *route, tlsAddress)
+	if e != nil {
+		return zero, e
+	}
 	status, e := pinned.Status(ctx)
 	if e != nil || !expected.matches(status.LineEpoch, status.Resources) {
 		return zero, rustsimlan.UpdateError("line")
@@ -116,26 +120,6 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 	if active, _, err := pinned.Calls(ctx); err != nil || active != nil {
 		return zero, rustsimlan.UpdateError("calls")
 	}
-	pin, _ := hex.DecodeString(route.Certificate)
-	conn, _, e := tlsRoute(ctx, route.Address, pin)
-	if e != nil {
-		return zero, rustsimlan.UpdateError("tls")
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-	if _, e = conn.Write([]byte{5}); e != nil {
-		return zero, rustsimlan.UpdateError("identity")
-	}
-	device := make([]byte, 32)
-	if _, e = io.ReadFull(conn, device); e != nil {
-		return zero, rustsimlan.UpdateError("identity")
-	}
-	conn.Close()
-	target, e := rustsimlan.ParseTarget("https://"+route.Address+":8443", hex.EncodeToString(device), route.Certificate)
-	if e != nil {
-		return zero, ErrInvalid
-	}
-	names := conn.ConnectionState().PeerCertificates[0].DNSNames
 	if action == "upload" && (username != "" || password != "") {
 		return rustsimlan.SignedUpdate(ctx, target, username, password, pkg, manifest, names...)
 	}
