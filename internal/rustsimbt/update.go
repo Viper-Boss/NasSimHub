@@ -72,35 +72,57 @@ func pairedUpdateKey(cred Credential, pin string) (ed25519.PrivateKey, error) {
 	defer clear(seed)
 	return ed25519.NewKeyFromSeed(seed), nil
 }
-func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string) (rustsimlan.UpdateReceipt, error) {
-	var zero rustsimlan.UpdateReceipt
+
+// A receipt uses its own pinned client. Serialize it with uploads, pairing
+// changes and other receipts, but keep polling, incoming calls and SMS live.
+type updateReservation struct {
+	peer       *managedPeer
+	route      NetworkRoute
+	credential Credential
+}
+
+func (r *updateReservation) release() {
+	r.peer.mu.Lock()
+	defer r.peer.mu.Unlock()
+	r.peer.updating, r.peer.readingReceipt = false, false
+}
+
+func (f *Fleet) reserveUpdate(id string, expected UpdateTarget, action string, delegated bool) (*updateReservation, error) {
 	f.mu.RLock()
 	peer := f.peers[id]
 	f.mu.RUnlock()
 	if peer == nil {
-		return zero, ErrInvalid
+		return nil, ErrInvalid
 	}
 	peer.mu.Lock()
+	defer peer.mu.Unlock()
 	// The peer may have been removed or rebound while the request waited.
 	f.mu.RLock()
 	current := f.peers[id] == peer
 	f.mu.RUnlock()
 	route := expected.route(peer.profile.Paths)
-	if !current || route == nil || !expected.matches(peer.epoch, peer.resources) || !peer.online || peer.updating || len(peer.call) > 0 || peer.client.OwnedCall() != "" {
-		peer.mu.Unlock()
-		return zero, rustsimlan.UpdateError("target")
+	if !current || route == nil || !expected.matches(peer.epoch, peer.resources) || !peer.online || peer.updating || peer.readingReceipt || len(peer.call) > 0 || peer.client.OwnedCall() != "" {
+		return nil, rustsimlan.UpdateError("target")
 	}
-	if (action == "receipt" || (action == "upload" && username == "" && password == "")) && peer.profile.UpdatePin != route.Certificate {
-		peer.mu.Unlock()
-		return zero, rustsimlan.UpdateError("grant")
+	if (action == "receipt" || (action == "upload" && delegated)) && peer.profile.UpdatePin != route.Certificate {
+		return nil, rustsimlan.UpdateError("grant")
 	}
 	if action == "grant" || action == "revoke" {
 		peer.upload.Reset()
 	}
-	credential := peer.profile.Credential
-	peer.updating = true
-	peer.mu.Unlock()
-	defer func() { peer.mu.Lock(); peer.updating = false; peer.mu.Unlock() }()
+	peer.readingReceipt = action == "receipt"
+	peer.updating = !peer.readingReceipt
+	return &updateReservation{peer: peer, route: *route, credential: peer.profile.Credential}, nil
+}
+
+func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string) (rustsimlan.UpdateReceipt, error) {
+	var zero rustsimlan.UpdateReceipt
+	reservation, err := f.reserveUpdate(id, expected, action, username == "" && password == "")
+	if err != nil {
+		return zero, err
+	}
+	defer reservation.release()
+	peer, route, credential := reservation.peer, &reservation.route, reservation.credential
 	// Do not authenticate over a different fallback route than the upload.
 	dial, e := networkDial(*route)
 	if e != nil {
