@@ -65,6 +65,13 @@ func (l *upgradeLog) open(dir string) {
 		l.loadFailed = true
 		return
 	}
+	// A restart breaks the observation window. Keep the receipt binding,
+	// but never count pre-restart samples toward a new healthy pair.
+	for i := range records {
+		if records[i].Finished == 0 && records[i].Request != "" {
+			records[i].interrupt()
+		}
+	}
 	l.entries = records
 }
 

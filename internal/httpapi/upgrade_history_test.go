@@ -202,3 +202,42 @@ func TestPartialComponentRollbackCannotMaskRestoreFailure(t *testing.T) {
 		t.Fatal(log.entries)
 	}
 }
+
+func TestUpgradeHistoryRestartRequiresFreshObservations(t *testing.T) {
+	for _, samples := range []int{1, 2} {
+		dir := t.TempDir()
+		var before, after, final upgradeLog
+		before.open(dir)
+		id := before.start("cached", "fixture", "219", "220", 1)
+		r := rustsimlan.UpdateReceipt{Request: "req", Manifest: "manifest", State: "received", Epoch: 220}
+		d := rustsimbt.DeviceView{ID: "fixture", Online: true, Registered: true, LineEpoch: 1, Seen: time.Now().Add(time.Second)}
+		d.Resources.Version = 220
+		before.change(id, func(row *upgradeEntry) {
+			row.submitted(r, nil, time.Now().UnixMilli())
+			for range samples {
+				row.observe(d)
+				d.Seen = d.Seen.Add(time.Second)
+			}
+		})
+		after.open(dir)
+		if len(after.entries) != 1 || after.entries[0].Status != "received" || after.entries[0].Seen != 0 {
+			t.Fatal("stale samples after restart", after.entries)
+		}
+		d.Seen = d.Seen.Add(10 * time.Minute)
+		after.change(id, func(row *upgradeEntry) { row.observe(d); row.observe(d) })
+		if after.entries[0].Status != "received" {
+			t.Fatal("first sample counted twice")
+		}
+		d.Seen = d.Seen.Add(time.Second)
+		after.change(id, func(row *upgradeEntry) { row.observe(d) })
+		if after.entries[0].Status != "running" {
+			t.Fatal("missing fresh observations")
+		}
+		r.Phase = "confirmed"
+		after.receipt(d.ID, r)
+		final.open(dir)
+		if len(final.entries) != 1 || final.entries[0].Status != "confirmed" {
+			t.Fatal("lost receipt binding or terminal outcome")
+		}
+	}
+}
