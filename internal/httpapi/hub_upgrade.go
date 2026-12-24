@@ -183,18 +183,22 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.updateBusy.Unlock()
+	historyID := api.hub.upgrades.start("native", "", current, item.Tag, 0, false)
 	if e := api.beforeHubUpdate(r.Context()); e != nil {
+		api.hub.upgrades.failure(historyID, "backup")
 		writeError(w, 409, "not_ready", "未确认通话空闲或备份失败，已取消升级", "")
 		return
 	}
 	f, e := os.CreateTemp(api.hub.dir, ".upgrade-*")
 	if e != nil {
+		api.hub.upgrades.failure(historyID, "queue")
 		writeError(w, 409, "busy", "升级任务已存在或目录不可用", "")
 		return
 	}
 	defer os.Remove(f.Name())
 	_, e = fmt.Fprintf(f, "{\"tag\":%q,\"created\":%d}\n", item.Tag, time.Now().Unix())
 	if err := f.Close(); err != nil || e != nil || os.Link(f.Name(), wait) != nil {
+		api.hub.upgrades.failure(historyID, "queue")
 		writeError(w, 503, "io_error", "无法提交升级任务", "")
 		return
 	}

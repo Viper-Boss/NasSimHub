@@ -101,6 +101,7 @@ func (api *API) updateApply(response http.ResponseWriter, request *http.Request)
 	case err != nil:
 		writeError(response, http.StatusServiceUnavailable, "updater_unavailable", "The software update could not be started", "")
 	default:
+		api.hub.upgrades.managed(operation, api.applicationVersion)
 		writeJSON(response, http.StatusAccepted, operation)
 	}
 }
@@ -115,6 +116,7 @@ func (api *API) updateStatus(response http.ResponseWriter, request *http.Request
 		writeError(response, http.StatusServiceUnavailable, "updater_unavailable", "The software update status is unavailable", "")
 		return
 	}
+	api.hub.upgrades.managed(operation, "")
 	writeJSON(response, http.StatusOK, operation)
 }
 

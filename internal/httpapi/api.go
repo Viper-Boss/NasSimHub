@@ -733,6 +733,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMForwarderHistory(response, request)
 	case "/api/v1/settings/homesim/forwarders/simulate":
 		api.postOnly(response, request, api.homeSIMForwarderSimulate)
+	case "/api/v1/settings/hub/upgrade-history":
+		api.getOnly(response, request, api.showUpgradeHistory)
 	case "/api/v1/settings/hub/upgrade":
 		api.postOnly(response, request, api.nativeUpdate)
 	case "/api/v1/settings/hub/auto-update":

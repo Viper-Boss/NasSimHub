@@ -66,7 +66,7 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
-	receipt, e := api.rustTransport.SignedUpdate(ctx, caller, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
+	receipt, e := api.submitStick(ctx, "upload", caller, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
 	if e != nil {
 		writeUpdateError(w, ctx, e)
 		return

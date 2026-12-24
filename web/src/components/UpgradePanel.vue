@@ -10,6 +10,8 @@ import SelectControl from './SelectControl.vue'
 import SoftwareUpdateCard from './SoftwareUpdateCard.vue'
 import {autoUpdateState} from '../state/autoUpdate'
 import AutoUpdateCard from './AutoUpdateCard.vue'
+import UpgradeHistory from './UpgradeHistory.vue'
+const historyRevision=ref(0)
 import './hubPanels.css'
 type Item={tag:string;preview:boolean;artifact:string;url:string;packaged:boolean}
 type State={arch:string;current:string;trusted:boolean;worker:boolean;native:boolean;managed:boolean;pending:boolean;newer?:boolean;release?:Item|null;job:{status?:string;tag?:string}}
@@ -36,11 +38,12 @@ async function run(action:'check'|'status'|'install'){
    checked.value=false
    error.value=action==='check'?hubWord('k143'):action==='install'?hubWord('k144'):hubWord('k145')
  }finally{
+   if(action==='install')historyRevision.value++
    loading.value='';clearTimeout(poll)
    if(!closed&&status.value?.pending&&tries++<90)poll=window.setTimeout(()=>run('status'),4000)
  }
 }
-watch(()=>autoUpdateState.result, result=>{if(result)void run('status')})
+watch(()=>autoUpdateState.result, result=>{if(result){historyRevision.value++;void run('status')}})
 onMounted(()=>run('status'))
 onUnmounted(()=>{closed=true;clearTimeout(poll)})
 </script>
@@ -59,6 +62,7 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
  </section>
  <AutoUpdateCard/>
  <SoftwareUpdateCard v-if="status?.managed"/>
+ <UpgradeHistory :revision="historyRevision"/>
  <div class="hub-split">
   <details class="hub-card">
    <summary class="ui-disclosure-summary">{{hubWord('k167')}}</summary>

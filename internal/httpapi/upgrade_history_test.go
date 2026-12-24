@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package httpapi
+
+import (
+	"encoding/binary"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
+	"github.com/human-agent65535/modemdeck/internal/updatecheck"
+)
+
+func TestUpgradeHistoryPersistenceAndBinding(t *testing.T) {
+	dir := t.TempDir()
+	var log upgradeLog
+	log.open(dir)
+	device := "device-private-01234567"
+	key := log.start("cached", device, "218", "219", 9, true)
+	r := rustsimlan.UpdateReceipt{Request: "private-request", Manifest: "private-manifest", Epoch: 219, State: "received"}
+	log.change(key, func(row *upgradeEntry) { row.submitted(r, nil, time.Now().UnixMilli()) })
+	st, err := os.Stat(log.path)
+	if err != nil || st.Mode().Perm() != 0600 {
+		t.Fatalf("history file %v %v", st, err)
+	}
+	api := &API{}
+	next := &api.hub.upgrades
+	next.open(dir)
+	r.Phase = "confirmed"
+	next.receipt("other", r)
+	for i := 0; i < 3; i++ {
+		bad := r
+		switch i {
+		case 0:
+			bad.Request += "2"
+		case 1:
+			bad.Manifest += "2"
+		case 2:
+			bad.Epoch++
+		}
+		next.receipt(device, bad)
+	}
+	rows, ok := next.snapshot()
+	if !ok || len(rows) != 1 || rows[0].Status != "received" || rows[0].Finished != 0 {
+		t.Fatal(rows)
+	}
+	next.expire(time.Now().Add(16 * time.Minute))
+	if next.entries[0].Status != "unknown" {
+		t.Fatal("timeout must not mean success")
+	}
+	next.receipt(device, r)
+	r.Phase = "restored"
+	next.receipt(device, r)
+	if next.entries[0].Status != "confirmed" {
+		t.Fatal(next.entries)
+	}
+	w := httptest.NewRecorder()
+	api.showUpgradeHistory(w, nil)
+	if strings.Contains(w.Body.String(), "private") || !strings.Contains(w.Body.String(), "01234567") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func TestUpgradeHistoryObservations(t *testing.T) {
+	row := upgradeEntry{upgradeSummary: upgradeSummary{Device: "test", From: "218", To: "219", Started: 1000, Status: "received"}, Line: 9, Request: "request", Delegated: true}
+	d := rustsimbt.DeviceView{ID: "test", Online: true, Registered: true, LineEpoch: 10, Seen: time.Unix(2, 0)}
+	d.Resources.Version = 219
+	row.observe(d)
+	d.LineEpoch = 9
+	row.observe(d)
+	row.observe(d)
+	if row.Status != "received" {
+		t.Fatal("duplicate or swapped SIM counted twice")
+	}
+	d.Seen = time.Unix(3, 0)
+	row.observe(d)
+	if row.Status != "running" || row.Finished != 0 {
+		t.Fatal(row)
+	}
+	d.Resources.Version = 218
+	d.Seen = time.Unix(4, 0)
+	row.observe(d)
+	if row.Status != "rollback" {
+		t.Fatal(row)
+	}
+}
+
+func TestUpgradeHistoryInstaller(t *testing.T) {
+	var log upgradeLog
+	log.start("native", "", "v1.1.0", "v1.2.0", 0, false)
+	at := time.Now().Unix()
+	s := installerStatus{Tag: "v1.2.0", Status: "success", At: at - 10}
+	log.native(s)
+	if log.entries[0].Status != "pending" {
+		t.Fatal("stale installer status")
+	}
+	s.At = at
+	s.Status = "rollback_failed"
+	log.native(s)
+	log.native(s)
+	if len(log.entries) != 1 || log.entries[0].Status != "rollback_failed" {
+		t.Fatal(log.entries)
+	}
+	log.start("native", "", "v1.1.0", "v1.2.0", 0, false)
+	log.native(s)
+	if log.entries[0].Status != "pending" {
+		t.Fatal("reused receipt")
+	}
+	base := time.Now()
+	op := updatecheck.Operation{ID: "docker", State: updatecheck.OperationRunning, TargetVersion: "1.3.0", StartedAt: base.Add(time.Minute).Format(time.RFC3339)}
+	log.managed(op, "1.1.0")
+	op.FinishedAt = base.Add(2 * time.Minute).Format(time.RFC3339)
+	op.State = updatecheck.OperationFailed
+	op.Components = []updatecheck.OperationComponent{{State: updatecheck.OperationComponentRolledBack}}
+	log.managed(op, "")
+	if len(log.entries) != 3 || log.entries[0].Status != "rollback" || log.entries[0].Finished-log.entries[0].Started != 60000 {
+		t.Fatal(log.entries)
+	}
+}
+
+func TestUpgradeHistoryBoundsAndFailure(t *testing.T) {
+	var l upgradeLog
+	key := l.start("native", "", "", "", 0, false)
+	for i := 0; i < historyLimit+5; i++ {
+		l.add(upgradeEntry{upgradeSummary: upgradeSummary{Finished: 1, Status: "success"}})
+	}
+	if len(l.entries) != historyLimit || l.entries[0].ID != key {
+		t.Fatal("lost active entry")
+	}
+	d := t.TempDir()
+	if err := os.WriteFile(d+"/upgrade-history.json", []byte("incomplete"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var broken upgradeLog
+	broken.open(d)
+	broken.start("native", "", "", "", 0, false)
+	if _, ok := broken.snapshot(); ok {
+		t.Fatal("false storage health")
+	}
+	if b, _ := os.ReadFile(broken.path); string(b) != "incomplete" {
+		t.Fatal("overwrote damaged history")
+	}
+	pkg := make([]byte, 120)
+	copy(pkg, "RSHAPP01")
+	n := copy(pkg[12:], `{"epoch":219}`)
+	binary.BigEndian.PutUint32(pkg[8:12], uint32(n))
+	if requestedEpoch(pkg) != "219" || requestedEpoch(pkg[:18]) != "" {
+		t.Fatal("invalid version hint")
+	}
+	var row upgradeEntry
+	row.submitted(rustsimlan.UpdateReceipt{}, rustsimlan.UpdateError("space"), 55)
+	if row.Reason != "space" || row.Status != "failed" {
+		t.Fatal(row)
+	}
+	row.submitted(rustsimlan.UpdateReceipt{}, rustsimlan.UpdateError("transfer"), 56)
+	if row.Status != "unknown" {
+		t.Fatal(row)
+	}
+}
