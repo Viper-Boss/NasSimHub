@@ -112,6 +112,8 @@ import SensitiveValue from './SensitiveValue.vue'
 import { maskIdentifier } from '../utils/privacy'
 import { lineDisplayAlias, lineDisplayCarrier, lineDisplayName } from '../utils/lineIdentity'
 import SelectControl from './SelectControl.vue'
+import { radioLabels } from '../i18n/radioLabels'
+import { radioEvidence } from '../utils/radioEvidence'
 import SignalBars from './SignalBars.vue'
 import StatePanel from './StatePanel.vue'
 import LoadingSkeletonBoundary from './skeletons/LoadingSkeletonBoundary.vue'
@@ -565,7 +567,34 @@ const selectedLineVoLTEAvailable = computed(
     selectedLineVoLTEEnabled.value &&
     hardware.value?.volte.modem_capability_enabled === true
 )
-const nodeCheck = computed(() => isRemoteNode.value ? hardware.value?.node_voice : undefined)
+const radioNow = ref(Date.now())
+let radioClock: number | undefined
+const radioCopy = computed(() => radioLabels(locale.value.startsWith('zh')))
+const radioStatus = computed(() => radioEvidence(selectedLine.value, selectedDevice.value, hardware.value,
+  radioNow.value, Boolean(bootstrapResource.error || devicesResource.error || selectedResource.value?.error)))
+const nodeCheck = computed(() => radioStatus.value.ims)
+const radioRefreshing = ref(false)
+async function refreshRadioStatus() {
+  const id = selectedLineID.value
+  if (!id || radioRefreshing.value || selectedResource.value?.savingOperation || selectedResource.value?.recovering) return
+  radioRefreshing.value = true
+  try {
+    await Promise.allSettled([loadDevices(true), loadBootstrap(true), loadDeviceConfiguration(id, true)])
+  } finally {
+    radioNow.value = Date.now()
+    radioRefreshing.value = false
+  }
+}
+// Re-evaluate only when evidence expires, with no extra device polling.
+watch([() => selectedDevice.value?.last_seen, () => hardware.value?.node_voice?.checked_at, radioNow],
+  ([lastSeen, checkedAt]) => {
+    window.clearTimeout(radioClock)
+    const now = Date.now()
+    const times = [Date.parse(lastSeen ?? ''), Date.parse(checkedAt ?? '')] as const
+    const next = [times[0] + 120_001, times[1] + 86_400_001, ...times].filter(t => t > now && t - now < 2_147_483_600)
+    if (next.length) radioClock = window.setTimeout(() => { radioNow.value = Date.now() }, Math.min(...next) - now + 10)
+  }, { immediate: true })
+watch([selectedDevice, hardware], () => { radioNow.value = Date.now() })
 const selectedVoiceModeTitle = computed(() => {
   if (selectedLineCall.value) return t('device.currentCallBearer')
   return nodeCheck.value ? nodeLabels.value.imsCheck : t('device.voiceMode')
@@ -581,7 +610,7 @@ const selectedVoiceModeLabel = computed(() => {
 })
 const voiceConfirmed = computed(() => selectedLineCall.value
   ? Boolean(selectedCallBearer.value)
-  : selectedLineVoLTEAvailable.value || ['volte', 'vowifi'].includes(nodeCheck.value?.result ?? ''))
+  : (!isRemoteNode.value && selectedLineVoLTEAvailable.value) || ['volte', 'vowifi'].includes(nodeCheck.value?.result ?? ''))
 const wifiConfirmed = computed(() => selectedLineCall.value
   ? selectedCallBearer.value === 'VoWiFi'
   : nodeCheck.value?.result === 'vowifi')
@@ -1524,6 +1553,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.clearTimeout(radioClock)
   releaseSystemMetrics()
 })
 
@@ -1874,16 +1904,16 @@ const channelBandwidthLabel = computed(() => {
                 <dt>{{ t('lines.signal') }}</dt>
                 <dd class="configuration-summary__signal">
                   <SignalBars
-                    :value="selectedLine?.signal_quality"
+                    :value="radioStatus.signal"
                     :flight-mode="hardware.flight_mode_known && hardware.flight_mode"
                   />
                   <span>
                     {{
                       hardware.flight_mode_known && hardware.flight_mode
                         ? t('device.flightMode')
-                        : selectedLine?.signal_quality == null
+                        : radioStatus.signal == null
                           ? '—'
-                          : `${selectedLine.signal_quality}%`
+                          : `${radioStatus.signal}%`
                     }}
                   </span>
                 </dd>
@@ -1938,23 +1968,41 @@ const channelBandwidthLabel = computed(() => {
                 <dt>{{ t('device.primaryPort') }}</dt>
                 <dd>{{ hardware.details.primary_port || selectedDevice?.port || '—' }}</dd>
               </div>
-              <div v-if="selectedDevice?.signal_dbm != null">
-                <dt>RSSI</dt>
-                <dd>{{ selectedDevice.signal_dbm }} dBm</dd>
-              </div>
-              <div v-if="selectedDevice?.signal_rsrp != null">
-                <dt>RSRP</dt>
-                <dd>{{ selectedDevice.signal_rsrp }} dBm</dd>
-              </div>
-              <div v-if="selectedDevice?.signal_rsrq != null">
-                <dt>RSRQ</dt>
-                <dd>{{ selectedDevice.signal_rsrq }} dB</dd>
-              </div>
-              <div v-if="hardware.details.snr != null">
-                <dt>SNR</dt>
-                <dd>{{ hardware.details.snr }} dB</dd>
-              </div>
+              <template v-if="radioStatus.device">
+                <div v-if="selectedDevice?.signal_dbm != null">
+                  <dt>RSSI</dt>
+                  <dd>{{ selectedDevice.signal_dbm }} dBm</dd>
+                </div>
+                <div v-if="selectedDevice?.signal_rsrp != null">
+                  <dt>RSRP</dt>
+                  <dd>{{ selectedDevice.signal_rsrp }} dBm</dd>
+                </div>
+                <div v-if="selectedDevice?.signal_rsrq != null">
+                  <dt>RSRQ</dt>
+                  <dd>{{ selectedDevice.signal_rsrq }} dB</dd>
+                </div>
+                <div v-if="hardware.details.snr != null">
+                  <dt>SNR</dt>
+                  <dd>{{ hardware.details.snr }} dB</dd>
+                </div>
+              </template>
             </dl>
+            <div v-if="selectedLine" class="radio-evidence">
+              <div>
+                <small>{{ radioCopy.snapshot }}</small>
+                <strong>{{ radioCopy[radioStatus.state] }}</strong>
+                <small v-if="radioStatus.previous != null && radioStatus.snapshotAt">{{ radioCopy.previous }} · {{ radioStatus.previous }}%</small>
+                <time v-if="radioStatus.snapshotAt">{{ new Date(radioStatus.snapshotAt).toLocaleString(locale) }}</time>
+              </div>
+              <div v-if="isRemoteNode">
+                <small>{{ radioCopy.ims }}</small>
+                <strong>{{ radioCopy[radioStatus.imsState] }}</strong>
+                <time v-if="radioStatus.imsAt">{{ new Date(radioStatus.imsAt).toLocaleString(locale) }}</time>
+              </div>
+              <button type="button" class="secondary-action" :disabled="radioRefreshing || !!selectedResource?.savingOperation || selectedResource?.recovering" @click="refreshRadioStatus">
+                <RotateCw :size="14" />{{ radioCopy.refresh }}
+              </button>
+            </div>
             <details v-if="hardware.details.ports.length" class="hardware-ports">
               <summary class="ui-disclosure-summary">
                 <span><Cable :size="16" />{{ t('device.portDetails') }}</span>
@@ -1989,7 +2037,7 @@ const channelBandwidthLabel = computed(() => {
               </div>
               <div v-if="activeTab === 'network'">
                 <dt>{{ t('lines.signal') }}</dt>
-                <dd>{{ selectedDevice?.signal_dbm != null ? selectedDevice.signal_dbm + ' dBm' : selectedLine?.signal_quality != null ? selectedLine.signal_quality + '%' : '—' }}</dd>
+                <dd>{{ radioStatus.device?.signal_dbm != null ? radioStatus.device.signal_dbm + ' dBm' : radioStatus.signal != null ? radioStatus.signal + '%' : '—' }}</dd>
               </div>
               <div v-else>
                 <dt>{{ numberCopy.title }}</dt>
@@ -3361,6 +3409,18 @@ const channelBandwidthLabel = computed(() => {
   font-size: 13px;
 }
 
+.radio-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-raised, transparent);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.radio-evidence > div { flex: 1 1 155px; min-width: 0; display: grid; gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.radio-evidence small, .radio-evidence time { color: var(--muted); font-size: 12px; }
 .configuration-summary__signal {
   display: flex;
   align-items: center;

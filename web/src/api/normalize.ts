@@ -269,7 +269,7 @@ export function parseMessage(value: unknown): Message {
   if (type !== 1 && type !== 2) throw new Error(`message.type 未知：${type}`)
   const reportedDeliveryStatus = stringValue(source, 'delivery_status')
   const deliveryStatus =
-    reportedDeliveryStatus || (type === 2 ? 'submitted' : '')
+    reportedDeliveryStatus || (type === 2 && !('delivery_status' in source) ? 'submitted' : '')
   if (
     deliveryStatus !== '' &&
     deliveryStatus !== 'submitted' &&
