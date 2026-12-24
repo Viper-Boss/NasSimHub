@@ -44,13 +44,13 @@ modemdeck migration restore -source-offline \
 
 ## 每周演练
 
-在隔离的 Linux 验证机使用 [service](../../deploy/migration/nassimhub-drill.service) 和 [timer](../../deploy/migration/nassimhub-drill.timer) 模板。要求 systemd 支持 LoadCredential，已建立无登录权限的专用账号 `nassimhub-drill`。默认程序路径为 `/opt/nassimhub/current/modemdeck`。提前将密钥单独置于 `/etc/nassimhub/migration.key`，限 root 读取。服务不联网、不修改输入包，只有临时演练目录可写。
+在隔离的 Linux 验证机使用 [service](../../deploy/restore-drill/nassimhub-drill.service) 和 [timer](../../deploy/restore-drill/nassimhub-drill.timer) 模板。要求 systemd 支持 LoadCredential，已建立无登录权限的专用账号 `nassimhub-drill`。默认程序路径为 `/opt/nassimhub/current/modemdeck`。提前将密钥单独置于 `/etc/nassimhub/migration.key`，限 root 读取。服务不联网、不修改输入包，只有临时演练目录可写。
 
 ```sh
 install -d -m 0750 -o root -g nassimhub-drill /var/lib/nassimhub-drill
 install -d -m 0700 -o nassimhub-drill /var/lib/nassimhub-drill/tmp
 install -m 0440 -o root -g nassimhub-drill /secure/export/hub.tgz.age /var/lib/nassimhub-drill/hub.tgz.age
-install -m 0644 deploy/migration/nassimhub-drill.service deploy/migration/nassimhub-drill.timer /etc/systemd/system/
+install -m 0644 deploy/restore-drill/nassimhub-drill.service deploy/restore-drill/nassimhub-drill.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl start nassimhub-drill.service
 journalctl -u nassimhub-drill.service -n 10
