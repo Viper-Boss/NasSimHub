@@ -62,8 +62,9 @@ func (s uploadStatus) spacePlan(size, installed uint64) *SpacePlan {
 	}
 	p := &SpacePlan{Package: size, Free: *u.Available, Upload: size + *u.Reserve}
 	t := s.TrialSpace
-	if t != nil && t.Format == 1 && t.SameVolume && t.Available != nil && *t.Available <= maxSafeBytes && t.Reserve != nil && *t.Reserve <= maxSafeBytes-2*size && t.Databases != nil && *t.Databases <= maxSafeBytes-2*size-*t.Reserve {
-		p.Free = min(p.Free, *t.Available)
+	if t != nil && t.Format == 1 && t.SameVolume && t.Available != nil && *t.Available == p.Free &&
+		t.Reserve != nil && *t.Reserve == *u.Reserve && *t.Reserve == 16<<20 &&
+		t.Databases != nil && *t.Databases <= maxSafeBytes-2*size-*t.Reserve {
 		trial := 2*size + *t.Databases + *t.Reserve
 		p.Trial = &trial
 	}
@@ -98,12 +99,12 @@ func (s uploadStatus) inventory(installed uint64) ([]uint64, *uint64) {
 		kept = append(kept, v.Epoch)
 	}
 	if c == nil || c.Format != 1 || c.Current != r.Current || c.Reclaimable == nil || c.Unlisted == nil || len(c.Reclaimable) > 6 || len(c.Unlisted) > 6 ||
-		(len(r.Backups) == 2) != (c.RotatesOut != nil) || c.RotatesOut != nil && c.RotatesOut.Version != r.Backups[1] {
+		(len(r.Backups) == 2) != (c.RotatesOut != nil) || c.RotatesOut != nil && (c.RotatesOut.Version != r.Backups[1] || c.RotatesOut.Bytes == nil || *c.RotatesOut.Bytes > maxSafeBytes) {
 		return kept, nil
 	}
 	var total uint64
 	for _, slot := range c.Unlisted {
-		if !accept(slot.Version) {
+		if !accept(slot.Version) || slot.Bytes == nil || *slot.Bytes > maxSafeBytes {
 			return kept, nil
 		}
 	}

@@ -25,6 +25,10 @@ func TestUploadAndTrialSpace(t *testing.T) {
 		}
 	}
 	*s.TrialSpace.Available = 58 * m
+	if plan().Trial != nil {
+		t.Fatal("mismatched sample")
+	}
+	*s.UploadSpace.Available = 58 * m
 	if p := plan(); *p.Trial-p.Free != 6*m || !p.blocked() {
 		t.Fatal("trial undercount")
 	}
