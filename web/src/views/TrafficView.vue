@@ -443,6 +443,7 @@ onMounted(() => {
               :runtime="lineRuntime(line)"
               :boot-epoch="snapshot?.boot_epoch"
               :observed-at="snapshot?.observed_at"
+              :stale="snapshot?.stale || !snapshot?.available"
               :today="usageFor('today', 'line', stableLineID(line))"
               :month="usageFor('month', 'line', stableLineID(line))"
             />
