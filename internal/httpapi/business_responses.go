@@ -146,6 +146,7 @@ func messageThreadResponses(threads []store.MessageThread) []messageThreadRespon
 }
 
 type messageResponseItem struct {
+	Delivery    string `json:"delivery_status"`
 	ID          int64  `json:"id"`
 	RequestID   string `json:"request_id,omitempty"`
 	LineID      string `json:"line_id"`
@@ -165,6 +166,7 @@ type messageResponseItem struct {
 
 func messageResponseItemFromStore(message store.Message) messageResponseItem {
 	return messageResponseItem{
+		Delivery:    string(message.DeliveryStatus),
 		ID:          message.ID,
 		RequestID:   message.RequestID,
 		LineID:      message.LineID,
