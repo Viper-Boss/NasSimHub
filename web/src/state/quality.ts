@@ -1,3 +1,5 @@
+import { callRecordingState } from './recording'
+import { readTiming, type MediaTiming } from '../utils/callReplay'
 import { adaptiveAudio, levelHistory, readHistory, type LevelHistory } from './linkQuality'
 import { reactive, ref } from 'vue'
 import { sessionState } from './session'
@@ -8,7 +10,7 @@ type Sample = {
   delay:number|null; jitter:number|null; codec:string; path:string
   concealed:number|null; samples:number|null
 }
-export type Report = { history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
+export type Report = { timing?:MediaTiming; history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
 function blank():Sample { return { rx:null, tx:null, lost:null, level:null, delay:null, jitter:null, codec:'', path:'', concealed:null, samples:null } }
 const ms=(v?:number)=>Number.isFinite(v)&&v!>=0?Math.round(v!*1000):null
 const count=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null
@@ -74,10 +76,10 @@ let owner=''
 function key(){return 'nsh.quality.v1.'+sessionState.userID}
 export function loadReports(){
   owner=key()
-  try{const data=JSON.parse(sessionStorage.getItem(owner)??'[]');reports.value=Array.isArray(data)?data.filter(x=>x&&Number.isFinite(x.at)).slice(0,20).map(row=>({...row,history:readHistory(row.history)})):[]}catch{reports.value=[]}
+  try{const data=JSON.parse(sessionStorage.getItem(owner)??'[]');reports.value=Array.isArray(data)?data.filter(x=>x&&Number.isFinite(x.at)).slice(0,20).map(row=>({...row,timing:readTiming(row.timing),history:readHistory(row.history)})):[]}catch{reports.value=[]}
 }
 export function clearReports(){reports.value=[];try{sessionStorage.removeItem(key())}catch{/* ephemeral */}}
-type AudioState={muted:boolean;inputLevel:number;inputRunning:boolean;playbackBlocked:boolean}
+type AudioState={callID?:string;muted:boolean;inputLevel:number;inputRunning:boolean;playbackBlocked:boolean}
 export function diagnose(s:Sample,m:AudioState,noRx:number,noTx:number,loss:number|null){
   if(m.playbackBlocked)return '浏览器暂停了声音，请点恢复播放'
   if(!m.muted&&!m.inputRunning)return '麦克风音轨未运行，请检查输入设备'
@@ -89,11 +91,29 @@ export function diagnose(s:Sample,m:AudioState,noRx:number,noTx:number,loss:numb
 }
 export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioState,remote:()=>[AudioContext|undefined,MediaStream|undefined,HTMLAudioElement?],activeAt?:number){
   loadReports()
-  const user=owner, started=Date.now()
+  const user=owner, started=Date.now(), observed=performance.now()
+  const callID = m.callID
+  const timing: MediaTiming = {
+    setupMs: activeAt === undefined ? null : Math.round(observed - activeAt),
+    spanMs: 0
+  }
+  const clock = () => Math.max(0, Math.round(performance.now() - observed))
+  function milestones() {
+    const at = clock()
+    const peer = getPeer()
+    if (callID && callID === callRecordingState.callID &&
+        callRecordingState.status === 'ready' && callRecordingState.recordingStatus === 'recording')
+      timing.recordingMs ??= at
+    if (peer && ['disconnected','failed'].includes(peer.connectionState))
+      timing.disconnectedMs ??= at
+    if (timing.disconnectedMs !== undefined && peer?.connectionState === 'connected')
+      timing.recoveredMs ??= at
+  }
+  milestones()
   let stopped=false,busy=false,old:Sample|undefined,last:RTCPeerConnection|undefined
   let adapt=adaptiveAudio()
   const history=levelHistory()
-  const elapsed=()=>Math.max(0,(Date.now()-started)/1000)
+  const elapsed=()=>clock()/1000
   let statsLevel:number|null=null,statsAt=0,lastFeedback=0
   const packets=ratio(),samples=ratio()
   let noRx=0,noTx=0,delay=0,n=0,maxJitter:number|null=null
@@ -144,6 +164,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   let source:MediaStreamAudioSourceNode|undefined,meter:AnalyserNode|undefined
   const wave=new Float32Array(512)
   const levels=setInterval(()=>{
+    milestones()
     const [context,stream,audio]=remote()
     if(source&&(source.context!==context||source.mediaStream!==stream)){
       source.disconnect();source=undefined;meter=undefined
@@ -177,7 +198,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     quality.muted=m.muted
     quality.recording=m.inputRunning
     quality.blocked=m.playbackBlocked
-    quality.seconds=Math.floor((Date.now()-started)/1000)
+    quality.seconds=Math.floor(elapsed())
     const up=connected&&!m.muted&&m.inputRunning&&Number.isFinite(m.inputLevel)?m.inputLevel:null
     history.add(elapsed(),up,quality.level)
     for(const [points,v] of [[quality.up,up],[quality.down,quality.level]] as const){
@@ -190,7 +211,8 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     quality.active=false
     if(user!==key()||(!old&&!history.data.up.length))return
     const {codec,path,firstAudioMs,interruptions}=quality
-    const report={codec,path,loss:packets.overall(),concealment:samples.overall(),firstAudioMs,interruptions,seconds:Math.round((Date.now()-started)/1000),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:'',history:history.data}
+    timing.spanMs=clock()
+    const report={timing,codec,path,loss:packets.overall(),concealment:samples.overall(),firstAudioMs,interruptions,seconds:Math.round(elapsed()),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:'',history:history.data}
     reports.value=[report,...reports.value].slice(0,20)
     try{sessionStorage.setItem(user,JSON.stringify(reports.value))}catch{/* session storage optional */}
   }

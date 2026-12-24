@@ -148,6 +148,7 @@ watch(
           v-if="recording.playable && recording.download_url"
           class="recording-list__player"
           :src="recording.download_url"
+          :expected-seconds="recording.duration_seconds"
           :label="t('recordings.segment', { number: recording.segment_index })"
           compact
         />

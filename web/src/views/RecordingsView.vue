@@ -22,6 +22,7 @@ import ListItemAvatarStatus from '../components/ListItemAvatarStatus.vue'
 import ListItemStatusRail from '../components/ListItemStatusRail.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import RecordingAudit from '../components/RecordingAudit.vue'
 import RecordingPlayer from '../components/RecordingPlayer.vue'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -753,6 +754,7 @@ onBeforeUnmount(() => {
               <RecordingPlayer
                 class="recording-player__controls"
                 :src="selected.download_url"
+                :expected-seconds="selected.duration_seconds"
                 :label="t('recordings.playback')"
               />
               <a
@@ -772,6 +774,8 @@ onBeforeUnmount(() => {
               :detail="unavailableDetail(selected)"
             />
           </section>
+
+          <RecordingAudit :recording="selected" />
 
           <section v-if="allowed && selected.playable" class="transcription">
             <div class="archive-row">

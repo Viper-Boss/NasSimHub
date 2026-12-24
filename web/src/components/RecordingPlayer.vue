@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { audioWord } from '../i18n/audioReview'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { earlyEnd } from '../utils/recordingAudit'
 import { waveform } from '../utils/recordingCenter'
 import { recordingText } from '../i18n/recordingCenter'
 import { Pause, Play } from '@lucide/vue'
@@ -14,6 +16,7 @@ import {
 const props = withDefaults(
   defineProps<{
     src: string
+    expectedSeconds?: number
     label?: string
     compact?: boolean
   }>(),
@@ -110,6 +113,11 @@ function onPause(event: Event): void {
 function onEnded(event: Event): void {
   playing.value = false
   syncTimeline(event.currentTarget as HTMLAudioElement)
+  const expected = Math.max(duration.value, props.expectedSeconds ?? 0)
+  if (earlyEnd(currentTime.value, expected)) {
+    playbackError.value = (audioWord(locale.value,'short')) +
+      ' · ' + playbackTime(currentTime.value) + ' / ' + playbackTime(expected)
+  }
 }
 
 function onError(): void {
