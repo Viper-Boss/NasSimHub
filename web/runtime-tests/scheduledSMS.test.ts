@@ -1,3 +1,4 @@
+import { ApiError } from '../src/api/types'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { expect, it, vi } from 'vitest'
@@ -52,5 +53,73 @@ it('only offers cancellation for pending messages and never calls the direct sen
   await flushPromises()
   expect(writeJSON).toHaveBeenCalledExactlyOnceWith('/api/v1/messages/scheduled', 'DELETE', { id: 'mock' }, 204)
   expect(panel.text()).toContain('已取消')
+  panel.unmount()
+})
+
+it('reconciles a worker winning the cancellation race without retrying DELETE', async () => {
+  vi.mocked(get).mockReset().mockResolvedValueOnce({ items: [{ ...task, state: 'pending' }] })
+    .mockResolvedValueOnce({ items: [{ ...task, state: 'submitted' }] })
+  vi.mocked(writeJSON).mockReset().mockRejectedValueOnce(new ApiError('started', 409, 'schedule_started'))
+  const panel = dialog()
+  await flushPromises()
+  await panel.get('article button').trigger('click')
+  await flushPromises()
+  expect(panel.get('article b').text()).toBe('已提交')
+  expect(panel.find('article button').exists()).toBe(false)
+  expect(writeJSON).toHaveBeenCalledTimes(1)
+  expect(panel.text()).not.toContain('已取消定时发送')
+  panel.unmount()
+})
+
+it('recovers a failed list read and pauses automatic refresh on access denial', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  vi.mocked(get).mockReset().mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ items: [{ ...task, state: 'pending' }] })
+    .mockRejectedValueOnce(new ApiError('denied', 403))
+  const panel = dialog()
+  try {
+    await flushPromises()
+    expect(panel.find('[role=alert]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(panel.find('article button').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(panel.find('article').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(get).toHaveBeenCalledTimes(3)
+  } finally { panel.unmount(); vi.useRealTimers() }
+})
+
+it('bounds read recovery after a lost cancellation reply and reconciles manually', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  vi.mocked(get).mockReset().mockResolvedValueOnce({ items: [{ ...task, state: 'pending' }] })
+    .mockRejectedValue(new Error('offline'))
+  vi.mocked(writeJSON).mockReset().mockRejectedValueOnce(new Error('lost reply'))
+  const panel = dialog()
+  try {
+    await flushPromises()
+    await panel.get('article button').trigger('click')
+    await flushPromises()
+    expect(panel.get('article button').attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(get).toHaveBeenCalledTimes(5)
+    vi.mocked(get).mockResolvedValueOnce({ items: [{ ...task, state: 'canceled' }] })
+    await panel.get('header button').trigger('click')
+    await flushPromises()
+    expect(panel.get('article b').text()).toBe('已取消')
+    expect(panel.text()).not.toContain('无法确认取消结果')
+    expect(writeJSON).toHaveBeenCalledTimes(1)
+  } finally { panel.unmount(); vi.useRealTimers() }
+})
+
+it('drops cached SMS immediately when access is revoked during cancellation', async () => {
+  vi.mocked(get).mockReset().mockResolvedValueOnce({ items: [{ ...task, state: 'pending' }] })
+  vi.mocked(writeJSON).mockReset().mockRejectedValueOnce(new ApiError('denied', 403))
+  const panel = dialog()
+  await flushPromises()
+  await panel.get('article button').trigger('click')
+  await flushPromises()
+  expect(panel.find('article').exists()).toBe(false)
+  expect(panel.find('[role=alert]').exists()).toBe(true)
+  expect(get).toHaveBeenCalledTimes(1)
   panel.unmount()
 })

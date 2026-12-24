@@ -22,6 +22,10 @@ const saving = ref(false)
 const notice = ref('')
 const error = ref('')
 const jobs = ref<ScheduledSMS[]>([])
+const listStale = ref(false)
+let pendingCancellation = ''
+let retryReads = 0
+const maxReadRetries = 3
 const when = ref(localTimeInput(new Date(Date.now() + 10 * 60000)))
 const instant = computed(() => parseLocalSchedule(when.value))
 const minimum = localTimeInput(new Date(Date.now() + 60000))
@@ -37,13 +41,35 @@ function problem(cause: unknown, fallback: string) {
   return cause instanceof ApiError && cause.code ? (copy.value.problems as Record<string, string>)[cause.code] || fallback : fallback
 }
 
+function stopOnDenied(cause: unknown): boolean {
+  if (!(cause instanceof ApiError) || (cause.status !== 401 && cause.status !== 403)) return false
+  jobs.value = []
+  notice.value = ''
+  pendingCancellation = ''
+  listStale.value = true
+  retryReads = maxReadRetries + 1
+  error.value = problem(cause, copy.value.errorLoad)
+  return true
+}
+
 async function refresh() {
   if (disposed || loading.value || creating.value || saving.value) return
   loading.value = true
   error.value = ''
   try {
-    jobs.value = await listScheduledSMS()
+    const next = await listScheduledSMS()
+    if (disposed) return
+    jobs.value = next
+    if (pendingCancellation && !next.some(job => job.id === pendingCancellation && job.state === 'pending')) {
+      notice.value = ''
+      pendingCancellation = ''
+    }
+    listStale.value = false
+    retryReads = 0
   } catch (cause) {
+    if (disposed || stopOnDenied(cause)) return
+    listStale.value = true
+    retryReads++
     error.value = problem(cause, copy.value.errorLoad)
   } finally {
     loading.value = false
@@ -78,8 +104,9 @@ async function confirmBooking() {
 }
 
 async function cancel(job: ScheduledSMS) {
-  if (saving.value || loading.value) return
+  if (saving.value || loading.value || listStale.value) return
   saving.value = true
+  pendingCancellation = ''
   notice.value = ''
   try {
     const accepted = await requestConfirmation({
@@ -92,14 +119,23 @@ async function cancel(job: ScheduledSMS) {
     notice.value = copy.value.canceled
     error.value = ''
   } catch (cause) {
-    error.value = problem(cause, copy.value.cancelError)
+    if (disposed || stopOnDenied(cause)) return
+    // A worker may already own the task, or the DELETE reply may be lost.
+    // Reconcile via GET only. Never repeat a write or assume cancellation.
+    pendingCancellation = job.id
+    listStale.value = true
+    retryReads = 0
+    notice.value = problem(cause, copy.value.cancelError)
   } finally { saving.value = false }
+  if (listStale.value) await refresh()
 }
 
 onMounted(() => {
   void refresh()
   timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible' && !error.value && jobs.value.some(job => ['pending', 'sending'].includes(job.state))) void refresh()
+    if (document.visibilityState !== 'visible') return
+    const active = jobs.value.some(job => ['pending', 'sending'].includes(job.state))
+    if (listStale.value ? retryReads <= maxReadRetries : active) void refresh()
   }, 10000)
 })
 onBeforeUnmount(() => { disposed = true; window.clearInterval(timer) })
@@ -143,7 +179,7 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(timer) })
           <p>{{ job.content }}</p>
           <small v-if="job.state === 'failed'" class="failed">{{ (copy.reasons as Record<string, string>)[job.reason || ''] || copy.sendError }}{{ copy.noRetry }}</small>
           <small v-else-if="job.state === 'uncertain'" class="uncertain">{{ copy.uncertain }}</small>
-          <button v-if="job.state === 'pending'" class="secondary-button" type="button" :disabled="saving || loading" @click="cancel(job)">{{ copy.cancel }}</button>
+          <button v-if="job.state === 'pending'" class="secondary-button" type="button" :disabled="saving || loading || listStale" @click="cancel(job)">{{ copy.cancel }}</button>
         </article>
       </template>
     </div>
