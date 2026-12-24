@@ -100,6 +100,7 @@ let recoveryStartedAt = 0
 let recoveryAttemptSeq = 0
 let restartInProgress = false
 let endQuality: (()=>void)|undefined
+let activeObservedAt: number | undefined
 
 function recoveryCopy() { return callRecoveryCopy(resolvedLocale()) }
 
@@ -503,7 +504,10 @@ function handleConnectionState(
       recoveryStartedAt = 0
     }
     if(!endQuality)void import('./quality').then(({observeQuality})=>{
-      if(token===generation&&peer===connection&&!endQuality)endQuality=observeQuality(()=>peer,callMediaState,()=>[microphonePipeline?.context,remoteStream])
+      if(token===generation&&peer===connection&&!endQuality) {
+        endQuality=observeQuality(()=>peer, callMediaState,
+          ()=>[microphonePipeline?.context, remoteStream, remoteAudio], activeObservedAt)
+      }
     }).catch(()=>{ /* An unavailable diagnostic chunk must never interrupt audio. */ })
     callMediaState.error = ''
     return
@@ -798,6 +802,8 @@ export function syncCallMedia(session: CallSession | null): void {
   stopResources()
   if (callMediaState.callID !== session.id || callMediaState.recoveryPhase !== 'recovering') resetRecoveryState()
   attemptedCallID = session.id
+  // A manual retry is not a new answer. Start before media negotiation.
+  activeObservedAt = callMediaState.callID === session.id ? undefined : performance.now()
   currentCallID = session.id
   callMediaState.callID = session.id
   callMediaState.status = 'requesting'

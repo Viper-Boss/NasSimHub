@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {fleetWord} from '../i18n/fleetHealth'
-import { hubWord } from '../i18n/hubTools'
+import { hubWord, issueName } from '../i18n/hubTools'
 import {onMounted, ref,computed} from 'vue'
 import {audioState} from '../state/audio'
 import {quality as q, reports, loadReports,clearReports} from '../state/quality'
@@ -41,22 +41,35 @@ const peak=(values:(number|null)[])=>{
   const known=values.filter((v):v is number=>v!=null)
   return known.length?level(Math.max(...known)):'—'
 }
-const ms=(v:number|null)=>v==null?'—':v+' ms'
-const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
+const ms=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?Math.round(v)+' ms':'—'
+const pct=(v?:number|null)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v.toFixed(1)+'%':'—'
+const pathName=(path:string)=>path==='TURN 中继'?hubWord('relay'):path==='点对点直连'?hubWord('direct'):''
+type Metrics = {delay:number|null;jitter:number|null;loss:number|null;concealment?:number|null;firstAudioMs?:number|null}
+function metrics(row:Metrics,live=false){
+  return [
+    [hubWord(live?'k118':'k130'),ms(row.delay)],
+    [hubWord(live?'k119':'k131'),ms(row.jitter)],
+    [hubWord(live?'k120':'k132'),pct(row.loss)],
+    [hubWord('concealment'),pct(row.concealment)],
+    [hubWord('firstAudio'),ms(row.firstAudioMs)]
+  ]
+}
 </script>
 <template>
   <section class="quality" :class="{mini:compact}">
     <div v-if="q.active" class="quality-live">
-      <div class="quality-title"><Activity :size="16"/> {{ q.path||hubWord('k112') }} · {{q.codec||hubWord('k113')}}</div>
+      <div class="quality-title"><Activity :size="16"/> {{ pathName(q.path)||hubWord('k112') }} · {{q.codec||hubWord('k113')}}</div>
       <small>{{hubWord('micStatus')}} {{q.muted?hubWord('muted'):q.recording?hubWord('capture'):hubWord('paused')}} · {{hubWord('speaker')}} {{output}}</small>
       <div v-for="(data,i) in [q.up,q.down]" :key="i" class="levels">
         <span>{{i?hubWord('k114'):hubWord('k115')}}</span>
         <div aria-hidden="true"><i v-for="(v,j) in data" :key="j" :style="{height:v==null?'0':Math.max(2,Math.sqrt(v)*10)+'%'}"/></div>
         <b>{{level(data.at(-1))}}</b>
       </div>
-      <div class="quality-metrics"><span>{{hubWord('k118')}} {{ms(q.delay)}}</span><span>{{hubWord('k119')}} {{ms(q.jitter)}}</span><span>{{hubWord('k120')}} {{pct(q.loss)}}</span></div>
+      <dl class="quality-metrics" :title="hubWord('qualityScope')+' '+hubWord('audioScope')">
+        <div v-for="[label,value] in metrics(q,true)" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
+      </dl>
       <small v-if="rating(q)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(q)}} / 100</small>
-      <p v-if="q.issue" role="status">{{q.issue}}</p>
+      <p v-if="q.issue" role="status">{{issueName(q.issue)}}</p>
     </div>
     <template v-if="!compact">
       <div class="quality-box">
@@ -67,11 +80,14 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
       <div class="quality-box">
         <button v-if="reports.length" @click="clearReports">{{hubWord('k124')}}</button><h3>{{hubWord('k125')}}</h3>
         <small>{{hubWord('k126')}}</small>
+        <small>{{hubWord('qualityScope')}} {{hubWord('audioScope')}}</small>
         <button v-if="reports.length" type="button" @click="exportReport">{{fleetWord(locale,'exportAnonymousMetrics')}}</button>
         <div v-for="r in reports" :key="r.at" class="quality-record">
           <strong>{{new Date(r.at).toLocaleString(locale)}} · {{r.seconds}} {{hubWord('k127')}}</strong>
-          <small>{{r.path||hubWord('k116')}} · {{r.codec||hubWord('k117')}} {{hubWord('k128')}} {{r.interruptions}} {{hubWord('k129')}}</small>
-          <div class="quality-metrics"><span>{{hubWord('k130')}} {{ms(r.delay)}}</span><span>{{hubWord('k131')}} {{ms(r.jitter)}}</span><span>{{hubWord('k132')}} {{pct(r.loss)}}</span></div>
+          <small>{{pathName(r.path)||hubWord('k116')}} · {{r.codec||hubWord('k117')}} {{hubWord('k128')}} {{r.interruptions}} {{hubWord('k129')}}</small>
+          <dl class="quality-metrics">
+            <div v-for="[label,value] in metrics(r)" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
+          </dl>
           <small v-if="rating(r)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(r)}} / 100</small>
           <div v-if="r.history" class="history">
             <small>{{fleetWord(locale,'peakSpan')}} {{r.history.span}}</small>
@@ -100,11 +116,18 @@ const pct=(v:number|null)=>v==null?'—':v.toFixed(1)+'%'
 .quality{display:grid;gap:15px;font-size:14px;color:var(--text)}
 .quality-box,.quality-live{border:1px solid var(--border);border-radius:18px;background:var(--surface);padding:20px}
 .mini{font-size:11px;width:100%}.mini .quality-live{padding:6px 0;border:none;background:none}
-.quality-title,.quality-metrics,.levels,.toggles{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.quality-title,.levels,.toggles{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .levels{color:var(--accent);margin:7px 0}.levels+.levels{color:#19bca3}.levels b{min-width:35px;text-align:right}
 .levels div{flex:1;display:flex;justify-content:flex-end;align-items:center;height:25px;gap:2px;background:linear-gradient(transparent 48%,var(--border) 48% 52%,transparent 52%)}
 .levels i{background:currentColor;border-radius:2px;width:1.35%}
-.quality-metrics{font-variant-numeric:tabular-nums;gap:6px 12px}.mini .quality-metrics{justify-content:center}
+.quality-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7em),1fr));gap:6px;margin:10px 0;font-variant-numeric:tabular-nums}
+.quality-metrics div{padding:8px;border-radius:10px;background:color-mix(in srgb,var(--accent) 7%,transparent);min-width:0;overflow-wrap:anywhere}
+.quality-metrics dt{color:var(--muted);font-size:.9em}
+.quality-metrics dd{margin:3px 0 0;font-weight:650;color:var(--text)}
+.mini .quality-metrics{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:6px 0}
+.mini .quality-metrics div{grid-column:span 2;padding:4px 2px}
+.mini .quality-metrics div:nth-last-child(-n+2){grid-column:span 3}
+.mini .quality-metrics dd{font-size:12px}
 .quality h3{margin:0 0 8px}.quality small,.quality-record{color:var(--muted);line-height:1.65}.quality small{display:block}
 .quality-record{border-top:1px solid var(--border);margin-top:15px;padding-top:15px}.quality-record strong{color:var(--text)}
 .toggles{margin-top:18px;gap:16px}.toggles input{accent-color:var(--accent)}.quality p{color:#d98c21;margin:6px 0}.quality button{float:right;background:none;color:var(--accent);border:none;cursor:pointer}

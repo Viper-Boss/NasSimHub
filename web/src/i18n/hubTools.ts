@@ -140,6 +140,19 @@ const labels = {
   k118: ["往返", "RTT"],
   k119: ["抖动", "Jitter"],
   k120: ["丢包", "Loss"],
+  concealment: ["补音比例", "Concealed"],
+  firstAudio: ["接通首声", "First audio"],
+  qualityScope: ["浏览器与网关之间的往返延迟、下行抖动、丢包和补音比例。实时比例取最近采样区间，报告按整段通话汇总。补音指浏览器为弥补缺失音频而生成的采样。", "RTT is between this browser and the gateway. Jitter, loss and concealed audio samples are inbound. Live ratios use the latest interval. Reports cover the session."],
+  audioScope: ["接通首声从本页收到接通状态计时，至首次检测到正在播放的非静音下行音频，约每 160 ms 采样。包含对方静音等待时间，无法测量时显示 —。", "First audio measures from this page observing an active call to detecting non-silent inbound playback, sampled about every 160 ms. Includes remote silence. — means unavailable."],
+  relay: ["TURN 中继", "TURN relay"],
+  direct: ["点对点直连", "Direct"],
+  blockedAudio: ["浏览器暂停了声音，请点恢复播放", "Audio paused. Resume playback."],
+  captureStopped: ["麦克风音轨未运行，请检查输入设备", "Microphone track stopped. Check your input device."],
+  mediaStopped: ["双向媒体停滞，请检查网络", "Audio stalled in both directions. Check your connection."],
+  receiveStopped: ["下行连续无新音频包，请检查远端或链路", "No new incoming packets. Check the remote device or network."],
+  sendStopped: ["有输入但上行无新包，请检查发送链路", "Microphone active but no new outgoing packets. Check the uplink."],
+  linkUnstable: ["链路波动，建议检查网络", "Unstable link. Check the network."],
+  statsUnavailable: ["浏览器暂未提供媒体统计", "Media stats are temporarily unavailable."],
   k121: ["浏览器语音处理", "Browser audio processing"],
   k122: ["设置从下次打开麦克风起生效，实际支持取决于浏览器。", "Changes apply the next time your microphone opens. Support depends on the browser."],
   k123: ["浏览器未允许保存偏好。", "The browser could not save these settings."],
@@ -233,4 +246,10 @@ const labels = {
 } as const
 export function hubWord(key:keyof typeof labels):string{
   return labels[key][String(i18n.global.locale.value).startsWith('zh')?0:1]
+}
+export function issueName(issue:string){
+  for(const key of ['blockedAudio','captureStopped','mediaStopped','receiveStopped','sendStopped','linkUnstable','statsUnavailable'] as const){
+    if(issue===labels[key][0])return hubWord(key)
+  }
+  return issue
 }
