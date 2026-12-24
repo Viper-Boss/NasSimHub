@@ -27,7 +27,7 @@ import {
   Trash2,
   X
 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { gateway } from '../api/client'
@@ -528,6 +528,7 @@ const voiceMediaDetail = computed(() => {
       return voiceMediaAvailable.value ? t('device.available') : t('device.unavailable')
   }
 })
+const VoiceEvidence = defineAsyncComponent(() => import('./VoiceEvidence.vue'))
 const selectedLineCall = computed(() => {
   const line = selectedLine.value
   if (!line) return null
@@ -2652,6 +2653,14 @@ const channelBandwidthLabel = computed(() => {
                 </span>
               </div>
             </div>
+            <VoiceEvidence
+              v-if="selectedLine && hardware.line_id === selectedLine.id"
+              :line="selectedLine"
+              :hardware="hardware"
+              :ims="nodeCheck"
+              :session="selectedLineCall"
+              :bearer="selectedCallBearer"
+            />
           </section>
 
           <section class="configuration-section">
