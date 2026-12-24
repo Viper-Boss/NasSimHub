@@ -1011,15 +1011,22 @@ func countServiceRequests(t *testing.T, database *sql.DB, predicate string) int 
 }
 
 type recordingEndpointOpener struct {
+	byCall   map[string]*recordingEndpoint
 	endpoint *recordingEndpoint
 	opens    atomic.Int32
 }
 
 func (o *recordingEndpointOpener) Open(
-	context.Context,
-	callmedia.ActiveCall,
+	_ context.Context,
+	call callmedia.ActiveCall,
 ) (callmedia.MediaEndpoint, error) {
 	o.opens.Add(1)
+	if o.byCall != nil {
+		if endpoint := o.byCall[call.ID]; endpoint != nil {
+			return endpoint, nil
+		}
+		return nil, callmedia.ErrEndpointUnavailable
+	}
 	return o.endpoint, nil
 }
 
@@ -1103,6 +1110,7 @@ func (f *memoryWriterFactory) New(
 	_ callmedia.OpusCodecFactory,
 ) (segmentWriter, string, error) {
 	writer := &memoryWriter{
+		callID:   callID,
 		writes:   make(chan struct{}, 8),
 		writeErr: f.writeErr,
 	}
@@ -1120,6 +1128,8 @@ func (f *memoryWriterFactory) count() int {
 }
 
 type memoryWriter struct {
+	callID   string
+	marker   byte
 	mu       sync.Mutex
 	frames   int64
 	finished bool
@@ -1127,7 +1137,7 @@ type memoryWriter struct {
 	writeErr error
 }
 
-func (w *memoryWriter) Write(callmedia.DuplexFrame) error {
+func (w *memoryWriter) Write(frame callmedia.DuplexFrame) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.finished {
@@ -1135,6 +1145,9 @@ func (w *memoryWriter) Write(callmedia.DuplexFrame) error {
 	}
 	if w.writeErr != nil {
 		return w.writeErr
+	}
+	if len(frame.DownlinkPCM) > 0 {
+		w.marker = frame.DownlinkPCM[0]
 	}
 	w.frames++
 	w.writes <- struct{}{}
@@ -1255,5 +1268,70 @@ func applyServiceTestCallPhase(
 		}},
 	}); err != nil {
 		t.Fatalf("ApplyHardwareSnapshot() error = %v", err)
+	}
+}
+
+func TestFourLineRecordingBindsEachSegmentToItsOwnAudio(t *testing.T) {
+	f := newServiceFixture(t, nil)
+	ctx := context.Background()
+	f.opener.byCall = make(map[string]*recordingEndpoint)
+	at := time.Now().UTC()
+	snapshot := store.HardwareSnapshot{BootEpoch: "boot-fixture", Revision: "four", ObservedAt: at}
+	for i := 1; i <= 4; i++ {
+		line := fmt.Sprintf("line-%d", i)
+		id := fmt.Sprintf("app-%d", i)
+		f.opener.byCall[id] = newRecordingEndpoint(f.endpoint.format)
+		snapshot.Lines = append(snapshot.Lines, store.HardwareLine{
+			ID: line, Model: "fixture", EquipmentIdentifier: fmt.Sprintf("99000000000008%d", i), State: "connected",
+			ICCID: fmt.Sprintf("890100000000000008%d", i), IMSI: fmt.Sprintf("44050000000008%d", i),
+		})
+		snapshot.Calls = append(snapshot.Calls, store.HardwareCall{
+			AppID: id, LineID: line, EndpointLineID: line, EndpointCallID: "same-on-all-four",
+			Direction: "incoming", Phase: "active", AudioPort: "rustsimhub:pcm", AudioEncoding: "pcm", AudioResolution: "s16le",
+			AudioRate: 8000, MediaAvailable: true, Revision: 1, ObservedAt: at,
+		})
+	}
+	if err := f.repository.ApplyHardwareSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range snapshot.Calls {
+		if _, err := f.repository.SetCallRecordingEnabled(ctx, call.AppID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writers := map[string]*memoryWriter{}
+	for range 4 {
+		w := receiveWriter(t, f.writers.created)
+		writers[w.callID] = w
+	}
+	for i, call := range snapshot.Calls {
+		f.opener.byCall[call.AppID].capture <- bytes.Repeat([]byte{byte(1 + i)}, f.endpoint.format.FrameBytes())
+	}
+	for i, call := range snapshot.Calls {
+		w := writers[call.AppID]
+		if w == nil {
+			t.Fatalf("no writer for %s", call.AppID)
+		}
+		select {
+		case <-w.writes:
+		case <-time.After(recordingTestTimeout):
+			t.Fatalf("no audio for %s", call.AppID)
+		}
+		w.mu.Lock()
+		marker := w.marker
+		w.mu.Unlock()
+		if marker != byte(i+1) {
+			t.Fatalf("mixed frame %d in %s", marker, call.AppID)
+		}
+		if _, err := f.service.SetEnabled(ctx, call.AppID, false); err != nil {
+			t.Fatal(err)
+		}
+		segments, err := f.repository.RecordingSegments(ctx, call.AppID)
+		if err != nil || len(segments) != 1 || segments[0].CallID != call.AppID || segments[0].Status != store.RecordingSegmentReady || filepath.Dir(segments[0].RelativePath) != call.AppID {
+			t.Fatalf("segment mismatch: %+v %v", segments, err)
+		}
 	}
 }

@@ -523,7 +523,9 @@ func (s *Service) commitSnapshotLocked(
 	hardwareSnapshot, lines := projectSnapshot(snapshot, health.Provider.BootEpoch)
 	for index := range hardwareSnapshot.Calls {
 		call := &hardwareSnapshot.Calls[index]
-		annotation, found := callAnnotations[call.EndpointCallID]
+		// Device-local call IDs can collide across paired sticks. AppID
+		// includes the endpoint line and SIM generation as well as the call.
+		annotation, found := callAnnotations[call.AppID]
 		if !found {
 			continue
 		}
@@ -1716,7 +1718,7 @@ func (s *Service) terminateEndpointCall(
 	if endpointCallID == "" {
 		return cause
 	}
-	requestID := stableInternalRequestID("end-call", reason, endpointCallID)
+	requestID := stableInternalRequestID("end-call", reason, stableInstanceID("call", endpointLineID, endpointCallID))
 	commandContext, cancel := context.WithTimeout(
 		context.WithoutCancel(normalizeContext(ctx)),
 		commandTimeout,
@@ -2158,7 +2160,7 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 		health,
 		snapshot,
 		map[string]callSnapshotAnnotation{
-			receipt.ResourceID: {
+			appID: {
 				requestID:      requestID,
 				fallbackNumber: number,
 			},
