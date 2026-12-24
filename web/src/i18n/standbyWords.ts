@@ -1,0 +1,43 @@
+const zh = {
+  calls: '接打电话',
+  sync: '同步短信',
+  send: '发送短信',
+  status: '仅查看状态',
+  claim: '确认由此 NAS 接管 ',
+  title: '备用 NAS 接管',
+  hint: '主机正常时，导出局域网设备清单并私下保存。仅含内网 IP、证书指纹和权限，不含密码。只在备用机导入你自己保存的清单。',
+  export: '导出主机清单',
+  import: '备用机导入',
+  invalid: '清单无效、重复或不含可接管的局域网设备。',
+  choose: '选择设备',
+  off: '本机短信转发与升级授权默认关闭',
+  bound: '本机已有绑定，请核对下方在线状态。',
+  check: '只读核验设备身份',
+  failed: '无法核验。请检查网络、绑定状态与设备证书，保留原授权。',
+  unknown: '接管结果未确认。先刷新两端绑定状态，不要重复提交。',
+  verified: '身份已核验。确认主 NAS 已停止、设备没有通话或升级后，在棒子「蓝牙」读取绑定，选择「授权备用 NAS 接管」。此操作会立即撤销旧授权，切回也需重新配对。',
+  code: '棒子一次性配对码',
+  accept: '确认接管此设备'
+}
+const en: typeof zh = {
+  calls: 'Calls',
+  sync: 'SMS sync',
+  send: 'Send SMS',
+  status: 'Status only',
+  claim: 'Take over on this NAS · ',
+  title: 'Standby NAS takeover',
+  hint: 'Save a private LAN plan before an outage. It includes addresses, certificate pins and permissions, no credentials. Import only your own file on the standby.',
+  export: 'Export primary plan',
+  import: 'Import on standby',
+  invalid: 'Invalid, duplicate or empty plan.',
+  choose: 'Select device',
+  off: 'NAS forwarding and update grants stay off',
+  bound: 'Bound locally. Check live status below.',
+  check: 'Verify identity without changes',
+  failed: 'Check connectivity, bindings and certificate. Keep the original authorization.',
+  unknown: 'Unconfirmed. Refresh both ends before trying again.',
+  verified: 'Identity verified. Stop the primary and confirm the stick is idle. Under Bluetooth on the stick, read bindings and authorize takeover. The old grant is revoked immediately. Failback needs new pairing.',
+  code: 'One-time stick code',
+  accept: 'Take over this device'
+}
+export const standbyWords = (locale: string) => locale.startsWith('zh') ? zh : en

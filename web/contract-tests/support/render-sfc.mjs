@@ -17,8 +17,8 @@
 // a whole card field -- several components deep -- and read what it says for
 // one device, rather than asserting on source text that a card "would" show
 // the right thing. Stylesheet imports are dropped: there is no layout here.
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
@@ -75,7 +75,16 @@ async function compileFile(file) {
     await mkdir(cacheRoot, { recursive: true })
     const name = `${createHash('sha256').update(code).digest('hex').slice(0, 16)}.mts`
     const output = new URL(name, cacheRoot)
-    await writeFile(output, code)
+    // Parallel test processes import the same content-addressed file. Never
+    // truncate a module while a sibling worker is importing its default export.
+    const staging = new URL(name + '.' + randomUUID() + '.tmp', cacheRoot)
+    try {
+      await writeFile(staging, code, { flag: 'wx' })
+      await rename(staging, output)
+    } catch (error) {
+      await unlink(staging).catch(() => {})
+      throw error
+    }
     return output
   })()
   compiledFiles.set(file.href, pending)

@@ -1,0 +1,45 @@
+import {afterEach,expect,it,vi} from 'vitest'
+import {mount,flushPromises} from '@vue/test-utils'
+import {createI18n} from 'vue-i18n'
+import Standby from '../src/components/StandbyPlan.vue'
+import {exportPlan} from '../src/state/standbyPlan'
+
+const {send,approve}=vi.hoisted(()=>({send:vi.fn(),approve:vi.fn()}))
+vi.mock('../src/api/client',()=>({fixtureMode:false,writeJSON:send}))
+vi.mock('../src/state/confirmation',()=>({requestConfirmation:approve}))
+afterEach(()=>vi.resetAllMocks())
+
+it.each(['wrong pin','cancel','unknown','success'])('operator-approved takeover: %s',async mode=>{
+ const wifi={address:'10.0.0.8',certificate:'ab'.repeat(32)}
+ const policy={sync_sms:true,calls:true,send_sms:false}
+ const file=exportPlan([{paths:{wifi},policy}])
+ const panel=mount(Standby,{props:{devices:[],disabled:false},global:{plugins:[createI18n({legacy:false,locale:'en-US'})]}})
+ try {
+  const details=panel.get('details')
+  details.element.setAttribute('open','')
+  await details.trigger('toggle')
+  const upload=panel.get('input[type=file]')
+  Object.defineProperty(upload.element,'files',{value:[{size:file.length,text:async()=>file}]})
+  await upload.trigger('change')
+  await flushPromises()
+  expect(send).not.toHaveBeenCalled()
+  send.mockResolvedValueOnce({verified:mode!=='wrong pin'})
+  await panel.findAll('button').find(b=>b.text().includes('Verify identity'))!.trigger('click')
+  await flushPromises()
+  expect(send.mock.calls[0][2]).toEqual({action:'standby_check',paths:{wifi}})
+  if (mode==='wrong pin') {
+    expect(panel.find('form').exists()).toBe(false)
+    return
+  }
+  approve.mockResolvedValueOnce(mode!=='cancel')
+  if (mode==='unknown') send.mockRejectedValueOnce(Error())
+  else send.mockResolvedValueOnce({device:{paths:{wifi}}})
+  await panel.get('input[type=password]').setValue('001234')
+  await panel.get('form').trigger('submit')
+  await flushPromises()
+  expect(send).toHaveBeenCalledTimes(mode==='cancel'?1:2)
+  if(mode!=='cancel') expect(send.mock.calls[1][2]).toEqual({action:'standby_claim',paths:{wifi},code:'001234',policy:{...policy,forward_sms:false}})
+  expect(Boolean(panel.emitted('refresh'))).toBe(mode==='success')
+  expect(panel.html()).not.toContain('001234')
+ } finally {panel.unmount()}
+})
