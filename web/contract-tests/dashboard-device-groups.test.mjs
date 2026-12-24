@@ -525,11 +525,16 @@ test('rendered: each group shows its own values; what B lacks is 未知 even tho
     assert.ok(second.text.includes(figure), `device B no longer shows its own ${figure}`)
   }
   // Nothing of A in B's group, and nothing of B in A's.
+  // A path-dependent Vue scope (e.g. data-v-912f3d0c) can look like a
+  // signal reading. Keep text, titles, data attributes and their values.
+  const withoutScope = html => html.replace(/\sdata-v-[a-f0-9]{8}(?=[\s>])/g, '')
+  const htmlA = withoutScope(first.html)
+  const htmlB = withoutScope(second.html)
   for (const figure of ['13%', '51.5', 'Fixture SoC A', '141', 'wwan0', '1650', '207', '-91', 'C0FFEE1', '1A2B', NODE_A]) {
-    assert.ok(!second.html.includes(figure), `device B's group shows device A's ${figure}`)
+    assert.ok(!htmlB.includes(figure), `device B's group shows device A's ${figure}`)
   }
   for (const figure of ['43%', NODE_B]) {
-    assert.ok(!first.html.includes(figure), `device A's group shows device B's ${figure}`)
+    assert.ok(!htmlA.includes(figure), `device A's group shows device B's ${figure}`)
   }
 
   // What B did not report reads 未知 -- in the tiles ...
