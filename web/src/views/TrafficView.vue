@@ -441,9 +441,10 @@ onMounted(() => {
               :line="line"
               :fallback="lineFallback(line)"
               :runtime="lineRuntime(line)"
+              :user-id="sessionState.userID"
               :boot-epoch="snapshot?.boot_epoch"
               :observed-at="snapshot?.observed_at"
-              :stale="snapshot?.stale || !snapshot?.available"
+              :stale="snapshot?.stale || !snapshot?.available || networkState.status === 'error'"
               :today="usageFor('today', 'line', stableLineID(line))"
               :month="usageFor('month', 'line', stableLineID(line))"
             />
