@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -348,12 +349,18 @@ func endpointID(agent string, epoch uint64) string {
 func (f *Fleet) OwnsEndpoint(id string) bool  { return strings.HasPrefix(id, fleetPrefix) }
 func (f *Fleet) OwnsMessageID(id string) bool { return strings.HasPrefix(id, messagePrefix) }
 func (f *Fleet) owning(id string) (*managedPeer, error) {
-	for _, p := range f.all() {
-		p.mu.Lock()
-		match := id == endpointID(p.profile.Credential.Agent, p.epoch) && p.epoch > 0
-		p.mu.Unlock()
-		if match {
-			return p, nil
+	// Do not wait for unrelated devices stuck polling SMS or reconnecting.
+	if i := strings.LastIndexByte(id, ':'); i > len(fleetPrefix) && strings.HasPrefix(id, fleetPrefix) {
+		f.mu.RLock()
+		p := f.peers[id[len(fleetPrefix):i]]
+		f.mu.RUnlock()
+		if p != nil {
+			p.mu.Lock()
+			match := id == endpointID(p.profile.Credential.Agent, p.epoch) && p.epoch > 0
+			p.mu.Unlock()
+			if match {
+				return p, nil
+			}
 		}
 	}
 	return nil, &agentclient.OperationError{Code: "not_available", Message: "RustSimHub line is unavailable"}
@@ -804,22 +811,46 @@ func (f *Fleet) OpenDirectMedia(ctx context.Context, line, id string, format cal
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.profile.settings().Calls || !p.online || len(p.call) != 1 || p.call[0].ID != id || p.call[0].State != "active" || p.client.OwnedCall() != id {
+	if endpointID(p.profile.Credential.Agent, p.epoch) != line || !p.profile.settings().Calls || !p.online || len(p.call) != 1 || p.call[0].ID != id || p.call[0].State != "active" || p.client.OwnedCall() != id {
 		return nil, callmedia.ErrEndpointUnavailable
 	}
 	if e = format.Validate(); e != nil {
 		return nil, e
 	}
-	return &directPCM{peer: p, id: id, format: format}, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Overlap route verification and transport setup with WebRTC negotiation.
+	// There is no PCM preface, call control or audio until Start rechecks
+	// ownership. The opener's context expires as soon as this method returns.
+	warmCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1200*time.Millisecond)
+	ready := make(chan net.Conn)
+	go func() {
+		defer close(ready)
+		defer cancel()
+		conn, err := p.client.connect(warmCtx, audioChannel)
+		if err != nil {
+			return
+		}
+		select {
+		case ready <- conn:
+		case <-warmCtx.Done():
+			conn.Close()
+		}
+	}()
+	return &directPCM{peer: p, id: id, epoch: p.epoch, format: format, warm: ready, cancelWarm: cancel}, nil
 }
 
 type directPCM struct {
-	mu     sync.Mutex
-	peer   *managedPeer
-	id     string
-	format callmedia.PCMFormat
-	pcm    *PCM
-	closed bool
+	mu         sync.Mutex
+	peer       *managedPeer
+	epoch      uint64
+	warm       <-chan net.Conn
+	cancelWarm context.CancelFunc
+	id         string
+	format     callmedia.PCMFormat
+	pcm        *PCM
+	closed     bool
 }
 
 func (d *directPCM) Format() callmedia.PCMFormat { return d.format }
@@ -836,23 +867,31 @@ func (d *directPCM) stream(ctx context.Context) (*PCM, error) {
 			return d.pcm, nil
 		}
 	}
+	// Retry only the media handshake. Never replay call control or audio.
+	// The same mutex makes uplink and downlink share the replacement stream.
 	var pcm *PCM
 	var e error
-	attempts := 1
-	if d.pcm != nil {
-		attempts = 3
-	}
-	for i := 0; i < attempts; i++ {
-		if i > 0 {
+	window, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
 			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(200 * time.Millisecond):
+			case <-window.Done():
+				return nil, window.Err()
+			case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
 			}
 		}
-		pcm, e = d.peer.client.OpenPCM(ctx, d.id)
+		if window.Err() != nil {
+			return nil, window.Err()
+		}
+		pcm, e = d.peer.client.openOwnedPCM(window, d.id, d.epoch, d.warm)
+		d.warm = nil
+		d.cancelWarm()
 		if e == nil {
 			break
+		}
+		if errors.Is(e, ErrInvalid) || errors.Is(e, ErrBluetoothDisabled) || (errors.Is(e, ErrDenied) && !errors.Is(e, errNoRoute)) {
+			return nil, e
 		}
 	}
 	if e != nil {
@@ -870,23 +909,23 @@ func (d *directPCM) ReadPCM(ctx context.Context, out []byte) error {
 	if len(out) != d.format.FrameBytes() {
 		return ErrInvalid
 	}
-	pcm, e := d.stream(ctx)
-	if e != nil {
-		return e
-	}
-	data, e := pcm.ReadDownlink(ctx)
-	if e != nil {
-		// Reopen only the already-owned active call. Never redial or replay audio.
-		pcm, e = d.stream(ctx)
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		pcm, e := d.stream(ctx)
 		if e != nil {
 			return e
 		}
-		data, e = pcm.ReadDownlink(ctx)
+		var data []byte
+		data, err = pcm.ReadDownlink(ctx)
+		if err == nil {
+			copy(out, data)
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
-	if e == nil {
-		copy(out, data)
-	}
-	return e
+	return err
 }
 func (d *directPCM) WritePCM(ctx context.Context, frame []byte) error {
 	pcm, e := d.stream(ctx)
@@ -894,12 +933,16 @@ func (d *directPCM) WritePCM(ctx context.Context, frame []byte) error {
 		return e
 	}
 	if e = pcm.WriteUplink(ctx, frame); e != nil {
+		if errors.Is(e, ErrInvalid) || ctx.Err() != nil {
+			return e
+		}
 		// A partial or lost frame is dropped rather than delivered twice.
 		_, e = d.stream(ctx)
 	}
 	return e
 }
 func (d *directPCM) Close() error {
+	d.cancelWarm()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.closed {

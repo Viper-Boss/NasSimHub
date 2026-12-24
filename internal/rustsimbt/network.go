@@ -243,6 +243,8 @@ func (s *SelectedPaths) SetWiFi(route NetworkRoute) error {
 	return nil
 }
 
+var errNoRoute = errors.New("no authenticated RustSimHub route")
+
 type routeCandidate struct {
 	name string
 	dial dialFunc
@@ -324,7 +326,7 @@ func (s *SelectedPaths) selectDial(ctx context.Context, channel byte, candidates
 		}
 	}
 	s.current = ""
-	return nil, fmt.Errorf("no authenticated RustSimHub route: %w", errors.Join(ErrDenied, ctx.Err()))
+	return nil, fmt.Errorf("%w: %w", errNoRoute, errors.Join(ErrDenied, ctx.Err()))
 }
 
 func hasUSBSubnet() bool {
