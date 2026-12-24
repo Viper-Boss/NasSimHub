@@ -22,6 +22,7 @@ import {
 import { isLand } from './networkGlobeGeometry'
 import OverlayDialog from './OverlayDialog.vue'
 import SelectControl from './SelectControl.vue'
+import CarrierQuery from './CarrierQuery.vue'
 
 const { locale } = useI18n()
 const t = computed(() => assetLabels(locale.value))
@@ -420,6 +421,7 @@ async function save(remove = false) {
             <History :size="14" />{{ t.history }} · {{ row.readings.length }}
           </button>
         </footer>
+        <CarrierQuery v-if="expanded === row.card.id && row.card.id.startsWith('line:') && !fixtureMode" :line="row.card.id.slice(5)" @received="reload(false)" />
         <div v-if="expanded === row.card.id" class="sim-table">
           <p v-if="!row.readings.length" class="sim-caption">{{ t.noHistory }}</p>
           <table v-else>

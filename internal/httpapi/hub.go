@@ -73,6 +73,7 @@ func hubParse(data []byte) (hubOptions, error) {
 }
 
 type hubRuntime struct {
+	carrier      sync.Mutex
 	upgrades     upgradeLog
 	mu           sync.Mutex
 	fleet        sync.Mutex
@@ -261,6 +262,7 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 		h.event("warning", "配置读取失败，自动化已暂停")
 	}
 	api.startAutoUpdate(ctx)
+	go api.watchCarrierQueries(ctx)
 	go api.watchUpgrades(ctx)
 	go api.hubWatch(ctx)
 	go api.hubCalls(ctx)

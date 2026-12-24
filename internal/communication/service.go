@@ -1834,6 +1834,14 @@ func resetTimer(timer *time.Timer, duration time.Duration) {
 	timer.Reset(duration)
 }
 
+type expectedSMSCardKey struct{}
+
+// WithExpectedSMSCard binds automatic queries to the card confirmed by the
+// owner. A regular client cannot set this internal-only dispatch constraint.
+func WithExpectedSMSCard(ctx context.Context, iccid string) context.Context {
+	return context.WithValue(ctx, expectedSMSCardKey{}, iccid)
+}
+
 func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (store.Message, error) {
 	const operation = "send message"
 	status, err := s.Status(ctx)
@@ -1845,6 +1853,9 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	})
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%s: %w", operation, err)
+	}
+	if expected, ok := ctx.Value(expectedSMSCardKey{}).(string); ok && (expected == "" || line.ICCID != expected || line.Roaming || line.EmergencyOnly) {
+		return store.Message{}, operationError(CodeUnavailable, operation, "scheduled SMS card changed", nil)
 	}
 	address, err := phone.ParseDestination(input.Number, line.HomeCountryISO)
 	if err != nil {
