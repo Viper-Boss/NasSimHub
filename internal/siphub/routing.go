@@ -129,12 +129,13 @@ func (d *featureDigits) input(digit string) (forward, target string) {
 	if digit == "#" {
 		number := strings.TrimPrefix(d.value, "**")
 		*d = featureDigits{}
-		if extensionNumber.MatchString(number) {
+		if extensionNumber.MatchString(number) || handoffCode.MatchString(number) {
 			return "", number
 		}
 		return
 	}
-	if len(d.value) < 7 {
+	// Retain one overflow character so an overlong code never matches its prefix.
+	if len(d.value) < 9 {
 		d.value += digit
 	}
 	d.expiry = time.After(6 * time.Second)
@@ -164,7 +165,7 @@ func (g *Gateway) replacePhone(ctx context.Context, bridge, oldID, newID string)
 	return false, g.ari.addToBridge(ctx, bridge, oldID)
 }
 
-func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, callID, bridge string, original *ringPhone, fail <-chan error) error {
+func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, callID, bridge string, original *ringPhone, fail <-chan error) (result error) {
 	var route LineRoute
 	for _, r := range g.config.Lines {
 		if r.LineID == identity.LineID {
@@ -173,6 +174,16 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 		}
 	}
 	current := original
+	backend, _ := g.backend.(handoffBackend)
+	ready := backend != nil && g.config.canHandoff(route, current.extension)
+	if reporter, ok := g.backend.(handoffReporter); ready && ok {
+		if unregister := reporter.SIPHandoffReady(identity, callID); unregister != nil {
+			defer unregister()
+		}
+	}
+	var handoff *Handoff
+	var handoffDone <-chan struct{}
+	var handoffExpiry <-chan time.Time
 	var pending *ringPhone
 	var answered, ended <-chan struct{}
 	var expires <-chan time.Time
@@ -181,6 +192,11 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 		answered, ended, expires = nil, nil, nil
 	}
 	defer func() {
+		// Closing PCM on commit may surface as an RTP error before Done
+		// wins the select. Always arbitrate before scheduling any hangup.
+		if handoff != nil && !handoff.Cancel() {
+			result = errHandedOff
+		}
 		g.dropPhone(pending)
 		if current != original {
 			g.dropPhone(current)
@@ -205,6 +221,14 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 			return nil
 		case err := <-fail:
 			return err
+		case <-handoffExpiry:
+			handoff.Cancel()
+			handoffExpiry = nil
+		case <-handoffDone:
+			if handoff.Committed() {
+				return errHandedOff
+			}
+			handoff, handoffDone, handoffExpiry = nil, nil, nil
 		case <-feature.expiry:
 			if feature.value == "*" {
 				if err := send("*"); err != nil {
@@ -223,7 +247,23 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 			if err := send(pass); err != nil {
 				return err
 			}
-			if pending == nil && route.canTransfer(current.extension, target) && g.backend.Authorize(ctx, identity) == nil {
+			if target == "" || pending != nil || handoff != nil || g.backend.Authorize(ctx, identity) != nil {
+				continue
+			}
+			if ready && handoffCode.MatchString(target) && g.config.canHandoff(route, current.extension) {
+				legCtx := context.WithValue(ctx, phoneEndedKey{}, (<-chan struct{})(current.leg.ended))
+				h, err := backend.BeginSIPHandoff(legCtx, identity, callID, target)
+				if h != nil {
+					if err != nil {
+						if !h.Cancel() {
+							return errHandedOff
+						}
+						continue
+					}
+					handoff, handoffDone = h, h.Done()
+					handoffExpiry = time.After(90 * time.Second)
+				}
+			} else if route.canTransfer(current.extension, target) {
 				pending = g.ringOne(ctx, target, current.extension)
 				if pending != nil {
 					answered, ended = pending.leg.answered, pending.leg.ended

@@ -23,6 +23,46 @@ type integrationBackend struct {
 	owners         map[string]string
 	dials, answers []string
 	uplink         map[string]int
+	accept         string
+	transferred    string
+	staleHangup    bool
+	dtmf           int
+}
+
+func (b *integrationBackend) BeginSIPHandoff(ctx context.Context, id airsimgw.Identity, callID, code string) (*Handoff, error) {
+	if code != "042619" || id.LineID != "sim-a" || b.KeepCall(ctx, id, callID) != nil {
+		return nil, airsimgw.ErrForbidden
+	}
+	h := NewHandoff(ctx)
+	go func() {
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				h.Cancel()
+				return
+			case <-h.Done():
+				return
+			case <-tick.C:
+				if _, err := os.Stat(b.accept); err != nil {
+					continue
+				}
+				_ = h.Commit(func() error {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					if b.owners[callID] != id.PairingID || b.active[callID].LineID != id.LineID {
+						return airsimgw.ErrConflict
+					}
+					b.transferred = callID
+					b.owners[callID] = "test-client"
+					return nil
+				})
+				return
+			}
+		}
+	}()
+	return h, nil
 }
 
 func (b *integrationBackend) Authorize(_ context.Context, id airsimgw.Identity) error {
@@ -62,6 +102,12 @@ func (b *integrationBackend) Dial(_ context.Context, id airsimgw.Identity, numbe
 func (b *integrationBackend) CallAction(_ context.Context, id airsimgw.Identity, callID, action, _, _ string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if action == "hangup" && callID == b.transferred {
+		b.staleHangup = true
+	}
+	if action == "dtmf" {
+		b.dtmf++
+	}
 	call, ok := b.active[callID]
 	if !ok || call.LineID != id.LineID {
 		return airsimgw.ErrNotFound
@@ -163,7 +209,8 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	b := &integrationBackend{active: map[string]airsimgw.Call{}, owners: map[string]string{}, uplink: map[string]int{}}
+	trigger := filepath.Join(root, "incoming-trigger")
+	b := &integrationBackend{active: map[string]airsimgw.Call{}, owners: map[string]string{}, uplink: map[string]int{}, accept: trigger + ".accept"}
 	m, err := NewManager(filepath.Join(root, "state"), Configuration{}, b, "http://127.0.0.1:18088/ari", "test", "TestFixtureARIOnly2026", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +239,6 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	if !m.Snapshot(ctx).Connected {
 		t.Fatal("ARI websocket not connected")
 	}
-	trigger := filepath.Join(root, "incoming-trigger")
 	go func() {
 		for ctx.Err() == nil {
 			if _, err := os.Stat(trigger); err == nil {
@@ -219,5 +265,9 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	}
 	if len(b.answers) != 2 || b.uplink["sim-a"] < 5 || b.uplink["sim-b"] < 5 {
 		t.Fatalf("answers=%v audio=%v", b.answers, b.uplink)
+	}
+	if b.dtmf != 0 || b.staleHangup || b.transferred == "" || b.owners[b.transferred] != "test-client" ||
+		b.active[b.transferred].LineID != "sim-a" || len(b.active) != 1 {
+		t.Fatal("expected only the transferred SIM A call to remain, without forwarded digits or stale SIP hangup")
 	}
 }

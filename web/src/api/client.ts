@@ -2325,13 +2325,13 @@ const realGateway: ConfiguredModemDeckGateway = {
     )
   },
 
-  async getCallMediaICEConfiguration(id: string, signal?: AbortSignal) {
+  async getCallMediaICEConfiguration(id: string, signal?: AbortSignal, ticket?: string) {
     const contract = callMediaICEContract(id)
     return parseCallMediaICEConfiguration(
       await writeJSON(
         contract.path,
         contract.method,
-        createCallMediaICEPayload(),
+        createCallMediaICEPayload(ticket),
         contract.successStatus,
         signal
       )
@@ -2342,14 +2342,15 @@ const realGateway: ConfiguredModemDeckGateway = {
     id: string,
     ownerToken: string,
     offerSDP: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ticket?: string
   ): Promise<string> {
     const contract = callMediaContract(id)
     return parseCallMediaResponse(
       await writeJSON(
         contract.path,
         contract.method,
-        createCallMediaPayload(ownerToken, offerSDP),
+        createCallMediaPayload(ownerToken, offerSDP, ticket),
         contract.successStatus,
         signal
       )

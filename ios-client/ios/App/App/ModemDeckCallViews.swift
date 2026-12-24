@@ -823,6 +823,157 @@ struct ModemDeckDialerView: View {
     }
 }
 
+private struct ModemDeckDeskHandoffView: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @Environment(\.dismiss) private var dismiss
+    @State private var calls: [ModemDeckCallSession] = []
+    @State private var target: ModemDeckCallSession?
+    @State private var ticket = ""
+    @State private var code = ""
+    @State private var deadline = Date.distantPast
+    @State private var invited = false
+    @State private var message = ""
+    @State private var busy = false
+    @State private var receiving = false
+
+    private func sourceLine(_ call: ModemDeckCallSession) -> String {
+        guard let line = controller.bootstrap?.lineCatalog.first(where: { $0.id == call.lineId }) else {
+            return text("线路信息暂不可用", "Line unavailable")
+        }
+        let number = line.phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let carrier = line.operatorName.isEmpty ? line.networkName : line.operatorName
+        let label = number.isEmpty ? line.lineLabel : number
+        let detail = [carrier, label].filter { !$0.isEmpty }.joined(separator: " · ")
+        return detail.isEmpty ? text("未上报号码", "Number unavailable") : detail
+    }
+
+    private func text(_ zh: String, _ en: String) -> String { controller.text(zh, en) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let target {
+                    Section {
+                        Text(target.displayName ?? target.remoteNumber).font(.headline)
+                        Text(sourceLine(target)).foregroundStyle(.secondary)
+                        if !ticket.isEmpty {
+                            if invited {
+                                Text(text("座机已授权，可在本机接听。", "Desk phone approved. Accept on this device."))
+                                Button(text("在本机接听", "Accept here")) { receiving = true }
+                                    .disabled(receiving || Date() >= deadline)
+                            } else {
+                                Text(text("在通话中的座机上按", "On the desk phone in this call, dial"))
+                                Text(verbatim: "**\(code)#").font(.title.monospacedDigit().bold())
+                            }
+                            Text(deadline, style: .timer).font(.subheadline.monospacedDigit())
+                        }
+                    }
+                } else {
+                    Section {
+                        ForEach(calls) { call in
+                            Button {
+                                target = call
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(call.displayName ?? call.remoteNumber).font(.headline)
+                                    Text(sourceLine(call)).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(text("选择座机通话以获取转接码", "Choose a desk call to get a transfer code"))
+                    }
+                }
+                if busy || receiving { ProgressView() }
+                if !message.isEmpty { Text(message) }
+            }
+            .navigationTitle(text("座机转接", "Desk phone transfer"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(text("关闭", "Close")) { dismiss() }.disabled(receiving)
+                }
+            }
+            .interactiveDismissDisabled(receiving)
+            .task(id: target?.id) {
+                do {
+                    busy = true
+                    defer { busy = false }
+                    if let target {
+                        let receipt = try await controller.api.handoff(callID: target.id, action: "create")
+                        guard let token = receipt.ticket, !token.isEmpty else {
+                            throw ModemDeckAPIError.invalidResponse
+                        }
+                        if Task.isCancelled {
+                            cancel(target.id, token)
+                            return
+                        }
+                        ticket = token
+                        guard receipt.state == "waiting", let digits = receipt.code,
+                              digits.range(of: "^[0-9]{6}$", options: .regularExpression) != nil,
+                              let expiry = receipt.deadline else { throw ModemDeckAPIError.invalidResponse }
+                        code = digits
+                        deadline = expiry
+                    } else {
+                        calls = try await controller.api.availableDeskCalls()
+                        if calls.isEmpty {
+                            message = text("暂无可转接的座机通话。", "No eligible desk calls.")
+                        }
+                    }
+                } catch {
+                    if !Task.isCancelled { fail() }
+                }
+            }
+            .task(id: ticket) {
+                guard let target, !ticket.isEmpty else { return }
+                let token = ticket
+                while !Task.isCancelled && token == ticket && !receiving {
+                    do {
+                        try await Task.sleep(nanoseconds: 800_000_000)
+                        if receiving { return }
+                        let receipt = try await controller.api.handoff(callID: target.id, action: "status", ticket: token)
+                        guard !Task.isCancelled, !receiving, token == ticket else { return }
+                        if let expiry = receipt.deadline { deadline = expiry }
+                        guard receipt.state == "waiting" || receipt.state == "invited" else {
+                            fail()
+                            return
+                        }
+                        invited = receipt.state == "invited"
+                    } catch {
+                        if Task.isCancelled || receiving { return }
+                    }
+                    if Date() >= deadline { fail(); return }
+                }
+            }
+            .task(id: receiving) {
+                guard receiving, let target else { return }
+                do {
+                    try await controller.callController.receiveHandoff(target, ticket: ticket)
+                    ticket = "" // CallKit now owns cancellation or completion.
+                    dismiss()
+                } catch {
+                    receiving = false
+                    fail()
+                }
+            }
+            .onDisappear {
+                if !receiving, let target, !ticket.isEmpty { cancel(target.id, ticket) }
+            }
+        }
+    }
+
+    private func cancel(_ id: String, _ token: String) {
+        Task { _ = try? await controller.api.handoff(callID: id, action: "cancel", ticket: token) }
+    }
+
+    private func fail() {
+        if let target, !ticket.isEmpty { cancel(target.id, ticket) }
+        ticket = ""
+        message = text("转接已失效或未能连接，请检查麦克风权限和网络后重新申请。",
+                       "Transfer expired or failed. Check microphone access and connectivity, then request a new code.")
+    }
+}
+
 struct ModemDeckCallsView: View {
     @ObservedObject var controller: ModemDeckSessionController
     @StateObject private var store: ModemDeckCallsStore
@@ -835,6 +986,7 @@ struct ModemDeckCallsView: View {
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
     @State private var selectedCallID: String?
+    @State private var showingHandoff = false
     @State private var batchBusy = false
     @State private var confirmBatchDelete = false
 
@@ -923,6 +1075,13 @@ struct ModemDeckCallsView: View {
     private var callListColumn: some View {
         VStack(spacing: 0) {
             ModemDeckPageHeader(title: controller.text("通话", "Calls"))
+            if controller.bootstrap?.capabilities.webrtcAudio == true {
+                Button { showingHandoff = true } label: {
+                    Label(controller.text("接收座机转接", "Receive desk call"), systemImage: "phone.arrow.down.left")
+                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .sheet(isPresented: $showingHandoff) { ModemDeckDeskHandoffView(controller: controller) }
+            }
             toolbar
             filterBar
             callList
@@ -2523,11 +2682,13 @@ struct ModemDeckActiveCallView: View {
                 }
             } else {
                 ModemDeckCallFooterAction(
-                    title: controller.text("挂断", "End"),
+                    title: call.direction == "handoff" && !isActive
+                        ? controller.text("取消转接", "Cancel")
+                        : controller.text("挂断", "End"),
                     icon: "phone.down.fill",
                     color: .red,
                     primary: true,
-                    disabled: callController.busy || !canHangup
+                    disabled: callController.busy || (!canHangup && !(call.direction == "handoff" && !isActive))
                 ) {
                     Task { await callController.end() }
                 }
@@ -2585,6 +2746,9 @@ struct ModemDeckActiveCallView: View {
             return isActive
                 ? controller.text("测试通话已接通", "Test call connected")
                 : controller.text("ModemDeck 测试通话", "ModemDeck Test Call")
+        }
+        if call.direction == "handoff" && !isActive {
+            return controller.text("正在连接座机通话…", "Connecting desk phone audio…")
         }
         switch call.state {
         case "ringing": return controller.text("来电", "Incoming Call")

@@ -260,7 +260,7 @@ onMounted(() => void load())
               <p class="sip-info">{{ w('Later groups ring only if the caller is still waiting. Auto shares 30 seconds across stages, with at least 4 seconds each.') }}</p>
             </div>
             <label class="sip-toggle"><input v-model="route.allow_transfer" type="checkbox" class="ui-check" />{{ w('Allow transfers during SIM calls') }}</label>
-            <p v-if="route.allow_transfer" class="sip-info">{{ w('Dial ** + extension + # and stay on the line until pickup. Only extensions in either group can receive transfers, including registered mobile SIP phones. Web and native app handoff is unavailable.') }}</p>
+            <p v-if="route.allow_transfer" class="sip-info">{{ w('On the desk phone dial **, the extension or six-digit code, then #. Get a code from the active call in the web or iOS client. Keep the desk phone connected until the other device accepts.') }}</p>
           </template>
         </article>
       </div>

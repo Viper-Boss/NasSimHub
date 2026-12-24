@@ -347,9 +347,9 @@ callMediaSource = replaceExactly(
 )
 callMediaSource = replaceExactly(
   callMediaSource,
-  'export function syncCallMedia(session: CallSession | null): void {\n  if (fixtureCallMediaPreview) {',
+  'export function syncCallMedia(session: CallSession | null, handoffTicket?: string): void {\n  if (fixtureCallMediaPreview) {',
   [
-    'export function syncCallMedia(session: CallSession | null): void {',
+    'export function syncCallMedia(session: CallSession | null, handoffTicket?: string): void {',
     '  if (nativeIOSMode) {',
     "    if (!session || session.phase !== 'active') {",
     "      setIdle('idle')",

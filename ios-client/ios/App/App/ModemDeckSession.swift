@@ -528,6 +528,30 @@ final class ModemDeckCallController: NSObject, ObservableObject, ModemDeckCallSt
         }
     }
 
+    func receiveHandoff(_ session: ModemDeckCallSession, ticket: String) async throws {
+        guard !busy, call == nil, session.handoffAvailable == true,
+              session.phase == "active", session.controlState == "occupied",
+              !ticket.isEmpty else { throw ModemDeckAPIError.invalidResponse }
+        busy = true
+        defer { busy = false }
+        let granted = await withCheckedContinuation { continuation in
+            ModemDeckPushCoordinator.shared.requestMicrophoneAccess { granted in
+                continuation.resume(returning: granted)
+            }
+        }
+        try Task.checkCancellation()
+        guard granted, call == nil else { throw ModemDeckCallAudioError.mediaUnavailable }
+        // Start a local CallKit session only. The existing desk call is already live.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ModemDeckPushCoordinator.shared.startOutgoingCall(
+                callID: session.id, lineID: session.lineId, remoteNumber: session.remoteNumber,
+                displayName: session.displayName ?? session.remoteNumber, handoffTicket: ticket
+            ) { result in
+                continuation.resume(with: result.map { _ in () })
+            }
+        }
+    }
+
     func answer() async {
         guard let call else { return }
         await perform { completion in

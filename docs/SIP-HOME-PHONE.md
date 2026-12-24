@@ -24,9 +24,9 @@ NasSimHub 使用独立的 Asterisk PJSIP 交换机接入标准 SIP 电话。家�
 
 在 SIM 路由中选择首轮分机。默认同时响铃，顺序模式按列表依次呼叫，可用上移按钮调整顺序。可以另选一组无人接听时同时响铃的分机。每轮可设 4–30 秒，留空按轮数平分 30 秒，每轮至少 4 秒。运营商提前结束来电时，后续分机不会响铃。
 
-每条 SIM 单独授权通话中转接，默认关闭。启用后，已接通的座机按 `**203#` 呼叫分机 203，等对方接听后原分机自动退出。无人接听约 20 秒后取消转接，原通话继续。提前挂机会结束通话。目标必须在该线路首轮或后备组内，不能转给自己或外线。使用 RFC 4733 按键，启用后双星号为保留前缀。手机需通过 SIP 软电话注册为分机，暂不支持网页与原生客户端之间的跨协议移交。
+每条 SIM 单独授权通话中转接，默认关闭。启用后，已接通的座机按 `**203#` 呼叫分机 203，等对方接听后原分机自动退出。无人接听约 20 秒后取消转接，原通话继续。提前挂机会结束通话。目标 SIP 分机必须在该线路首轮或后备组内，不能转给自己或外线。使用 RFC 4733 按键，启用后双星号为保留前缀。也可从本线路获授权的新版网页或 iOS 客户端申请六位码，座机按 `**六位码#` 后在目标设备确认接听。
 
-Choose simultaneous or ordered ringing per SIM. An optional separate fallback group rings together on no answer. Each stage lasts 4–30 seconds, or 30 seconds divided across stages with a minimum of four seconds. The cellular caller must still be ringing. Transfers are opt-in per SIM. During a connected SIM call, enter `**203#` via RFC 4733 and stay on the line until the new extension answers. The original handset stays connected if the target fails to answer within 20 seconds. Only other extensions in either group can receive transfers. Mobile SIP softphones must be registered as extensions. Web and native client handoff are not supported.
+Choose simultaneous or ordered ringing per SIM. An optional separate fallback group rings together on no answer. Each stage lasts 4–30 seconds, or 30 seconds divided across stages with a minimum of four seconds. The cellular caller must still be ringing. Transfers are opt-in per SIM. During a connected SIM call, enter `**203#` via RFC 4733 and stay on the line until the new extension answers. The original handset stays connected if the target fails to answer within 20 seconds. A SIP destination must be a different extension in either group. For an authorized web or iOS session, request a six-digit code on that device, dial `**code#` on the desk phone and accept on the receiving device.
 
 ## 安装与使用
 

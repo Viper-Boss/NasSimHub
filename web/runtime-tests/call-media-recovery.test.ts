@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type CallSession } from '../src/api/types'
-import { gateway } from '../src/api/client'
+import { gateway, writeJSON } from '../src/api/client'
+import { parseCallSession, createCallMediaICEPayload, createCallMediaPayload } from '../src/api/contract'
+import {
+  canRequestHandoff, cancelHandoff, createHandoff, handoff, receiveHandoff, reconcileHandoff
+} from '../src/state/callHandoff'
 import { callMediaState, shutdownCallMedia, syncCallMedia } from '../src/state/callMedia'
 
 vi.mock('../src/api/client', () => ({
   fixtureCallMediaPreview: false,
+  writeJSON: vi.fn(),
   gateway: {
     getCallMediaICEConfiguration: vi.fn(),
     exchangeCallMedia: vi.fn(),
@@ -86,11 +91,108 @@ describe('production browser media recovery', () => {
     vi.mocked(gateway.releaseCallMedia).mockResolvedValue(undefined)
   })
   afterEach(async () => {
+    reconcileHandoff(null)
     shutdownCallMedia()
     await settle()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+  })
+
+  function deskCall(): CallSession {
+    return parseCallSession({ ...session('desk/1'), control_state: 'occupied', handoff_available: true })
+  }
+  async function inviteDeskCall() {
+    const call = deskCall()
+    const refresh = vi.fn(async () => undefined)
+    const expires_at = new Date(Date.now() + 20_000).toISOString()
+    vi.mocked(writeJSON).mockResolvedValueOnce({ state: 'waiting', code: '123456', ticket: 'secret', expires_at })
+      .mockResolvedValue({ state: 'invited', expires_at })
+    await createHandoff(call, call.id, refresh)
+    expect(writeJSON).toHaveBeenCalledWith('/api/v1/calls/desk%2F1/handoff', 'POST',
+      { action: 'create' }, 200, undefined, 4000)
+    expect(handoff.code).toBe('123456')
+    receiveHandoff(call, call.id)
+    expect(gateway.getCallMediaICEConfiguration).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(800)
+    expect(handoff.stage).toBe('invited')
+    expect(handoff.code).toBe('')
+    expect(JSON.stringify(handoff)).not.toContain('secret')
+    receiveHandoff(call, 'different-call')
+    expect(gateway.getCallMediaICEConfiguration).not.toHaveBeenCalled()
+    return { call, refresh }
+  }
+
+  it('requires an explicit server grant and binds both provisional requests to the ticket', async () => {
+    expect(canRequestHandoff(session('owned'))).toBe(false)
+    expect(canRequestHandoff({ ...deskCall(), handoff_available: false })).toBe(false)
+    expect(canRequestHandoff({ ...deskCall(), phase: 'ringing' })).toBe(false)
+    expect(createCallMediaICEPayload()).toEqual({})
+    expect(createCallMediaICEPayload('secret')).toEqual({ handoff_ticket: 'secret' })
+    expect(createCallMediaPayload('owner', 'offer', 'secret')).toEqual({
+      owner_token: 'owner', offer_sdp: 'offer', handoff_ticket: 'secret'
+    })
+    const { call, refresh } = await inviteDeskCall()
+    receiveHandoff(call, call.id)
+    await settle()
+    expect(reconcileHandoff(call)).toBe(true)
+    expect(gateway.getCallMediaICEConfiguration).toHaveBeenCalledWith(call.id, expect.anything(), 'secret')
+    expect(gateway.exchangeCallMedia).toHaveBeenCalledWith(call.id, expect.any(String), 'offer', expect.anything(), 'secret')
+    expect(gateway.releaseCallMedia).not.toHaveBeenCalled()
+    callMediaState.muted = true
+    await vi.advanceTimersByTimeAsync(800)
+    expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'status', ticket: 'secret' })
+    callMediaState.muted = false
+    vi.mocked(writeJSON).mockResolvedValueOnce({ state: 'accepted' })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'status', ticket: 'secret', ready: true })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(reconcileHandoff({ ...call, control_state: 'owned' })).toBe(false)
+    expect(handoff.stage).toBe('idle')
+    syncCallMedia({ ...call, control_state: 'owned' })
+    expect(gateway.exchangeCallMedia).toHaveBeenCalledTimes(1)
+    shutdownCallMedia()
+    await settle()
+    expect(gateway.releaseCallMedia).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels pending transfer without releasing desk media, even after local ICE connected', async () => {
+    const { call, refresh } = await inviteDeskCall()
+    receiveHandoff(call, call.id)
+    await settle()
+    expect(callMediaState.status).toBe('active')
+    cancelHandoff(call.id)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(handoff.stage).toBe('idle')
+    expect(callMediaState.status).toBe('idle')
+    expect(gateway.releaseCallMedia).not.toHaveBeenCalled()
+    expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'cancel', ticket: 'secret' })
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('does not claim or release the phone on failed handoff negotiation', async () => {
+    const { call } = await inviteDeskCall()
+    vi.mocked(gateway.exchangeCallMedia).mockRejectedValueOnce(new Error('network'))
+    receiveHandoff(call, call.id)
+    await vi.advanceTimersByTimeAsync(800)
+    expect(handoff.stage).toBe('failed')
+    expect(gateway.releaseCallMedia).not.toHaveBeenCalled()
+    expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'cancel', ticket: 'secret' })
+  })
+
+  it('ignores delayed invitation replies after line replacement and refuses expired tickets', async () => {
+    const { call } = await inviteDeskCall()
+    vi.setSystemTime(Date.now() + 21_000)
+    receiveHandoff(call, call.id)
+    expect(handoff.stage).toBe('expired')
+    expect(gateway.exchangeCallMedia).not.toHaveBeenCalled()
+    const expiry = new Date(Date.now() + 60_000).toISOString()
+    vi.mocked(writeJSON).mockResolvedValueOnce({ state: 'waiting', code: '123456', ticket: 'late', expires_at: expiry })
+    const creating = createHandoff(call, call.id, vi.fn())
+    reconcileHandoff(session('another'))
+    await creating
+    expect(handoff.stage).toBe('idle')
+    expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'cancel', ticket: 'late' })
   })
 
   for (const error of [

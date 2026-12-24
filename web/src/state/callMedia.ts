@@ -168,6 +168,7 @@ function beginCallMediaRecovery(trigger: CallRecoveryTrigger, newAttempt = true)
 type MediaOwnership = {
   ownerToken: string
   claimed: boolean
+  handoffTicket?: string
   release: () => void
   cleanup: Promise<void>
 }
@@ -463,12 +464,13 @@ async function establishPeer(
 
   const offerSDP = connection.localDescription?.sdp
   if (!offerSDP) throw new Error(translate('runtime.audioOfferMissing'))
-  ownership.claimed = true
+  ownership.claimed = !ownership.handoffTicket
   const answerSDP = await gateway.exchangeCallMedia(
     callID,
     ownership.ownerToken,
     offerSDP,
-    signal
+    signal,
+    ownership.handoffTicket
   )
   if (generation !== token || currentCallID !== callID || peer !== connection) {
     return connection
@@ -517,6 +519,10 @@ function handleConnectionState(
     return
   }
   if (state === 'disconnected' || state === 'failed') {
+    if (ownership.handoffTicket) {
+      failConnection(callID, token, new Error(translate('runtime.callAudioConnectionFailed')))
+      return
+    }
     peerRecovering = true
     clearRecoveryWindow()
     callMediaState.status = 'recovering'
@@ -687,7 +693,8 @@ async function connect(
     }
     const configuration = await gateway.getCallMediaICEConfiguration(
       callID,
-      signal
+      signal,
+      ownership.handoffTicket
     )
     if (generation !== token || currentCallID !== callID) return
     iceConfiguration = configuration
@@ -720,7 +727,8 @@ async function connect(
 async function ownAndConnect(
   callID: string,
   token: number,
-  controller: AbortController
+  controller: AbortController,
+  handoffTicket?: string
 ): Promise<void> {
   try {
     if (!navigator.locks?.request) {
@@ -743,6 +751,7 @@ async function ownAndConnect(
         const ownership: MediaOwnership = {
           ownerToken: globalThis.crypto.randomUUID(),
           claimed: false,
+          handoffTicket,
           release: releaseLock,
           cleanup
         }
@@ -774,7 +783,16 @@ async function ownAndConnect(
   }
 }
 
-export function syncCallMedia(session: CallSession | null): void {
+// The peer may connect while the desk phone still owns the call. Only
+// promote this specific pending peer after the server confirms the switch.
+export function acceptHandoffMedia(callID: string, ticket: string): void {
+  if (currentCallID === callID && mediaOwnership?.handoffTicket === ticket) {
+    mediaOwnership.handoffTicket = undefined
+    mediaOwnership.claimed = true
+  }
+}
+
+export function syncCallMedia(session: CallSession | null, handoffTicket?: string): void {
   if (fixtureCallMediaPreview) {
     if (!session || session.phase !== 'active') {
       attemptedCallID = ''
@@ -792,7 +810,7 @@ export function syncCallMedia(session: CallSession | null): void {
     setIdle('idle')
     return
   }
-  if (!session.media_available) {
+  if (!session.media_available && !handoffTicket) {
     attemptedCallID = ''
     setIdle('unavailable', session.id)
     return
@@ -813,7 +831,7 @@ export function syncCallMedia(session: CallSession | null): void {
   const token = generation
   const controller = new AbortController()
   mediaLockAbort = controller
-  void ownAndConnect(session.id, token, controller)
+  void ownAndConnect(session.id, token, controller, handoffTicket)
 }
 
 export function canRecoverCallMedia(callID: string): boolean {

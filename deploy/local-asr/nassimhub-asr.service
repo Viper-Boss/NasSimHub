@@ -1,0 +1,34 @@
+[Unit]
+Description=NasSimHub offline Chinese transcription
+RequiresMountsFor=/vol2/nassimhub-asr
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/vol2/nassimhub-asr
+ExecStart=/usr/bin/python3 -IB /vol2/nassimhub-asr/asr.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET
+SystemCallFilter=~connect
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+MemoryMax=640M
+MemorySwapMax=0
+TasksMax=64
+LimitCORE=0
+Nice=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

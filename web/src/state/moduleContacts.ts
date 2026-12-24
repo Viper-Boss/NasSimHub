@@ -6,6 +6,7 @@ export type Point = {
   temperature: number | null
   memory: number | null
   signal: number | null
+  rsrp?: number | null
   free: number | null
   uptime: number
 }
@@ -15,6 +16,7 @@ export type Vitals = {
   online: number | null
   temperature: number | null
   signal: number | null
+  rsrp: number | null
   ims: 'volte' | 'vowifi' | 'unregistered' | 'unknown'
   alerts: string[]
   history: Point[]
@@ -30,13 +32,25 @@ type Peer = {
   resources?: { temperature_c?: number | null }
   diagnostics?: {
     voice?: string; alerts?: string[]; history?: Point[] | null
-    online_seconds?: number; signal?: number | null
+    online_seconds?: number; signal?: number | null; rsrp?: number | null
   }
   paths?: { wifi?: Route; usb?: Route }
 }
 
 function measurement(n: unknown, min: number, max: number) {
   return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max ? n : null
+}
+
+export function validRsrp(value: unknown) {
+  return measurement(value, -160, -40)
+}
+
+// Prefer reported quality, including a real 0%. Never synthesize a
+// percentage from LTE reference signal power or fall back to old samples.
+export function nodeSignal(vitals: Vitals) {
+  if (!vitals.registered) return null
+  if (vitals.signal != null) return vitals.signal + '%'
+  return vitals.rsrp != null ? vitals.rsrp + ' dBm' : null
 }
 
 function snapshot(peer: Peer, history: boolean): Vitals {
@@ -49,6 +63,7 @@ function snapshot(peer: Peer, history: boolean): Vitals {
     online: active ? measurement(d?.online_seconds, 0, Number.MAX_SAFE_INTEGER) : null,
     temperature: active ? measurement(peer.resources?.temperature_c, -80, 150) : null,
     signal: registered ? measurement(d?.signal, 0, 100) : null,
+    rsrp: registered ? validRsrp(d?.rsrp) : null,
     ims: ims === 'volte' || ims === 'vowifi' || ims === 'unregistered' ? ims : 'unknown',
     alerts: !active ? ['offline'] : Array.isArray(d?.alerts) ? d.alerts.filter(k => typeof k === 'string') : [],
     history: history && Array.isArray(d?.history) ? d.history.slice(-120).filter(p => p && Number.isFinite(Date.parse(p.at))) : []

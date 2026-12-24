@@ -12,8 +12,9 @@ import (
 )
 
 type callMediaRequest struct {
-	OwnerToken string `json:"owner_token"`
-	OfferSDP   string `json:"offer_sdp"`
+	HandoffTicket string `json:"handoff_ticket,omitempty"`
+	OwnerToken    string `json:"owner_token"`
+	OfferSDP      string `json:"offer_sdp"`
 }
 
 type callMediaReleaseRequest struct {
@@ -24,7 +25,9 @@ type callMediaResponse struct {
 	AnswerSDP string `json:"answer_sdp"`
 }
 
-type callMediaICEConfigurationRequest struct{}
+type callMediaICEConfigurationRequest struct {
+	HandoffTicket string `json:"handoff_ticket,omitempty"`
+}
 
 type callMediaICEConfigurationResponse struct {
 	ICEServers         []rtcconfig.ICEServer `json:"ice_servers"`
@@ -72,6 +75,10 @@ func (api *API) exchangeCallMedia(
 	}
 	var input callMediaRequest
 	if !decodeJSONBody(response, request, &input) {
+		return
+	}
+	if input.HandoffTicket != "" {
+		api.exchangeHandoff(response, request, callID, input)
 		return
 	}
 	holderID, err := api.callLeaseHolder(request.Context())
@@ -162,7 +169,12 @@ func (api *API) callMediaICEConfiguration(
 		)
 		return
 	}
-	if err := api.callLeases.Require(
+	if input.HandoffTicket != "" {
+		if !api.handoffAllowed(request, callID, input.HandoffTicket) {
+			handoffFailure(response)
+			return
+		}
+	} else if err := api.callLeases.Require(
 		request.Context(),
 		callID,
 		holderID,

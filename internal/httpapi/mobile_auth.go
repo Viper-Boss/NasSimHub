@@ -156,6 +156,9 @@ func mobileAPIRequestAllowed(request *http.Request) bool {
 	if !strings.HasPrefix(request.URL.Path, "/api/v1/") {
 		return false
 	}
+	if _, ok := handoffResource(request.URL.Path); ok {
+		return request.Method == http.MethodPost
+	}
 	switch request.URL.Path {
 	case "/api/v1/setup", "/api/v1/login", "/api/v1/session":
 		return false
