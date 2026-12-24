@@ -1,10 +1,11 @@
-import type { Point } from './moduleContacts'
+import { validRsrp, type Point } from './moduleContacts'
 
-export type Metric = 'cpu' | 'memory' | 'temperature' | 'signal' | 'free'
+export type Metric = 'cpu' | 'memory' | 'temperature' | 'signal' | 'rsrp' | 'free'
 
 function reading(point: Point, key: Metric) {
   const v = point[key]
   if (v == null || !Number.isFinite(v)) return null
+  if (key === 'rsrp') return validRsrp(v)
   if (key === 'free') return v < 0 ? null : v / 1048576
   if (key === 'temperature') return v >= -80 && v <= 150 ? v : null
   return v >= 0 && v <= 100 ? v : null
@@ -17,8 +18,8 @@ export function vitalSeries(points: Point[], key: Metric) {
   const min = Math.min(...valid)
   const max = Math.max(...valid)
   const fixed = key !== 'temperature' && key !== 'free'
-  const floor = fixed ? 0 : min - Math.max((max-min) * .08, .5)
-  const span = fixed ? 100 : max + min - 2 * floor
+  const floor = key === 'rsrp' ? -160 : fixed ? 0 : min - Math.max((max-min) * .08, .5)
+  const span = key === 'rsrp' ? 120 : fixed ? 100 : max + min - 2 * floor
   const start = Date.parse(points[0]!.at)
   const end = Date.parse(points[points.length-1]!.at)
   let path = ''
