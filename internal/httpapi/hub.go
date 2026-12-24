@@ -282,6 +282,7 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	backups := h.archives()
 	state["backups"] = backups
 	state["backupSummary"] = h.backupSummary(backups)
+	state["localRecordingReady"] = localRecordingBase() != "" && api.recordings != nil && api.settingsSecrets != nil
 	state["inbox"] = api.hubInbox()
 	writeJSON(w, 200, state)
 }

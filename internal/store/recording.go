@@ -812,6 +812,16 @@ func (s *Store) RecordingEntries(
 		conditions = append(conditions, condition)
 		arguments = append(arguments, values...)
 	}
+	// A month prefix is a virtual archive. Filter before pagination, and
+	// keep the original query in the cursor so one month's cursor cannot
+	// resume another month. No paths or recording identities are changed.
+	if prefix, term, _ := strings.Cut(query.Search, " "); strings.HasPrefix(prefix, "@") {
+		if month, e := time.Parse("2006-01", strings.TrimPrefix(prefix, "@")); e == nil {
+			conditions = append(conditions, `COALESCE(recording.started_at, recording.created_at) >= ? AND COALESCE(recording.started_at, recording.created_at) < ?`)
+			arguments = append(arguments, databaseTime(month), databaseTime(month.AddDate(0, 1, 0)))
+			query.Search = strings.TrimSpace(term)
+		}
+	}
 	if strings.TrimSpace(query.Search) != "" {
 		pattern := searchPattern(query.Search)
 		searchCondition := `(

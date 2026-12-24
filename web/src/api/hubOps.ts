@@ -13,7 +13,7 @@ export const defaults = ():HubOptions => ({
 })
 export type Sample={at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null}
 export type HubEvent={at:number;level:string;text:string}
-export type HubNote={at:number;call:string;source:string;summary:string;transcript:string}
+export type HubNote={segment?:string;at:number;call:string;source:string;summary:string;transcript:string}
 export type HubArchive={
   at:number;name:string;size:number
   has_manifest?:boolean;format_version?:number
@@ -32,6 +32,7 @@ export type HubBackupDrillReport={
   reauthorization_required:string[];warnings?:string[]
 }
 export type HubStatus={
+  localRecordingReady?: boolean
   ready:boolean; busy:boolean; assistantReady:boolean; voiceReady:boolean; heartbeatReady:boolean
   journal:{events:HubEvent[]|null;samples:Sample[]|null;readAt:number;lastBackup:number;lastBackupFailedAt?:number;lastBackupError?:string;beat:number;warnings:Record<string,boolean>}
   backups:HubArchive[];backupSummary?:HubBackupSummary;inbox:HubNote[]|null
@@ -51,9 +52,9 @@ export async function runHubAction(action:'read'|'backup'|'clear-inbox'){
   if(fixtureMode)throw new Error('fixture')
   return writeJSON(hubBase+'/action','POST',{action},200,undefined,180000)
 }
-export async function requestTranscript(call:string,segment:string){
+export async function requestTranscript(call:string,segment:string,localOnly=false){
   if(fixtureMode)throw new Error('fixture')
-  return writeJSON(hubBase+'/assistant','POST',{call,segment},200,undefined,135000)
+  return writeJSON(hubBase+'/assistant','POST',{call,segment,...(localOnly?{local_only:true}:{})},200,undefined,135000)
 }
 export function phoneList(value:string){return value.split(/[\s,，;；]+/).map(p=>p.trim()).filter(Boolean)}
 export function safeReport(s:HubStatus){
