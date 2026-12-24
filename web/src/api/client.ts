@@ -3198,7 +3198,8 @@ export interface NKNChatMessage {
   peer: string
   text: string
   id?: string
-  status?: '' | 'sending' | 'sent' | 'delivered' // 'sending' is client-side only
+  file?: { ref: string; name: string; size: number; mime: string }
+  status?: '' | 'sending' | 'sent' | 'delivered' | 'queued' | 'unknown' | 'expired'
 }
 
 // Preview mode used to throw here, so the chat page was the one screen that
@@ -3236,14 +3237,14 @@ export async function getNKNChatMessages(after = 0): Promise<NKNChatMessage[]> {
   ))
 }
 
-export async function sendNKNChatMessage(to: string, text: string): Promise<{ id?: string; ts?: number }> {
+export async function sendNKNChatMessage(to: string, text: string, file?: {name:string;data:string}): Promise<{ id?: string; ts?: number; status?: NKNChatMessage['status'] }> {
   if (fixtureMode) {
     const echo: NKNChatMessage = { ts: Math.floor(Date.now() / 1000), dir: 'out', peer: to, text, id: `demo-${fixtureChatMessages.length + 1}`, status: 'sent' }
     fixtureChatMessages.push(echo)
     return { id: echo.id, ts: echo.ts }
   }
-  const result = await writeJSON(`${API_ROOT}/nkn/chat/send`, 'POST', { to, text }, 200) as { ok?: boolean; id?: string; ts?: number } | null
-  return { id: result?.id, ts: result?.ts }
+  const result = await writeJSON(`${API_ROOT}/nkn/chat/send`, 'POST', { to, text, file }, 200) as { ok?: boolean; id?: string; ts?: number; status?: NKNChatMessage['status'] } | null
+  return { id: result?.id, ts: result?.ts, status: result?.status }
 }
 
 // A peer note gives an NKN address a readable name: a free-text alias, a link

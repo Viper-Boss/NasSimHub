@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,12 +176,19 @@ func (api *API) hubWatch(ctx context.Context) {
 					h.failures[key] = 0
 				}
 				active := h.journal.Warnings[key]
-				change := (!active && h.failures[key] >= 2) || (active && !fail)
+				limit := 2
+				if strings.HasPrefix(key, "carrier:") || strings.HasPrefix(key, "stick-sim:") {
+					limit = 1
+				}
+				change := (!active && h.failures[key] >= limit) || (active && !fail)
 				if change {
 					h.journal.Warnings[key] = fail
 				}
 				h.mu.Unlock()
 				if change {
+					if !fail && strings.HasPrefix(key, "keep") {
+						return
+					}
 					level := "warning"
 					if !fail {
 						level = "ok"
@@ -193,10 +201,11 @@ func (api *API) hubWatch(ctx context.Context) {
 			// Reuse the NAS notification queue, quiet hours and recovery
 			// debounce even when no browser is open. No subscriber data in notices.
 			if api.rustTransport != nil {
+				checkStickSIMs(api.rustTransport.List(), check)
 				counts := api.rustTransport.AlertCounts()
 				for _, item := range []struct{ code, label string }{
 					{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
-					{"sim_locked", "SIM 节点卡已锁定，请检查解锁状态"}, {"sim_absent", "SIM 节点未检测到卡"},
+
 					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
 					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
 					{"storage_error", "SIM 节点存储写入异常"},
@@ -222,6 +231,7 @@ func (api *API) hubWatch(ctx context.Context) {
 				check("storage", "存储空间不足", *sample.Disk >= float64(opt.Disk))
 			}
 			if sample.Agent {
+				api.checkCarrierEvents(ctx, lines, now, check)
 				for _, desc := range h.observeSIM(lines) {
 					h.event("warning", desc)
 					alerts = append(alerts, desc)
@@ -240,7 +250,7 @@ func (api *API) hubWatch(ctx context.Context) {
 					check("fault:"+line.ID, description, reason != "")
 					if reason == "" && line.RegistrationStateKnown {
 						disabled := line.RadioDesiredEnabledKnown && !line.RadioDesiredEnabled
-						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3))
+						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3 || line.RegistrationStateCode == 0))
 					}
 					if repairable && opt.Repair > 0 && h.failures["fault:"+line.ID] >= 5 {
 						api.hubRepair(ctx, line, opt.Repair)

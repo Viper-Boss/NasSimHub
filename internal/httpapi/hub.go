@@ -73,6 +73,7 @@ func hubParse(data []byte) (hubOptions, error) {
 }
 
 type hubRuntime struct {
+	carrier      sync.Mutex
 	upgrades     upgradeLog
 	mu           sync.Mutex
 	fleet        sync.Mutex
@@ -154,6 +155,10 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, c := range book.Cards {
+				if !c.validRenewals() {
+					writeError(w, 400, "invalid_argument", "请核对保号周期和重计日期", "value")
+					return
+				}
 				if (c.QuietStart == nil) != (c.QuietEnd == nil) || (c.QuietStart != nil && (*c.QuietStart < 0 || *c.QuietStart > 23 || *c.QuietEnd < 0 || *c.QuietEnd > 23 || *c.QuietStart == *c.QuietEnd)) {
 					writeError(w, 400, "invalid_argument", "请检查静默时段", "value")
 					return
@@ -257,6 +262,7 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 		h.event("warning", "配置读取失败，自动化已暂停")
 	}
 	api.startAutoUpdate(ctx)
+	go api.watchCarrierQueries(ctx)
 	go api.watchUpgrades(ctx)
 	go api.hubWatch(ctx)
 	go api.hubCalls(ctx)
@@ -276,6 +282,7 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	backups := h.archives()
 	state["backups"] = backups
 	state["backupSummary"] = h.backupSummary(backups)
+	state["localRecordingReady"] = localRecordingBase() != "" && api.recordings != nil && api.settingsSecrets != nil
 	state["inbox"] = api.hubInbox()
 	writeJSON(w, 200, state)
 }

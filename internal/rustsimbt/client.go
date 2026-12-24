@@ -480,8 +480,24 @@ func (c *Client) keep(ctx context.Context, id string) error {
 }
 
 func (c *Client) OpenPCM(ctx context.Context, id string) (*PCM, error) {
+	return c.openOwnedPCM(ctx, id, 0, nil)
+}
+
+func (c *Client) openOwnedPCM(ctx context.Context, id string, epoch uint64, warm <-chan net.Conn) (*PCM, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if epoch != 0 {
+		if id == "" || c.owned != id || c.disabled.Load() {
+			return nil, ErrDenied
+		}
+		status, err := c.Status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if status.LineEpoch != epoch {
+			return nil, ErrDenied
+		}
+	}
 	if err := c.keep(ctx, id); err != nil {
 		return nil, err
 	}
@@ -494,10 +510,27 @@ func (c *Client) OpenPCM(ctx context.Context, id string) (*PCM, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	conn, err := c.connect(ctx, audioChannel)
-	if err != nil {
-		return nil, err
+	var conn net.Conn
+	if warm != nil {
+		select {
+		case conn = <-warm:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+	if conn == nil {
+		var err error
+		conn, err = c.connect(ctx, audioChannel)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.disabled.Load() {
+		conn.Close()
+		return nil, ErrDenied
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	pcm, err := c.openPCM(ctx, conn)
 	if err != nil {
 		conn.Close()

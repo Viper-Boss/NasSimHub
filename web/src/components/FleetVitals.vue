@@ -1,0 +1,136 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RefreshCw } from '@lucide/vue'
+import { fixtureMode, writeJSON } from '../api/client'
+import { elapsed, imsText, vitalsWords, warnings } from '../i18n/fleetVitals'
+import { readModuleRoutes } from '../state/moduleContacts'
+import { sessionState } from '../state/session'
+import { bootstrapResource } from '../state/workspace'
+import { vitalSeries, type Metric } from '../state/vitalSeries'
+import { lineDisplayLabel } from '../utils/lineIdentity'
+
+const { locale } = useI18n()
+const words = computed(() => vitalsWords(locale.value))
+const account = computed(() => sessionState.role === 'admin' && sessionState.status === 'authenticated' && !fixtureMode ? sessionState.userID : '')
+const nodes = ref(readModuleRoutes(null))
+const failed = ref(false)
+const loading = ref(false)
+const selected = ref('')
+const options = computed(() => [...nodes.value].map(([id, row], i) => {
+  const line = bootstrapResource.data?.lines.find(l => l.device_imei === id && l.iccid === row.iccid && !l.module_only)
+  const name = line ? lineDisplayLabel(line) : words.value.node + ' ' + (i + 1) + (row.ip ? ' · ' + row.ip : '')
+  return { id, name, ...row.vitals, alert: warnings(row.vitals, locale.value) }
+}))
+const node = computed(() => options.value.find(row => row.id === selected.value) ?? options.value[0])
+const charts = computed(() => {
+  const w = words.value
+  const names: Record<Metric,string> = {
+    cpu: 'CPU', memory: w.memory, free: w.free, temperature: w.temperature, signal: w.signal
+  }
+  return (Object.keys(names) as Metric[]).map(key => ({
+    key, name: names[key], series: vitalSeries(node.value?.history ?? [],key)
+  }))
+})
+const clock = (at: string | number) => new Date(at).toLocaleString(locale.value, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'})
+function label(value: number | undefined | null, key: Metric) {
+  if (value == null) return '—'
+  return Number(value.toFixed(1)) + (key === 'free' ? ' MiB' : key === 'temperature' ? ' °C' : '%')
+}
+let request: AbortController | undefined
+async function refresh() {
+  if (!account.value || document.hidden || request) return
+  const current = request = new AbortController()
+  loading.value = true
+  try {
+    const data = await writeJSON('/api/v1/nodes/rustsimhub-transport','POST',{action:'list'},200,current.signal,12000)
+    if (current.signal.aborted) return
+    nodes.value = readModuleRoutes(data,true)
+    failed.value = false
+  } catch {
+    if (!current.signal.aborted) {
+      failed.value = true
+      nodes.value = readModuleRoutes(null)
+    }
+  } finally {
+    if (request === current) {request = undefined; loading.value = false}
+  }
+}
+watch(account,(id,_,cleanup) => {
+  if (!id) return
+  void refresh()
+  const interval = window.setInterval(refresh,20000)
+  document.addEventListener('visibilitychange',refresh)
+  cleanup(() => {
+    window.clearInterval(interval)
+    document.removeEventListener('visibilitychange',refresh)
+    request?.abort()
+    request = undefined
+    nodes.value = readModuleRoutes(null)
+    selected.value = ''
+    failed.value = loading.value = false
+  })
+},{immediate:true})
+</script>
+
+<template>
+ <section v-if="account && (node || failed || loading)" class="hub-card vitals">
+  <div class="hub-row hub-between">
+    <h3>{{ words.title }}</h3>
+    <button class="hub-btn" type="button" :disabled="loading" @click="refresh"><RefreshCw :size="14" />{{ failed ? words.retry : words.refresh }}</button>
+  </div>
+  <p v-if="failed" role="alert" class="hub-warn">{{ words.failed }}</p>
+  <p v-else-if="!node">{{ words.wait }}</p>
+  <template v-else>
+    <div class="vital-nodes" role="group" :aria-label="words.select">
+      <button v-for="row in options" :key="row.id" type="button" :aria-pressed="row.id===node.id" @click="selected=row.id">
+        <b>{{ row.name }}</b>
+        <small :class="row.alert ? 'hub-warn' : 'hub-good'">{{ row.alert || words.quiet }}</small>
+      </button>
+    </div>
+    <div class="hub-row vital-labels">
+      <strong>{{ node.name }}</strong>
+      <span v-if="node.active">{{ words.online }} {{ elapsed(node.online, locale) }}</span>
+      <span v-if="node.active" :title="words.ims">IMS · {{ imsText(node.ims,locale) }}</span>
+      <span v-else class="hub-warn">{{ words.offline }} · {{ words.stale }}</span>
+    </div>
+    <p v-if="node.alert" class="hub-tip hub-warn">{{ words.danger }} · {{ node.alert }}</p>
+    <small v-if="node.history.length">{{ clock(node.history[0]!.at) }} – {{ clock(node.history.at(-1)!.at) }} · {{ words.sampled }} {{ node.history.length }}</small>
+    <div class="vital-series">
+      <div v-for="chart in charts" :key="chart.key" class="vital-chart" :class="chart.key">
+        <div class="hub-row hub-between">
+          <span>{{ chart.name }}</span>
+          <strong>{{ label(chart.series?.last,chart.key) }}</strong>
+        </div>
+        <template v-if="chart.series">
+          <svg viewBox="0 0 280 58" role="img" :aria-label="chart.name">
+            <path class="vital-grid" d="M3 4H277 M3 29H277 M3 53H277"/>
+            <path :d="chart.series.path" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <circle v-for="(dot,i) in chart.series.dots" :key="i" :cx="dot.x" :cy="dot.y" :r="i===chart.series.dots.length-1?2.6:1" fill="currentColor">
+              <title>{{ clock(dot.at) }} · {{ label(dot.value,chart.key) }}</title>
+            </circle>
+          </svg>
+          <small>{{ words.range }} · {{ label(chart.series.min,chart.key) }} / {{ label(chart.series.max,chart.key) }}</small>
+        </template>
+        <p v-else>{{ words.noSamples }}</p>
+      </div>
+    </div>
+    <small>{{ words.hint }}</small>
+  </template>
+ </section>
+</template>
+<style scoped>
+.vitals {display:grid;gap:14px;min-width:0}
+.vital-nodes,.vital-series {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:10px}
+.vital-nodes button,.vital-chart {border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0;text-align:left;background:var(--surface-subtle);color:var(--text);overflow-wrap:anywhere}
+.vital-nodes button {display:grid;gap:5px;cursor:pointer}
+.vital-nodes button[aria-pressed=true] {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.vital-labels {font-size:13px;overflow-wrap:anywhere}
+.vital-chart {display:grid;align-content:space-between;font-size:13px;font-variant-numeric:tabular-nums}
+.vital-chart strong {font-size:16px}
+.vital-chart svg {margin:8px 0;display:block;width:100%;color:var(--accent-strong)}
+.vital-grid {fill:none;stroke:var(--border);stroke-dasharray:3 3}
+.vital-chart.temperature svg {color:var(--warning)}
+.vital-chart.signal svg {color:var(--success)}
+.vital-chart.memory svg {color:#a38bed}
+</style>

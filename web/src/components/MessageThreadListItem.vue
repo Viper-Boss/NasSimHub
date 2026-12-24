@@ -19,6 +19,7 @@ const props = withDefaults(
     hasDraft?: boolean
     name: string
     peer: string
+    showSender?: boolean
     avatar?: string
     contactBound?: boolean
     line: LineTagLine
@@ -81,6 +82,7 @@ const insight = computed(() => analyzeSms(props.thread.last_content || ''))
           {{ t('homesim.category.' + insight.category) }}
         </span>
       </span>
+      <span v-if="showSender && name !== peer" class="thread-sender" dir="ltr">{{ thread.peer }}</span>
       <span class="message-thread-meta">
         <LineTag :line="line" :fallback="lineFallback" />
         <small><b v-if="hasDraft" class="draft-flag">{{ copy.draft }} · </b>{{ thread.last_content || peer }}</small>
@@ -128,6 +130,7 @@ const insight = computed(() => analyzeSms(props.thread.last_content || ''))
 </template>
 
 <style scoped>
+.thread-sender { font-size: .82rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .thread-label { display: flex; gap: 7px; align-items: center; min-width: 0; }
 .thread-label strong { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .thread-label .homesim-sms-category { flex: 0 0 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

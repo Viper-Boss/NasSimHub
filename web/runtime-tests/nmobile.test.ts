@@ -3,11 +3,12 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import Chat from '../src/views/NMobileChatView.vue'
 
-const {send, snapshot}=vi.hoisted(()=>({send:vi.fn(),snapshot:vi.fn()}))
+const {send, snapshot, get}=vi.hoisted(()=>({send:vi.fn(),snapshot:vi.fn(),get:vi.fn()}))
 vi.mock('../src/api/chatSnapshot',()=>({getChatSnapshot:snapshot}))
 vi.mock('vue-router',()=>({useRoute:()=>({query:{}})}))
 vi.mock('../src/api/client',()=>({
   fixtureMode:false,
+  get,
   gateway:{listContacts:async()=>({items:[]})},
   getNKNChatPeerNotes:async()=>[],
   getNKNSettings:async()=>({status:{state:'connected',address:'me.'+'e'.repeat(64)}}),
@@ -76,5 +77,25 @@ it('refreshes late receipts and peer clears without appending duplicate rows',as
   await flushPromises()
   expect(v.findAll('.nmo__thread')).toHaveLength(1)
   expect(v.find('.is-delivered').exists()).toBe(true)
+ }finally{v.unmount()}
+})
+
+it('keeps queued media unconfirmed and only loads inert file data after an explicit action',async()=>{
+ const file={ref:'a'.repeat(32),mime:'application/octet-stream',size:20,name:'unsafe.html'}
+ snapshot.mockResolvedValue({revision:'2',messages:[{...messages[0],dir:'out',status:'queued',file}]})
+ const v=render()
+ try{
+  await flushPromises()
+  await v.get('.nmo__thread').trigger('click')
+  expect(v.get('.nmo__ticks').text()).toBeTruthy()
+  expect(v.find('.is-delivered').exists()).toBe(false)
+  expect(v.get('.nmo__msg .attachment').text()).toContain(file.name)
+  expect(v.find('.attachment img,.attachment audio').exists()).toBe(false)
+  expect(get).not.toHaveBeenCalled()
+  get.mockRejectedValueOnce(new Error('missing'))
+  await v.get('.nmo__msg .attachment button').trigger('click')
+  await flushPromises()
+  expect(get).toHaveBeenCalledWith('/api/v1/nkn/chat/messages?attachment='+file.ref)
+  expect(v.find('.attachment [role="alert"]').exists()).toBe(true)
  }finally{v.unmount()}
 })

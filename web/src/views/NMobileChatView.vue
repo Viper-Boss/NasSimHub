@@ -18,10 +18,14 @@ import { requestConfirmation } from '../state/confirmation'
 
 import {chatCopy} from './nmobileCopy'
 import {getChatSnapshot} from '../api/chatSnapshot'
+import NMobileAttachment from './NMobileAttachment.vue'
+import { attachmentCopy, type LocalAttachment } from './nmobileMedia'
 const { t, locale } = useI18n()
+const mediaCopy=computed(()=>attachmentCopy(locale.value))
+const pendingFile=ref<LocalAttachment>()
 const route = useRoute()
 
-type ChatStatus = '' | 'sending' | 'sent' | 'delivered'
+type ChatStatus = NonNullable<NKNChatMessage['status']>
 interface ChatItem extends NKNChatMessage {
   status: ChatStatus
   localId: string
@@ -93,7 +97,8 @@ const visibleThreads = computed(() => {
 
 const activeThread = computed(() => grouped.value.find(g=>g.addr===activePeer.value)?.items??[])
 const activeLabel=activePeer
-const canSend=computed(()=>!!activePeer.value&&!!state.draft.trim()&&!state.sending&&!deleting.value&&!overflow.value&&activePeer.value!==me.value)
+watch(activePeer,()=>{pendingFile.value=undefined},{flush:'sync'})
+const canSend=computed(()=>!!activePeer.value&&(!!state.draft.trim()||!!pendingFile.value)&&!state.sending&&!deleting.value&&!overflow.value&&activePeer.value!==me.value)
 
 function shortAddress(addr: string): string {
   if (addr.length <= 24) return addr
@@ -195,6 +200,7 @@ function tickStatus(item: ChatItem): ChatStatus {
 
 function statusTitle(item: ChatItem): string {
   const status = tickStatus(item)
+  if(status==='expired'||status==='unknown'||status==='queued')return mediaCopy.value[status]
   if (status === 'sending') return t('homesim.nmobile.statusSending')
   if (status === 'delivered') return t('homesim.nmobile.statusDelivered')
   return t('homesim.nmobile.statusSent')
@@ -461,7 +467,8 @@ function peerErrorForTarget(){
 async function send(){
   if(!canSend.value||peerErrorForTarget())return
   const target=activePeer.value
-  const text=state.draft.trim()
+  const file=pendingFile.value
+  const text=state.draft.trim()||file?.name||''
   generation++
   finding.value=false
   query.value=''
@@ -473,12 +480,13 @@ async function send(){
   drafts.delete(target)
   scrollToBottom()
   try {
-    const receipt=await sendNKNChatMessage(target,text)
+    const receipt=await sendNKNChatMessage(target,text,file)
+    if(target===activePeer.value)pendingFile.value=undefined
     const bubble=state.messages.find(m=>m.localId===localId)
     if(bubble){
       bubble.ts=receipt.ts??bubble.ts
       bubble.id=receipt.id
-      bubble.status='sent'
+      bubble.status=receipt.status||'sent'
     }
     revision=''
   }catch{
@@ -498,11 +506,13 @@ onMounted(()=>{
   refresh()
   timer=setInterval(()=>{if(!document.hidden){void load();if(++counter%5===0)void network()}},5000)
   document.addEventListener('visibilitychange',visible)
+  window.addEventListener('online',refresh)
 })
 onBeforeUnmount(()=>{
   clearInterval(timer)
   clearTimeout(toastTimer)
   document.removeEventListener('visibilitychange',visible)
+  window.removeEventListener('online',refresh)
 })
 
 </script>
@@ -636,12 +646,13 @@ onBeforeUnmount(()=>{
         <div class="nmo__row" :class="['is-'+item.dir,{'is-match':highlight===item.localId,'is-turn':startsTurn(activeThread,index)}]">
          <span v-if="item.dir==='in'" class="nmo__avatar nmo__avatar--sm" :class="{'is-hidden':!startsTurn(activeThread,index)}" :style="{'--hue':avatarHue(item.peer)}">{{initial(item.peer)}}</span>
          <div class="nmo__msg">
-          <span class="nmo__bubble">{{item.text}}</span>
+          <span v-if="item.file?.name!==item.text" class="nmo__bubble">{{item.text}}</span>
+          <NMobileAttachment v-if="item.file" :file="item.file" :key="item.file.ref"/>
           <div class="nmo__meta">
            <time>{{formatTime(item.ts)}}</time>
            <span v-if="item.failed" class="problem">{{words.failed}}</span>
            <span v-else-if="item.dir==='out'" class="nmo__ticks" :title="statusTitle(item)" :aria-label="statusTitle(item)">
-            <Clock v-if="item.status==='sending'" :size="14"/><CheckCheck v-else-if="item.status==='delivered'" class="is-delivered" :size="15"/><Check v-else :size="14"/>
+            <small v-if="item.status==='queued'||item.status==='unknown'||item.status==='expired'">{{statusTitle(item)}}</small><Clock v-else-if="item.status==='sending'" :size="14"/><CheckCheck v-else-if="item.status==='delivered'" class="is-delivered" :size="15"/><Check v-else :size="14"/>
            </span>
            <button :aria-label="words.copyText" :title="words.copyText" @click="copy(item.text)"><Copy :size="13"/></button>
            <button :aria-label="words.quote" :title="words.quote" @click="quote(item)"><Reply :size="14"/></button>
@@ -657,7 +668,8 @@ onBeforeUnmount(()=>{
         <textarea id="nmobile-draft" ref="draftInput" v-model="state.draft" class="nmo__control nmo__draft" rows="2" :placeholder="t('homesim.nmobile.messagePlaceholder')" :aria-label="t('homesim.nmobile.messagePlaceholder')" @keydown.enter.exact="sendKey"/>
         <button class="main" :disabled="!canSend" @click="send"><Send :size="16"/>{{t('homesim.nmobile.send')}}</button>
        </div>
-       <div class="hint"><small>{{overflow?words.tooLong:t('homesim.nmobile.composerHint')}}</small><small :class="{problem:overflow}">{{length}} / 2000 {{words.bytes}}</small></div>
+       <NMobileAttachment v-if="!fixtureMode" :key="activePeer" :pending="pendingFile" :disabled="state.sending||deleting" @select="pendingFile=$event"/>
+       <div class="hint" :title="mediaCopy.hint"><small>{{overflow?words.tooLong:t('homesim.nmobile.composerHint')}}</small><small :class="{problem:overflow}">{{length}} / 2000 {{words.bytes}}</small></div>
       </div>
      </template>
     </section>

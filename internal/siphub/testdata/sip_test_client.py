@@ -102,7 +102,7 @@ class UA:
   self.request("REGISTER",uri,callid,2,from_,to,auth=digest(self.number,self.password,"REGISTER",uri,challenge))
   self.response(expected)
  def sdp(self):
-  return f"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Fixture\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {self.rtp.getsockname()[1]} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=sendrecv\r\na=ptime:20\r\n"
+  return f"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Fixture\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {self.rtp.getsockname()[1]} RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-16\r\na=sendrecv\r\na=ptime:20\r\n"
  def invite(self,number):
   uri=f"sip:{number}@127.0.0.1:15060"
   callid=token()

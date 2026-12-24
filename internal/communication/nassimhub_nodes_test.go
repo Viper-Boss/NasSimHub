@@ -255,6 +255,14 @@ func TestSendMessageOnNodeLineGoesToNodeOnly(t *testing.T) {
 	if _, err := service.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := service.SendMessage(WithExpectedSMSCard(context.Background(), "old-card"), SendMessageInput{
+		RequestID: "carrier-changed",
+		LineID:    "nsh:NSH-410-0A0B0C:0",
+		Number:    "10010",
+		Text:      "CXYE",
+	}); err == nil || len(nodes.sent) != 0 || len(agent.messageRequests) != 0 {
+		t.Fatal("scheduled SMS escaped after card change")
+	}
 	if _, err := service.SendMessage(context.Background(), SendMessageInput{
 		RequestID: "req-node-1",
 		LineID:    "nsh:NSH-410-0A0B0C:0",

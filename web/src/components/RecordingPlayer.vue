@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { waveform } from '../utils/recordingCenter'
+import { recordingText } from '../i18n/recordingCenter'
 import { Pause, Play } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { claimRecordingPlayback, releaseRecordingPlayback } from '../utils/recordingPlayback'
@@ -21,7 +23,37 @@ const props = withDefaults(
   }
 )
 
-const { t } = useI18n()
+const { t,locale } = useI18n()
+const words=computed(()=>recordingText(locale.value))
+const rate=ref(1)
+const wave=ref<number[]>([])
+const loading=ref(false)
+const unavailable=ref(false)
+let pending:AbortController|undefined
+function resetWave(){
+  pending?.abort()
+  pending=undefined
+  loading.value=false
+  unavailable.value=false
+  wave.value=[]
+}
+async function buildWave(){
+  if(loading.value || !duration.value || props.compact)return
+  if(duration.value>900){unavailable.value=true;return}
+  const request=new AbortController()
+  pending=request
+  loading.value=true
+  try{
+    const data=await waveform(props.src, request.signal)
+    if(!request.signal.aborted){wave.value=data;unavailable.value=!data.length}
+  }catch{if(!request.signal.aborted)unavailable.value=true}
+  finally{if(!request.signal.aborted)loading.value=false}
+}
+function changeRate(){
+  const options=[0.75,1,1.25,1.5,2]
+  rate.value=options[(options.indexOf(rate.value)+1)%options.length] ?? 1
+  if(audio.value)audio.value.playbackRate=rate.value
+}
 const audio = ref<HTMLAudioElement>()
 const currentTime = ref(0)
 const duration = ref(0)
@@ -55,6 +87,8 @@ function syncTimeline(element: HTMLAudioElement): void {
 }
 
 function onMetadata(event: Event): void {
+  const element=event.currentTarget as HTMLAudioElement
+  if(element.playbackRate!==rate.value)element.playbackRate=rate.value
   playbackError.value = ''
   syncTimeline(event.currentTarget as HTMLAudioElement)
 }
@@ -136,10 +170,11 @@ watch(
   }
 )
 
-watch(() => props.src, resetPlayback)
+watch(() => props.src, () => {resetWave();resetPlayback()})
 
 onBeforeUnmount(() => {
   disposed = true
+  resetWave()
   const element = audio.value
   if (!element) return
   element.pause()
@@ -183,7 +218,15 @@ onBeforeUnmount(() => {
     </button>
 
     <span class="recording-audio-player__progress">
-      <span class="recording-audio-player__timeline">
+      <span v-if="!compact" class="recording-tools">
+        <button type="button" :aria-label="words.speed+' '+rate+'×'" @click="changeRate">{{ rate }}×</button>
+        <button v-if="!wave.length && !unavailable" type="button" :disabled="loading || !duration" @click="buildWave">{{ loading ? '…' : words.waveform }}</button>
+        <small v-if="unavailable">{{words.simple}}</small>
+      </span>
+      <span class="recording-audio-player__timeline" :class="{'with-wave':wave.length}">
+        <span v-if="wave.length" class="peak-bars" aria-hidden="true">
+          <i v-for="(height,index) in wave" :key="index" :class="{played:index / wave.length < timelineValue / timelineMaximum}" :style="{height:height+'%'}" />
+        </span>
         <progress
           :value="timelineValue"
           :max="timelineMaximum"
@@ -219,6 +262,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.recording-tools {display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.recording-tools button {background:var(--surface);color:var(--accent-strong);border:1px solid var(--accent-border);padding:4px 9px;border-radius:12px;font-size:12px}
+.recording-tools small {color:var(--muted);font-size:11px}
+.recording-audio-player__timeline.with-wave {height:50px}
+.with-wave progress {display:none}
+.recording-audio-player__timeline.with-wave input {height:100%;cursor:pointer}
+.peak-bars {display:flex;gap:1px;align-items:center;height:100%;pointer-events:none}
+.peak-bars i {flex:1;background:var(--muted);min-height:1px;border-radius:4px;opacity:.6}
+.peak-bars .played {background:var(--accent-strong);opacity:1}
+
 .recording-audio-player {
   display: grid;
   width: 100%;

@@ -22,6 +22,8 @@ export interface SimRecord {
   lastUse: string
   threshold: number | null
   idleDays: number | null
+  keepDays?: number | null
+  renewals?: string[]
   monthlyFee?: number | null
   quietStart?: number | null
   quietEnd?: number | null
@@ -60,6 +62,7 @@ export function validBook(value: AssetBook): boolean {
     value.cards.every(card => card && typeof card.id === 'string' && card.id &&
       [card.name, card.carrier, card.tag, card.plan, card.expires, card.lastUse, card.station].every(v => typeof v === 'string') &&
       (card.threshold === null || Number.isFinite(card.threshold)) &&
+      validRenewals(card) &&
       (card.idleDays === null || Number.isInteger(card.idleDays)) &&
       (card.monthlyFee==null || (Number.isFinite(card.monthlyFee) && card.monthlyFee>=0)) &&
       ((card.quietStart==null && card.quietEnd==null) || (card.quietStart!=null && card.quietEnd!=null &&
@@ -113,16 +116,53 @@ export function readingFor(message: Message, lineID: string, sender: string): Ca
   return fields ? { source, at: message.timestamp, ...fields } : null
 }
 
-export function localDay(date = new Date()): string {
+// Use one formatter for the whole scan, including dates near the DST boundary.
+export function assetCalendar(zone: string) {
+  if (!zone) throw new Error('Missing gateway time zone')
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+}
+
+export function localDay(date = new Date(), calendar?: Intl.DateTimeFormat): string {
+  if (calendar) {
+    const parts = Object.fromEntries(calendar.formatToParts(date).map(p => [p.type, p.value]))
+    return [parts.year, parts.month, parts.day].join('-')
+  }
   return [String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
 }
 export function dayDelta(after: string, before: string): number {
   return (Date.parse(after + 'T00:00:00Z') - Date.parse(before + 'T00:00:00Z')) / 86400000
 }
-export type AssetWarning = 'low' | 'due' | 'expired' | 'idle'
+export type AssetWarning = 'low' | 'due' | 'expired' | 'idle' | 'keepSoon' | 'keepLate'
+// The NAS identifies an asset by its position in privacy-safe notices.
+export function saveCard(cards: SimRecord[], record: SimRecord) {
+  const index = cards.findIndex(card => card.id === record.id)
+  const next = cards.slice()
+  if (index < 0) next.push(record)
+  else next[index] = record
+  return next
+}
+
+export function validRenewals(card: SimRecord) {
+  const days = card.renewals ?? []
+  return Array.isArray(days) && days.length <= 24 &&
+    days.every((day,i) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day &&
+      (!i || day < days[i-1]!)) &&
+    (card.keepDays == null || (Number.isInteger(card.keepDays) && card.keepDays >= 1 && card.keepDays <= 3650 && !!days.length))
+}
+export function keepUntil(card: SimRecord) {
+  if (!card.keepDays || !card.renewals?.[0] || !validRenewals(card)) return ''
+  return new Date(Date.parse(card.renewals[0]) + 86400000 * card.keepDays).toISOString().slice(0,10)
+}
+export function renew(card: SimRecord, day: string) {
+  if (!day || (card.renewals?.[0] ?? '') >= day) return
+  card.renewals = [day, ...(card.renewals ?? [])].slice(0,24)
+}
 export function warnings(card: SimRecord, amount: number | undefined, lastDay: string, today: string): AssetWarning[] {
   const result: AssetWarning[] = []
   if (amount !== undefined && card.threshold !== null && amount <= card.threshold) result.push('low')
+  const deadline = keepUntil(card)
+  if (deadline && dayDelta(deadline, today) <= 7) result.push(deadline <= today ? 'keepLate' : 'keepSoon')
   if (card.expires) {
     const remaining = dayDelta(card.expires, today)
     if (remaining < 0) result.push('expired')
@@ -150,7 +190,7 @@ interface Source {
 
 // Scan summaries, then read just the carrier threads. Enforce an upper bound
 // on reads even on a gateway with many years of history. Do not mark as read.
-export async function scanAssets(source: Source, cancelled: () => boolean): Promise<AssetScan> {
+export async function scanAssets(source: Source, cancelled: () => boolean, calendar?: Intl.DateTimeFormat): Promise<AssetScan> {
   const history = new Map<string, CarrierReading[]>()
   const lastDay = new Map<string, string>()
   const targets = new Map<string, MessageThread>()
@@ -158,7 +198,7 @@ export async function scanAssets(source: Source, cancelled: () => boolean): Prom
   let partial = false
   function record(id: string, raw: string) {
     if (!Number.isFinite(Date.parse(raw))) { partial = true; return }
-    const day = localDay(new Date(raw))
+    const day = localDay(new Date(raw), calendar)
     if (day > (lastDay.get(id) || '')) lastDay.set(id, day)
   }
   async function pages<T>(fetch: (q: ListQuery) => Promise<Page<T>>, consume: (item: T) => void, cap: number) {

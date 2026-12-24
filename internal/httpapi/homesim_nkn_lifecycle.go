@@ -5,6 +5,7 @@ import "context"
 // Restore opt-in services without rewriting revisions or enabling new services.
 func (api *API) StartHomeSIMNKNOptionalServices(ctx context.Context) {
 	api.initNKNChatStore()
+	go api.watchChatOutbox(ctx)
 	// Releases over NKN and the DHT (release_peers.go). Not opt-in: sharing
 	// is on by default and has its own switch.
 	api.releasePeers.Start(ctx)

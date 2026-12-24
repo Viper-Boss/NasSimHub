@@ -47,6 +47,7 @@ contact_permit=%[2]s
 callerid=%[1]s <%[1]s>
 trust_id_inbound=no
 allow_subscribe=no
+allow_transfer=no
 
 [nsh-auth-%[1]s]
 type=auth

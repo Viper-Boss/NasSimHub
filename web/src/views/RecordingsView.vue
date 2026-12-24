@@ -6,6 +6,10 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { AudioLines, Download, Star, Trash2 } from '@lucide/vue'
 import type { RecordingEntry } from '../api/types'
+import { sessionState } from '../state/session'
+import { hubStatus, requestTranscript, type HubNote } from '../api/hubOps'
+import { recordingText } from '../i18n/recordingCenter'
+import { matchingNotes, monthQuery } from '../utils/recordingCenter'
 import BatchActionBar from '../components/BatchActionBar.vue'
 import CommunicationAvatar from '../components/CommunicationAvatar.vue'
 import ContactHeaderIdentity from '../components/ContactHeaderIdentity.vue'
@@ -64,8 +68,45 @@ import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 const route = useRoute()
 const router = useRouter()
 const copy = useCommunicationLabels()
-const { t } = useI18n()
-const search = ref('')
+const { t,locale } = useI18n()
+const words=computed(()=>recordingText(locale.value))
+const month=ref('')
+const titleQuery=ref('')
+const search=computed(()=>monthQuery(month.value,titleQuery.value))
+const noteTerm=ref('')
+const notes=ref<HubNote[]>([])
+const noteFailed=ref(false)
+const localReady=ref(false)
+const pending=ref('')
+const failedSegment=ref('')
+const allowed=computed(()=>sessionState.status==='authenticated' && sessionState.role==='admin')
+const matching=computed(()=>matchingNotes(notes.value,noteTerm.value))
+let ownerGeneration=0
+let requestNumber=0
+async function refreshNotes(){
+  if(!allowed.value)return
+  const token=++requestNumber
+  try{
+    const result=await hubStatus()
+    if(token!==requestNumber)return
+    notes.value=matchingNotes(result.inbox??[],'')
+    localReady.value=result.localRecordingReady===true
+    noteFailed.value=false
+  }catch{
+    if(token!==requestNumber)return
+    noteFailed.value=true
+    notes.value=[]
+    localReady.value=false
+  }
+}
+watch(()=>JSON.stringify([sessionState.status,sessionState.role,sessionState.userID,sessionState.allowedLineIDs]),()=>{
+  ownerGeneration++
+  requestNumber++
+  pending.value=failedSegment.value=noteTerm.value=''
+  notes.value=[]
+  localReady.value=noteFailed.value=false
+  void refreshNotes()
+},{immediate:true,flush:'sync'})
 const lineFilterKey = ref('all')
 const favoriteOnly = ref(route.query.favorite === '1')
 const deletingRecordingID = ref('')
@@ -99,6 +140,32 @@ const selectedID = computed(() =>
 const selected = computed(() =>
   recordingCatalogState.data.find(recording => recording.id === selectedID.value)
 )
+const transcript=computed(()=>notes.value.find(n=>n.call===selected.value?.call.id && n.segment===selected.value?.id))
+async function transcribe(record:RecordingEntry){
+  if(!localReady.value || !allowed.value || pending.value || !record.playable)return
+  const generation=ownerGeneration
+  if(!await requestConfirmation({title:words.value.transcribe,message:words.value.confirm,confirmLabel:words.value.transcribe})) return
+  if(generation!==ownerGeneration || pending.value || record.id!==selected.value?.id)return
+  pending.value=record.id
+  failedSegment.value=''
+  try{
+    await requestTranscript(record.call.id,record.id,true)
+    if(generation===ownerGeneration)await refreshNotes()
+  }catch{
+    if(generation===ownerGeneration)failedSegment.value=record.id
+  }finally{
+    if(generation===ownerGeneration)pending.value=''
+  }
+}
+function openTranscript(n:HubNote){
+  if(!n.segment)return
+  month.value=''
+  titleQuery.value=n.segment
+  favoriteOnly.value=false
+  lineFilterKey.value='all'
+  noteTerm.value=''
+  void router.push({name:'recordings',query:{selected:n.segment}})
+}
 const lines = computed(() => bootstrapResource.data?.lines || [])
 const defaultLineID = computed(
   () => bootstrapResource.data?.line_settings.default_line_id || ''
@@ -378,6 +445,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  ownerGeneration++
+  requestNumber++
   window.removeEventListener('keydown', onSelectionKeydown)
   if (searchTimer !== undefined) window.clearTimeout(searchTimer)
 })
@@ -413,7 +482,7 @@ onBeforeUnmount(() => {
             @toggle="selection.toggleMode"
           />
           <SearchField
-            v-model="search"
+            v-model="titleQuery"
             :placeholder="t('common.search')"
           />
           <LineSelector
@@ -437,6 +506,28 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
+      <details class="recording-archive">
+        <summary class="ui-disclosure-summary">{{ words.month }} · {{ month || words.all }}<template v-if="allowed"> · {{ words.search }}</template></summary>
+        <div class="archive-row">
+          <input v-model="month" type="month" :aria-label="words.month" />
+          <button type="button" class="text-button" @click="month=''">{{ words.all }}</button>
+        </div>
+        <small>{{ words.archive }}</small>
+        <template v-if="allowed">
+          <div class="archive-row">
+            <SearchField v-model="noteTerm" :label="words.search" :placeholder="words.search" />
+            <button class="text-button" type="button" @click="refreshNotes">{{ words.refresh }}</button>
+          </div>
+          <small v-if="noteFailed" role="alert">{{ words.inaccessible }}</small>
+          <small v-else>{{ matching.length ? words.history : words.none }}</small>
+          <div class="note-hits">
+            <button v-for="note in matching" :key="note.segment" type="button" @click="openTranscript(note)">
+              <small>{{ new Date(note.at).toLocaleString(locale) }} · {{ words.open }}</small>
+              <span>{{ note.transcript }}</span>
+            </button>
+          </div>
+        </template>
+      </details>
       <p v-if="deleteError" class="field-error recording-delete-error" role="alert">
         {{ deleteError }}
       </p>
@@ -682,6 +773,21 @@ onBeforeUnmount(() => {
             />
           </section>
 
+          <section v-if="allowed && selected.playable" class="transcription">
+            <div class="archive-row">
+              <strong>{{ words.text }}</strong>
+              <button type="button" class="secondary-button"
+                :disabled="!!pending || !localReady || selected.size_bytes > 24*1024*1024" @click="transcribe(selected)">
+                {{ pending === selected.id ? words.busy : transcript ? words.retry : words.transcribe }}
+              </button>
+            </div>
+            <p v-if="transcript">{{ transcript.transcript }}</p>
+            <small v-if="failedSegment===selected.id" role="alert">{{ words.failed }}</small>
+            <small v-if="selected.size_bytes > 24*1024*1024">{{ words.oversized }}</small>
+            <small v-else-if="noteFailed">{{ words.inaccessible }}</small>
+            <small v-else-if="!localReady">{{ words.unavailable }}</small>
+            <small>{{ words.info }}</small>
+          </section>
           <section class="detail-section detail-facts">
             <h3>{{ t('recordings.details') }}</h3>
             <dl>
@@ -754,6 +860,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.recording-archive {padding:0 16px 8px;max-height:40dvh;overflow:auto;flex-shrink:0;font-size:13px}
+.archive-row {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block:10px}
+.archive-row input {min-width:0;max-width:100%;background:var(--surface);color:var(--text);border-radius:10px;border:1px solid var(--border);padding:7px}
+.recording-archive small, .transcription small {display:block;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+.note-hits button {display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:start;padding:10px;border-top:1px solid var(--border);background:transparent}
+.note-hits button:hover {background:var(--surface-hover)}
+.note-hits span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.transcription {width:min(760px,100%);padding:12px 16px;border-radius:14px;border:1px solid var(--border);margin:0 0 18px}
+.transcription p {max-height:34dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+
 .recording-list-item {
   cursor: pointer;
 }

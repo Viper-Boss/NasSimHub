@@ -23,6 +23,8 @@ type hubSIM struct {
 	QuietStart, QuietEnd      *int
 	Expires, LastUse          string
 	IdleDays                  *int
+	KeepDays                  *int
+	Renewals                  []string
 	Threshold                 *float64
 	History                   []struct {
 		At      string
@@ -227,6 +229,9 @@ func (api *API) checkSIMs(ctx context.Context, now time.Time, check func(string,
 		label := fmt.Sprintf("SIM 档案 %d", i+1)
 		_, e := time.Parse("2006-01-02", c.Expires)
 		check("due:"+id, label+" 套餐将于 7 天内到期或已过期", e == nil && c.Expires <= due)
+		soon, expired := c.keepDue(now)
+		check("keep:"+id, label+" 保号周期将在 7 天内到期，请核对运营商规则", soon)
+		check("keep-late:"+id, label+" 已到自设保号日期，请核对并手动重计", expired)
 		last := c.LastUse
 		stamp := time.Time{}
 		var balance *float64

@@ -1,6 +1,6 @@
 import type { Message, MessageThread } from '../api/types'
 
-export type SmsCategory = 'code' | 'bank' | 'courier' | 'carrier' | 'promo' | 'normal'
+export type SmsCategory = 'code' | 'bank' | 'bill' | 'courier' | 'carrier' | 'promo' | 'normal'
 export type SmsInsight = { category: SmsCategory; source: string; code: string }
 
 // Adapted from the user's HomeSIM smsMeta.js. Heuristics describe message text,
@@ -24,9 +24,44 @@ export function analyzeSms(value: string): SmsInsight {
   // An opt-out/advertising message is promotional even if it mentions a bank.
   if (/退订|回复\s*TD|优惠券|限时|unsubscribe/i.test(text)) category = 'promo'
   else if (/取件码|快递|快件|驿站|包裹|配送|揽收|顺丰|中通|圆通|菜鸟/.test(text)) category = 'courier'
+  else if (/(?:账单|帐单|应还(?:款|金额)|还款日|缴费通知|电费通知|水费通知|月结单|statement due|bill due)/i.test(text)) category = 'bill'
   else if (/银行|储蓄卡|借记卡|信用卡|账户余额|银行卡/.test(text)) category = 'bank'
   else if (/中国移动|中国联通|中国电信|话费|套餐|流量/.test(text)) category = 'carrier'
   return { category, source, code: '' }
+}
+
+// A conversation may contain several kinds of incoming SMS. A preview is
+// used only before that exact message has been loaded with its direction.
+export function threadFacets(thread: MessageThread, messages: readonly Message[] = []) {
+  const topics = new Set<SmsCategory>()
+  // A service number may carry messages from different companies. Keep
+  // categories for each signature separate, even within the same thread.
+  const bySignature = new Map<string, Set<SmsCategory>>()
+  let loaded = false
+  const include = (text: string) => {
+    const row = analyzeSms(text)
+    const source = canonicalSignature(row.source.trim())
+    const group = source ? bySignature.get(source) ?? new Set<SmsCategory>() : undefined
+    if (group) bySignature.set(source, group)
+    const add = (category: SmsCategory) => {
+      topics.add(category)
+      group?.add(category)
+    }
+    const bank = /银行/.test(source) && row.category !== 'promo'
+    if (bank) add('bank')
+    if (!bank || row.category !== 'normal') add(row.category)
+  }
+  for (const m of messages) {
+    if (m.line_id !== thread.line_id || m.peer !== thread.peer) continue
+    if (m.id === thread.last_message_id) loaded = true
+    if (m.direction === 'incoming') include(m.content)
+  }
+  if (!loaded && thread.last_content) include(thread.last_content)
+  return { topics, bySignature }
+}
+
+export function threadTopics(thread: MessageThread, messages: readonly Message[] = []) {
+  return threadFacets(thread, messages).topics
 }
 
 export type CodeSuggestion = {
@@ -70,24 +105,35 @@ const signatureAliases: Record<string, string> = {
   '中信银行信用卡': '中信银行', '中信银行': '中信银行',
   '中国工商银行': '工商银行', '工商银行': '工商银行', '工行': '工商银行',
   '中国农业银行': '农业银行', '农业银行': '农业银行', '农行': '农业银行',
+  '中国银行信用卡': '中国银行', '中行': '中国银行', '交通银行信用卡': '交通银行',
+  '建行信用卡': '建设银行', '中国建设银行信用卡': '建设银行', '工行信用卡': '工商银行',
+  '招行': '招商银行', '中信信用卡': '中信银行', '中国邮政储蓄银行': '邮储银行',
   '招商银行信用卡': '招商银行', '招商银行': '招商银行'
 }
 
+function canonicalSignature(source: string) {
+  return Object.hasOwn(signatureAliases, source) ? signatureAliases[source]! : source
+}
+
 export function smsSignature(content: string): string {
-  const source = analyzeSms(content).source.trim()
-  return signatureAliases[source] || source
+  return canonicalSignature(analyzeSms(content).source.trim())
 }
 
 // A reversible view filter, not a contact merge or authenticated identity.
-export function signatureGroups(threads: readonly MessageThread[]) {
+export function signatureGroups(
+  threads: readonly MessageThread[],
+  index?: ReadonlyMap<string, ReturnType<typeof threadFacets>>
+) {
   const groups = new Map<string, { source: string; keys: string[]; unread: number }>()
   for (const thread of threads) {
-    const source = smsSignature(thread.last_content || '')
-    if (!source) continue
-    const group = groups.get(source) || { source, keys: [], unread: 0 }
-    group.keys.push(thread.key)
-    group.unread += thread.unread_count || (thread.marked_unread ? 1 : 0)
-    groups.set(source, group)
+    const facets = index ? index.get(thread.key) : threadFacets(thread)
+    if (!facets) continue
+    for (const source of facets.bySignature.keys()) {
+      const group = groups.get(source) || { source, keys: [], unread: 0 }
+      group.keys.push(thread.key)
+      group.unread += thread.unread_count || (thread.marked_unread ? 1 : 0)
+      groups.set(source, group)
+    }
   }
   return [...groups.values()]
 }

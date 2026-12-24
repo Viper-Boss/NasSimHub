@@ -439,6 +439,12 @@ func TestRecordingEntriesAreBoundedSearchableAndStable(t *testing.T) {
 		}
 	}
 
+	for search, expected := range map[string]int{"@2026-07": 2, "@2026-06": 0, "@2026-07 +818000000001": 1} {
+		got, e := repository.RecordingEntries(ctx, RecordingQuery{Limit: 10, Search: search})
+		if e != nil || len(got) != expected {
+			t.Fatalf("month %s: %d, %v", search, len(got), e)
+		}
+	}
 	entries, err := repository.RecordingEntries(ctx, RecordingQuery{Limit: 1})
 	if err != nil {
 		t.Fatal(err)

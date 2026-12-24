@@ -18,9 +18,9 @@ import (
 	nkn "github.com/nknorg/nkn-sdk-go"
 )
 
-// NKN text chat ("nMobile" entry): messages between this gateway's NKN
+// NKN chat ("nMobile" entry): messages between this gateway's NKN
 // identity and peer NKN addresses. Everything is stored locally on the NAS
-// as JSONL; nothing leaves the box except the encrypted NKN transport itself.
+// in JSONL with private attachment files; only encrypted NKN carries messages.
 // The chat protocol is a plain JSON envelope over the existing encrypted
 // NKN session; unknown message types are ignored by the receiver.
 
@@ -33,18 +33,21 @@ const (
 )
 
 type nknChatEnvelope struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	ID   string `json:"id,omitempty"`
+	File *chatUpload `json:"file,omitempty"`
+	Type string      `json:"type"`
+	Text string      `json:"text,omitempty"`
+	ID   string      `json:"id,omitempty"`
 }
 
 type nknChatMessage struct {
-	Ts     int64  `json:"ts"`
-	Dir    string `json:"dir"` // "in" or "out"
-	Peer   string `json:"peer"`
-	Text   string `json:"text"`
-	ID     string `json:"id,omitempty"`
-	Status string `json:"status,omitempty"` // out only: "sent" -> "delivered"
+	File   *chatFile `json:"file,omitempty"`
+	Owner  string    `json:"owner,omitempty"`
+	Ts     int64     `json:"ts"`
+	Dir    string    `json:"dir"` // "in" or "out"
+	Peer   string    `json:"peer"`
+	Text   string    `json:"text"`
+	ID     string    `json:"id,omitempty"`
+	Status string    `json:"status,omitempty"` // queued, unknown, sent, delivered or expired
 }
 
 type nknChatStore struct {
@@ -67,38 +70,94 @@ func (api *API) nknChatDirectory() (string, bool) {
 	return path, true
 }
 
-func appendNKNChatMessage(message nknChatMessage) {
+// Preserve the bounded, unsent outbox when newer incoming messages fill the visible window.
+func chatTail(items []nknChatMessage) []nknChatMessage {
+	if len(items) <= nknChatHistoryRead {
+		return items
+	}
+	pinned := 0
+	for i, m := range items {
+		if m.Status == "queued" {
+			continue
+		}
+		if m.Dir == "out" && m.Ts > time.Now().Unix()-86400 && pinned < 32 {
+			pinned++
+			continue
+		}
+		if i == 0 {
+			return items[1:]
+		}
+		return append(items[:i], items[i+1:]...)
+	}
+	return items[1:]
+}
+
+func persistChat(message nknChatMessage, upload *chatUpload) error {
 	nknChatMessages.mu.Lock()
 	defer nknChatMessages.mu.Unlock()
-	if message.ID != "" {
-		for _, m := range nknChatMessages.mem {
-			if m.Dir == message.Dir && m.Peer == message.Peer && m.ID == message.ID {
-				return
+	queued := 0
+	for _, m := range nknChatMessages.mem {
+		if message.ID != "" && m.Dir == message.Dir && m.Peer == message.Peer && m.ID == message.ID {
+			if m.Text != message.Text || (m.File == nil) != (upload == nil) {
+				return errors.New("message conflict")
 			}
+			if upload != nil {
+				dir, ok := apiChatDir()
+				if !ok {
+					return os.ErrNotExist
+				}
+				data, err := readChatFile(dir, m.File)
+				if err != nil || m.File.Name != upload.Name || !bytes.Equal(data, upload.Data) {
+					return errors.New("attachment conflict")
+				}
+			}
+			return nil
 		}
+		if m.Status == "queued" {
+			queued++
+		}
+	}
+	if message.Status == "queued" && queued >= 32 {
+		return errors.New("outbox full")
+	}
+	dir, ok := apiChatDir()
+	if !ok {
+		return errors.New("chat storage unavailable")
+	}
+	if upload != nil {
+		file, err := saveChatFile(dir, upload)
+		if err != nil {
+			return err
+		}
+		message.File = file
+	}
+	data, err := json.Marshal(message)
+	if err == nil {
+		var file *os.File
+		file, err = os.OpenFile(filepath.Join(dir, "messages.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err == nil {
+			_, err = file.Write(append(data, '\n'))
+			if err == nil {
+				err = file.Sync()
+			}
+			_ = file.Close()
+		}
+	}
+	if err != nil {
+		if message.File != nil {
+			_ = os.Remove(mediaPath(dir, message.File.Ref))
+		}
+		return err
 	}
 	nknChatMessages.revision = nknChatNewID()
 	nknChatMessages.mem = append(nknChatMessages.mem, message)
 	if len(nknChatMessages.mem) > nknChatHistoryRead {
-		nknChatMessages.mem = nknChatMessages.mem[len(nknChatMessages.mem)-nknChatHistoryRead:]
+		nknChatMessages.mem = chatTail(nknChatMessages.mem)
 	}
-	dir, ok := apiChatDir()
-	if !ok {
-		return
-	}
-	data, err := json.Marshal(message)
-	if err != nil {
-		return
-	}
-	file, err := os.OpenFile(filepath.Join(dir, "messages.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	_, _ = file.Write(append(data, '\n'))
+	return nil
 }
 
-// apiChatDir is a package-level trampoline because appendNKNChatMessage is
+// apiChatDir is a package-level trampoline because persistChat is
 // called from receive paths that carry no *API receiver.
 var apiChatDir = func() (string, bool) { return "", false }
 
@@ -128,7 +187,7 @@ func (api *API) initNKNChatStore() {
 		if json.Unmarshal([]byte(line), &message) == nil && message.Text != "" {
 			nknChatMessages.mem = append(nknChatMessages.mem, message)
 			if len(nknChatMessages.mem) > nknChatHistoryRead {
-				nknChatMessages.mem = nknChatMessages.mem[1:]
+				nknChatMessages.mem = chatTail(nknChatMessages.mem)
 			}
 		}
 	}
@@ -140,11 +199,14 @@ func (api *API) initNKNChatStore() {
 // receiveNKNChat handles one inbound NKN message for the chat feature and
 // reports whether it was consumed as chat traffic.
 func (api *API) receiveNKNChat(message *nkn.Message) bool {
-	if message == nil || !message.Encrypted || len(message.Data) == 0 || len(message.Data) > nknChatMaxPayload {
+	if message == nil || !message.Encrypted || len(message.Data) == 0 || len(message.Data) > chatWireLimit {
 		return false
 	}
 	var envelope nknChatEnvelope
 	if json.Unmarshal(message.Data, &envelope) != nil {
+		return false
+	}
+	if len(message.Src) == 0 || len(message.Src) > 200 || len(envelope.ID) > 64 || (envelope.Type != chatMediaType && len(message.Data) > nknChatMaxPayload) {
 		return false
 	}
 	switch envelope.Type {
@@ -155,7 +217,14 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 			markNKNChatDelivered(message.Src, envelope.ID)
 		}
 		return true
+	case chatMediaType:
+		if !envelope.File.valid() || envelope.ID == "" {
+			return true
+		}
 	case nknChatType:
+		if envelope.File != nil {
+			return true
+		}
 	default:
 		return false
 	}
@@ -167,7 +236,9 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 	if id == "" {
 		id = nknChatNewID()
 	}
-	appendNKNChatMessage(nknChatMessage{Ts: time.Now().Unix(), Dir: "in", Peer: message.Src, Text: text, ID: id})
+	if persistChat(nknChatMessage{Ts: time.Now().Unix(), Dir: "in", Peer: message.Src, Text: text, ID: id}, envelope.File) != nil {
+		return true
+	}
 	// Best-effort delivery receipt back to the sender so their check marks
 	// can turn double. Runs async; failure just means the peer keeps the
 	// single tick, which is honest.
@@ -181,7 +252,7 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 			return
 		}
 		payload, _ := json.Marshal(nknChatEnvelope{Type: nknChatAckType, ID: ackID})
-		_, _ = entry.client.Send(nkn.NewStringArray(src), payload, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 600})
+		_, _ = entry.client.Send(nkn.NewStringArray(src), payload, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 86400})
 	}(message.Src, id)
 	return true
 }
@@ -190,6 +261,9 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 // per-peer clear must not discard older conversations outside that window.
 // Caller holds the same lock as append through the atomic replacement.
 func changeChatHistory(peer, receipt string) (int, error) {
+	return reviseChatHistory(peer, receipt, "delivered")
+}
+func reviseChatHistory(peer, receipt, status string) (int, error) {
 	dir, ok := apiChatDir()
 	if !ok {
 		return 0, errors.New("chat storage unavailable")
@@ -213,6 +287,7 @@ func changeChatHistory(peer, receipt string) (int, error) {
 	scanner := bufio.NewScanner(src)
 	changed := 0
 	var tail []nknChatMessage
+	var remove []string
 	for scanner.Scan() {
 		var m nknChatMessage
 		line := scanner.Bytes()
@@ -223,11 +298,20 @@ func changeChatHistory(peer, receipt string) (int, error) {
 			return 0, err
 		}
 		if receipt == "" && (peer == "" || m.Peer == peer) {
+			if m.File != nil {
+				remove = append(remove, mediaPath(dir, m.File.Ref))
+			}
 			changed++
 			continue
 		}
-		if receipt != "" && m.ID == receipt && m.Dir == "out" && m.Peer == peer && m.Status != "delivered" {
-			m.Status = "delivered"
+		if receipt != "" && m.ID == receipt && m.Dir == "out" && m.Peer == peer && m.Status != "delivered" && m.Status != "expired" {
+			if status == "delivered" && m.Status == "queued" || (status == "unknown" || status == "expired") && m.Status != "queued" || status == "sent" && m.Status != "unknown" {
+				return 0, errors.New("stale status")
+			}
+			m.Status = status
+			if status != "queued" {
+				m.Owner = ""
+			}
 			line, err = json.Marshal(m)
 			if err != nil {
 				return 0, err
@@ -242,7 +326,7 @@ func changeChatHistory(peer, receipt string) (int, error) {
 		}
 		tail = append(tail, m)
 		if len(tail) > nknChatHistoryRead {
-			tail = tail[1:]
+			tail = chatTail(tail)
 		}
 	}
 	if err = scanner.Err(); err != nil {
@@ -263,6 +347,11 @@ func changeChatHistory(peer, receipt string) (int, error) {
 	if err = os.Rename(tmp.Name(), target); err != nil {
 		return 0, err
 	}
+	for _, path := range remove {
+		if path != "" {
+			_ = os.Remove(path)
+		}
+	}
 	nknChatMessages.mem = tail
 	nknChatMessages.revision = nknChatNewID()
 	return changed, nil
@@ -275,7 +364,7 @@ func markNKNChatDelivered(peer, id string) {
 	nknChatMessages.mu.Lock()
 	defer nknChatMessages.mu.Unlock()
 	for _, m := range nknChatMessages.mem {
-		if m.Dir == "out" && m.Peer == peer && m.ID == id && m.Status != "delivered" {
+		if m.Dir == "out" && m.Peer == peer && m.ID == id && m.Status != "delivered" && m.Status != "expired" {
 			_, _ = changeChatHistory(peer, id)
 			return
 		}
@@ -286,6 +375,10 @@ func (api *API) nknChatMessagesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		writeError(w, 405, "method_not_allowed", "仅支持读取", "")
+		return
+	}
+	if ref := r.URL.Query().Get("attachment"); ref != "" {
+		serveChatFile(w, ref)
 		return
 	}
 	after := int64(0)
@@ -303,6 +396,7 @@ func (api *API) nknChatMessagesHandler(w http.ResponseWriter, r *http.Request) {
 	result := make([]nknChatMessage, 0, len(nknChatMessages.mem))
 	for _, message := range nknChatMessages.mem {
 		if message.Ts > after {
+			message.Owner = ""
 			result = append(result, message)
 		}
 	}
@@ -317,10 +411,11 @@ func (api *API) nknChatSendHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		To   string `json:"to"`
-		Text string `json:"text"`
+		File *chatUpload `json:"file,omitempty"`
+		To   string      `json:"to"`
+		Text string      `json:"text"`
 	}
-	if !decodeJSONBody(w, r, &input) {
+	if !decodeJSONBodyWithLimit(w, r, &input, chatWireLimit) {
 		return
 	}
 	input.To = strings.TrimSpace(input.To)
@@ -338,36 +433,25 @@ func (api *API) nknChatSendHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "nkn_unavailable", "NKN 网络未连接，无法发送", "")
 		return
 	}
-	client, err := api.homeSIMNKNClient(seed)
-	if err != nil {
-		writeError(w, 409, "nkn_unavailable", "NKN 网络暂不可达，请稍后重试", "")
-		return
-	}
-	select {
-	case <-client.ready:
-	case <-time.After(20 * time.Second):
-		writeError(w, 409, "nkn_unavailable", "NKN 连接建立超时，请稍后重试", "")
-		return
-	case <-r.Context().Done():
-		return
-	}
-	if client.err != nil || client.client == nil || client.client.IsClosed() {
-		writeError(w, 409, "nkn_unavailable", "NKN 连接不可用，请稍后重试", "")
+	if input.File != nil && !input.File.valid() {
+		writeError(w, 400, "invalid_attachment", "附件无效或超过 256 KiB", "file")
 		return
 	}
 	messageID := nknChatNewID()
-	payload, _ := json.Marshal(nknChatEnvelope{Type: nknChatType, Text: input.Text, ID: messageID})
-	if len(payload) > nknChatMaxPayload {
+	msg := nknChatMessage{Ts: time.Now().Unix(), Dir: "out", ID: messageID, Peer: input.To, Text: input.Text, Owner: nknClientCacheKey(seed), Status: "queued"}
+	if _, err := encodeChat(msg, input.File); err != nil {
 		writeError(w, 400, "invalid_text", "消息编码后过长，请分段发送", "text")
 		return
 	}
-	if _, err := client.client.Send(nkn.NewStringArray(input.To), payload, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 3600}); err != nil {
-		writeError(w, 502, "nkn_send_failed", "NKN 发送失败，请稍后重试", "")
+	if err := persistChat(msg, input.File); err != nil {
+		writeError(w, 507, "chat_storage", "发送队列或存储空间不足", "")
 		return
 	}
-	ts := time.Now().Unix()
-	appendNKNChatMessage(nknChatMessage{Ts: ts, Dir: "out", Peer: input.To, Text: input.Text, ID: messageID, Status: "sent"})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": messageID, "ts": ts})
+	select {
+	case chatWake <- struct{}{}:
+	default:
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "id": msg.ID, "ts": msg.Ts, "status": msg.Status})
 }
 
 // nknChatNewID generates a random 16-hex-char message id for delivery receipts.

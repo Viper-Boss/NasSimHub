@@ -173,6 +173,11 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	config := m.Snapshot(ctx).Configuration
 	config.Extensions = append(config.Extensions, Extension{Number: "203", Name: "Guest room"})
 	config.Lines[0].Ring = append(config.Lines[0].Ring, "203")
+	config.Lines[0].AllowTransfer = true
+	config.Extensions = append(config.Extensions, Extension{Number: "204", Name: "Fallback test"})
+	config.Lines[1].Fallback = []string{"202"}
+	config.Lines[1].Ring = []string{"204"}
+	config.Lines[1].RingSeconds = 4
 	issued, err := m.Apply(ctx, m.Snapshot(ctx).Revision, config)
 	if err != nil {
 		t.Fatalf("real ARI reload failed: %v", err)
@@ -198,7 +203,7 @@ func TestAsteriskCellularGateway(t *testing.T) {
 		}
 	}()
 	command := exec.CommandContext(ctx, "python3", client, trigger)
-	command.Env = append(os.Environ(), "SIP_FIXTURE_GUEST_PASSWORD="+issued["203"])
+	command.Env = append(os.Environ(), "SIP_FIXTURE_GUEST_PASSWORD="+issued["203"], "SIP_FIXTURE_FOURTH_PASSWORD="+issued["204"])
 	output, err := command.CombinedOutput()
 	t.Log(string(output))
 	if err != nil {

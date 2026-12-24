@@ -3,7 +3,6 @@ package siphub
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
@@ -200,12 +199,12 @@ func (g *Gateway) serveConnection(parent context.Context) error {
 			defer workers.Done()
 			defer g.release(line)
 			defer g.unregister(id)
-			g.outbound(ctx, line, number, id, leg)
+			g.outbound(ctx, line, number, id, leg, extension)
 		}(event.Channel.ID, line, number, leg)
 	}
 }
 
-func (g *Gateway) outbound(parent context.Context, line, number, phoneID string, leg *phoneLeg) {
+func (g *Gateway) outbound(parent context.Context, line, number, phoneID string, leg *phoneLeg, extension string) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	go func() {
@@ -234,7 +233,7 @@ func (g *Gateway) outbound(parent context.Context, line, number, phoneID string,
 	if err = g.ari.channelAction(ctx, phoneID, "answer"); err != nil {
 		return
 	}
-	_ = g.connectMedia(ctx, identity, call.ID, phoneID, leg)
+	_ = g.connectMedia(parent, identity, call.ID, phoneID, leg, extension)
 }
 
 func (g *Gateway) watchLine(ctx context.Context, route LineRoute) {
@@ -296,8 +295,9 @@ func (g *Gateway) cleanupCell(identity airsimgw.Identity, callID string) {
 }
 
 type ringPhone struct {
-	id  string
-	leg *phoneLeg
+	id        string
+	extension string
+	leg       *phoneLeg
 }
 
 func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw.Call) {
@@ -307,40 +307,11 @@ func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw
 	if g.backend.Authorize(ctx, identity) != nil {
 		return
 	}
-	var phones []ringPhone
-	defer func() {
-		for _, phone := range phones {
-			g.unregister(phone.id)
-			g.cleanupPhone(phone.id)
-		}
-	}()
-	callerID := call.Number
-	if !dialNumber.MatchString(callerID) {
-		callerID = "Unknown"
-	}
-	for _, extension := range route.Ring {
-		id := "nsh-ring-" + uuid.NewString()
-		leg := g.register(id)
-		if err := g.ari.originate(ctx, id, extension, callerID); err != nil {
-			g.unregister(id)
-			g.cleanupPhone(id)
-			continue
-		}
-		phones = append(phones, ringPhone{id: id, leg: leg})
-	}
-	if len(phones) == 0 {
-		return
-	}
-	phone := g.firstAnswer(ctx, identity, call.ID, phones)
+	phone := g.ringStages(ctx, identity, route, call)
 	if phone == nil {
 		return
 	}
-	// Stop all other phones before asking the cellular modem to answer.
-	for _, other := range phones {
-		if other.id != phone.id {
-			g.cleanupPhone(other.id)
-		}
-	}
+	defer g.dropPhone(phone)
 	if err := g.backend.CallAction(ctx, identity, call.ID, "answer", "", uuid.NewString()); err != nil {
 		return
 	}
@@ -355,12 +326,10 @@ func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw
 	if err := g.waitActive(ctx, identity, call.ID); err != nil {
 		return
 	}
-	_ = g.connectMedia(ctx, identity, call.ID, phone.id, phone.leg)
+	_ = g.connectMedia(parent, identity, call.ID, phone.id, phone.leg, phone.extension)
 }
 
-func (g *Gateway) firstAnswer(ctx context.Context, identity airsimgw.Identity, id string, phones []ringPhone) *ringPhone {
-	timeout := time.NewTimer(30 * time.Second)
-	defer timeout.Stop()
+func (g *Gateway) firstAnswer(ctx context.Context, identity airsimgw.Identity, id string, phones []ringPhone) (*ringPhone, bool) {
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
 	nextCellPoll := time.Time{}
@@ -369,7 +338,7 @@ func (g *Gateway) firstAnswer(ctx context.Context, identity airsimgw.Identity, i
 			nextCellPoll = time.Now().Add(time.Second)
 			call, err := g.findCall(ctx, identity, id)
 			if err != nil || call.Phase != "ringing" {
-				return nil
+				return nil, false
 			}
 		}
 		allEnded := true
@@ -382,18 +351,16 @@ func (g *Gateway) firstAnswer(ctx context.Context, identity airsimgw.Identity, i
 			allEnded = false
 			select {
 			case <-phone.leg.answered:
-				return &phone
+				return &phone, false
 			default:
 			}
 		}
 		if allEnded {
-			return nil
+			return nil, true
 		}
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-timeout.C:
-			return nil
+			return nil, false
 		case <-tick.C:
 		}
 	}
@@ -449,7 +416,7 @@ func (g *Gateway) waitActive(ctx context.Context, identity airsimgw.Identity, id
 	}
 }
 
-func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, callID, phoneID string, leg *phoneLeg) error {
+func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, callID, phoneID string, leg *phoneLeg, extension string) error {
 	pcm, err := g.backend.AttachPCM(ctx, identity, callID)
 	if err != nil {
 		return err
@@ -494,30 +461,5 @@ func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, 
 	defer cancel()
 	fail := make(chan error, 1)
 	go func() { fail <- bridgeRTP(mediaCtx, socket, &net.UDPAddr{IP: remoteIP, Port: remotePort}, pcm) }()
-	tick := time.NewTicker(4 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-leg.ended:
-			return nil
-		case err := <-fail:
-			return err
-		case digit := <-leg.dtmf:
-			if len(digit) == 1 && strings.Contains("0123456789*#ABCD", digit) {
-				if err := g.backend.CallAction(ctx, identity, callID, "dtmf", digit, uuid.NewString()); err != nil {
-					return fmt.Errorf("SIP DTMF: %w", err)
-				}
-			}
-		case <-tick.C:
-			if err := g.backend.KeepCall(ctx, identity, callID); err != nil {
-				return err
-			}
-			call, err := g.findCall(ctx, identity, callID)
-			if err != nil || call.Phase != "active" {
-				return airsimgw.ErrNotFound
-			}
-		}
-	}
+	return g.serveBridge(mediaCtx, identity, callID, bridgeID, &ringPhone{id: phoneID, leg: leg, extension: extension}, fail)
 }

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { sipText } from '../../i18n/sipMessages'
 import SelectControl from '../SelectControl.vue'
 import { Copy, Network, Phone, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
-import { readSIPSettings, saveSIPSettings, type SIPConfiguration, type SIPExtension, type SIPStatus } from '../../api/sip'
+import { readSIPSettings, saveSIPSettings, type SIPConfiguration, type SIPLineRoute, type SIPExtension, type SIPStatus } from '../../api/sip'
 import { lineDisplayLabel } from '../../utils/lineIdentity'
 import { bootstrapResource, devicesResource, displayModuleLines, lineKey } from '../../state/workspace'
 
@@ -36,7 +36,10 @@ function apply(next: SIPStatus) {
   nextConfig.extensions ||= []
   nextConfig.lines ||= []
   for (const phone of nextConfig.extensions) phone.allowed_lines ||= []
-  for (const route of nextConfig.lines) route.ring ||= []
+  for (const route of nextConfig.lines) {
+    route.ring ||= []
+    route.fallback ||= []
+  }
   status.value = { ...next, configuration: structuredClone(nextConfig), endpoints: next.endpoints || [] }
   config.value = nextConfig
 }
@@ -64,7 +67,11 @@ function addPhone() {
 function removePhone(number: string) {
   if (!config.value) return
   config.value.extensions = config.value.extensions.filter(phone => phone.number !== number)
-  for (const route of config.value.lines) route.ring = route.ring.filter(extension => extension !== number)
+  for (const route of config.value.lines) {
+    route.ring = route.ring.filter(extension => extension !== number)
+    route.fallback = route.fallback?.filter(extension => extension !== number)
+    ensurePrimary(route)
+  }
 }
 
 function renamePhone(phone: SIPExtension, event: Event) {
@@ -72,16 +79,32 @@ function renamePhone(phone: SIPExtension, event: Event) {
   if (!config.value || number === phone.number) return
   // An edited extension number is a new SIP login. A previously issued
   // password cannot be read back, so the server generates a new one.
-  for (const route of config.value.lines) route.ring = route.ring.map(value => value === phone.number ? number : value)
+  for (const route of config.value.lines) {
+    route.ring = route.ring.map(value => value === phone.number ? number : value)
+    route.fallback = route.fallback?.map(value => value === phone.number ? number : value)
+  }
   phone.number = number
   phone.password = ''
+}
+
+function ensurePrimary(route: SIPLineRoute) {
+  if (!route.ring.length) {
+    route.fallback = []
+    route.allow_transfer = false
+  }
+}
+
+function moveEarlier(route: SIPLineRoute, index: number) {
+  if (index < 1 || index >= route.ring.length) return
+  const [phone] = route.ring.splice(index, 1)
+  if (phone) route.ring.splice(index - 1, 0, phone)
 }
 
 function addLine() {
   if (!config.value || !lineToAdd.value || !remaining.value.some(line => line.id === lineToAdd.value)) return
   let selector = 1
   while (config.value.lines.some(route => route.selector === selector)) selector++
-  config.value.lines.push({ line_id: lineToAdd.value, selector, ring: [] })
+  config.value.lines.push({ line_id: lineToAdd.value, selector, ring: [], fallback: [] })
   lineToAdd.value = ''
 }
 
@@ -111,6 +134,10 @@ function phoneState(number: string) {
 
 async function save() {
   if (!config.value || !status.value || saving.value) return
+  if (config.value.lines.some(route => route.ring_seconds != null && (!Number.isInteger(route.ring_seconds) || route.ring_seconds < 4 || route.ring_seconds > 30))) {
+    error.value = w('Use a ring duration of 4 to 30 whole seconds.')
+    return
+  }
   saving.value = true
   error.value = ''
   issued.value = {}
@@ -201,8 +228,40 @@ onMounted(() => void load())
           <div class="sip-card-title"><strong>{{ label(route.line_id) }}</strong><button class="icon-button" :aria-label="w('Remove line')" @click="removeLine(route.line_id)"><Trash2 :size="17" /></button></div>
           <div class="sip-grid">
             <label>{{ w('Line selector') }}<input v-model.number="route.selector" type="number" min="1" max="99" /><small>*{{ route.selector }}*{{ w('number') }}</small></label>
-            <div><small>{{ w('Ring on incoming calls') }}</small><div class="sip-checks"><label v-for="phone in config.extensions" :key="phone.number"><input v-model="route.ring" type="checkbox" class="ui-check" :value="phone.number" /> {{ phone.number }} {{ phone.name }}</label></div><p v-if="!config.extensions.length" class="sip-info">{{ w('Add an extension first.') }}</p></div>
+            <label>{{ w('Ring duration per stage (seconds)') }}
+              <input :value="route.ring_seconds || ''" type="number" min="4" max="30" step="1" :placeholder="w('Auto')" @input="route.ring_seconds = Number(($event.target as HTMLInputElement).value) || undefined" />
+            </label>
           </div>
+          <div class="sip-mode">
+            <button v-for="mode in [false, true]" :key="String(mode)" type="button" :aria-pressed="!!route.sequential === mode" @click="route.sequential = mode">{{ mode ? w('Ring in order') : w('Ring together') }}</button>
+          </div>
+          <div>
+            <small>{{ w('First group') }}</small>
+            <div class="sip-checks">
+              <label v-for="phone in config.extensions" :key="phone.number">
+                <input v-model="route.ring" type="checkbox" class="ui-check" :value="phone.number" :disabled="route.fallback?.includes(phone.number)" @change="ensurePrimary(route)" />
+                {{ phone.number }} {{ phone.name }}
+              </label>
+            </div>
+            <p v-if="!config.extensions.length" class="sip-info">{{ w('Add an extension first.') }}</p>
+          </div>
+          <template v-if="route.ring.length">
+            <div v-if="route.sequential" class="sip-checks">
+              <button v-for="(ext, index) in route.ring" :key="ext" type="button" class="secondary-button" :disabled="index === 0" :aria-label="w('Move earlier') + ' ' + ext" @click="moveEarlier(route, index)">{{ index + 1 }} · {{ ext }} {{ index ? '↑' : '' }}</button>
+            </div>
+            <div>
+              <small>{{ w('No answer · ring these extensions together') }}</small>
+              <div class="sip-checks">
+                <label v-for="phone in config.extensions" :key="phone.number">
+                  <input v-model="route.fallback" type="checkbox" class="ui-check" :value="phone.number" :disabled="route.ring.includes(phone.number)" />
+                  {{ phone.number }} {{ phone.name }}
+                </label>
+              </div>
+              <p class="sip-info">{{ w('Later groups ring only if the caller is still waiting. Auto shares 30 seconds across stages, with at least 4 seconds each.') }}</p>
+            </div>
+            <label class="sip-toggle"><input v-model="route.allow_transfer" type="checkbox" class="ui-check" />{{ w('Allow transfers during SIM calls') }}</label>
+            <p v-if="route.allow_transfer" class="sip-info">{{ w('Dial ** + extension + # and stay on the line until pickup. Only extensions in either group can receive transfers, including registered mobile SIP phones. Web and native app handoff is unavailable.') }}</p>
+          </template>
         </article>
       </div>
       <footer class="sip-footer"><span>{{ w('The phone system must be idle when applying changes.') }}</span><button class="primary-button" :disabled="!dirty || saving" @click="save"><Save :size="16" />{{ saving ? w('Applying…') : w('Save and apply') }}</button></footer>
@@ -231,6 +290,11 @@ onMounted(() => void load())
 .sip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
 .sip-grid>label{display:grid;align-content:start;gap:7px;color:var(--muted);font-size:12px}
 .sip-panel input:not([type=checkbox]),.sip-panel select{width:100%;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--input-bg,var(--surface));color:var(--text);padding:8px 10px;min-height:35px}
+.sip-mode{display:flex;flex-wrap:wrap;gap:4px;width:fit-content;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:4px}
+.sip-mode button{border-radius:8px;padding:7px 14px;color:var(--muted);font-size:13px}
+.sip-mode button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+.sip-extension small{color:var(--muted)}
+.sip-checks label:has(input:disabled){opacity:.52}
 .sip-checks{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:8px}
 .sip-checks label,.sip-toggle{display:flex;align-items:center;gap:6px;font-size:12px}
 .sip-row>select,.sip-row>input{flex:1}

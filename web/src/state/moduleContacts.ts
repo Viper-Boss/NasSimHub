@@ -1,15 +1,63 @@
 import type { Device, LineSummary } from '../api/types'
 
+export type Point = {
+  at: string
+  cpu: number | null
+  temperature: number | null
+  memory: number | null
+  signal: number | null
+  free: number | null
+  uptime: number
+}
+export type Vitals = {
+  active: boolean
+  registered: boolean
+  online: number | null
+  temperature: number | null
+  signal: number | null
+  ims: 'volte' | 'vowifi' | 'unregistered' | 'unknown'
+  alerts: string[]
+  history: Point[]
+  seen?: string
+}
 type Route = { address?: string }
 type Peer = {
   id: string
   line_epoch: number
+  online?: boolean
+  registered?: boolean
+  last_seen?: string
+  resources?: { temperature_c?: number | null }
+  diagnostics?: {
+    voice?: string; alerts?: string[]; history?: Point[] | null
+    online_seconds?: number; signal?: number | null
+  }
   paths?: { wifi?: Route; usb?: Route }
 }
 
-export function readModuleRoutes(payload: unknown) {
+function measurement(n: unknown, min: number, max: number) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max ? n : null
+}
+
+function snapshot(peer: Peer, history: boolean): Vitals {
+  const active = peer.online === true
+  const registered = active && peer.registered === true
+  const d = peer.diagnostics
+  const ims = registered && d?.voice
+  return {
+    active, registered, seen: peer.last_seen,
+    online: active ? measurement(d?.online_seconds, 0, Number.MAX_SAFE_INTEGER) : null,
+    temperature: active ? measurement(peer.resources?.temperature_c, -80, 150) : null,
+    signal: registered ? measurement(d?.signal, 0, 100) : null,
+    ims: ims === 'volte' || ims === 'vowifi' || ims === 'unregistered' ? ims : 'unknown',
+    alerts: !active ? ['offline'] : Array.isArray(d?.alerts) ? d.alerts.filter(k => typeof k === 'string') : [],
+    history: history && Array.isArray(d?.history) ? d.history.slice(-120).filter(p => p && Number.isFinite(Date.parse(p.at))) : []
+  }
+}
+
+export function readModuleRoutes(payload: unknown, includeHistory = false) {
   const peers = (payload as { devices?: Peer[] } | null)?.devices
-  const routes = new Map<string, { iccid: string; ip: string; usb: boolean }>()
+  const routes = new Map<string, { iccid: string; ip: string; usb: boolean; vitals: Vitals }>()
   if (!Array.isArray(peers)) return routes
   for (const peer of peers) {
     if (!peer?.id || !Number.isSafeInteger(peer.line_epoch)) continue
@@ -19,7 +67,8 @@ export function readModuleRoutes(payload: unknown) {
     routes.set(peer.id, {
       iccid: 'rsh:' + peer.id + ':' + peer.line_epoch,
       ip: wifi || usb || '',
-      usb: !wifi && Boolean(usb)
+      usb: !wifi && Boolean(usb),
+      vitals: snapshot(peer, includeHistory)
     })
   }
   return routes
@@ -46,6 +95,6 @@ export function moduleRows(
       (sameCard ? sim?.phone_number.trim() : '') || ''
     const local = device?.private_ip?.trim() || device?.private_ipv6?.trim() || ''
     const ip = admin && !changed ? (remote ? route?.ip || '' : local) : ''
-    return { line, number, ip, usb: Boolean(ip && route?.usb) }
+    return { line, number, ip, usb: Boolean(ip && route?.usb), changed, vitals: changed ? undefined : route?.vitals }
   })
 }

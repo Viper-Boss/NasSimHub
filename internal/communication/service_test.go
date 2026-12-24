@@ -1472,6 +1472,55 @@ func TestStartCallAllowsAnotherApplicationCallOnDifferentLine(t *testing.T) {
 	}
 }
 
+func TestDialAnnotationBoundToLineWithDuplicateDeviceCallIDs(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.July, 23, 13, 0, 0, 0, time.UTC)
+	agent := connectedAgent(now)
+	agent.startResult = agentclient.CommandReceipt{
+		RequestID:  "request-second-line",
+		ResourceID: "call-endpoint-2",
+	}
+	startedSnapshot := agent.snapshot
+	startedSnapshot.Calls = []agentclient.Call{{
+		ID:        "call-endpoint-2",
+		LineID:    "line-1",
+		Number:    "+818012345678",
+		Direction: "outgoing",
+		State:     "dialing",
+		StateCode: 1,
+	}}
+	// A second stick reports the same local call ID and withholds the caller number.
+	startedSnapshot.Calls = append(startedSnapshot.Calls, agentclient.Call{ID: "call-endpoint-2", LineID: "line-2", Direction: "incoming", State: "active"})
+	agent.snapshotAfterStart = &startedSnapshot
+	repository := &fakeRepository{activeCalls: []store.Call{{
+		ID:     "call-active",
+		LineID: "line-2",
+		Phase:  "active",
+	}}}
+	service, err := New(agent, repository, messageevents.NewBuffer(8))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	service.now = func() time.Time { return now }
+
+	_, err = service.StartCall(context.Background(), StartCallInput{
+		RequestID: "request-second-line",
+		LineID:    "line-1",
+		Number:    "+818012345678",
+	})
+	if err != nil {
+		t.Fatalf("StartCall() error = %v", err)
+	}
+	if len(agent.startRequests) != 1 {
+		t.Fatalf("agent start requests = %+v, want one", agent.startRequests)
+	}
+	calls := repository.snapshot.Calls
+	if len(calls) != 2 || calls[0].AppID == calls[1].AppID || calls[0].RequestID != "request-second-line" || calls[1].RequestID != "" || calls[1].Number != "" {
+		t.Fatalf("cross-line dial annotation: %+v", calls)
+	}
+}
+
 func TestActiveCallsExposesEveryCall(t *testing.T) {
 	t.Parallel()
 

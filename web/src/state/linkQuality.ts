@@ -7,10 +7,12 @@ export function rating(s:Link){
 }
 
 // Only export fixed, numeric fields. Reports loaded from storage are untrusted.
-export function safeQuality(rows:Link[]){
+export function safeQuality(rows:(Link & {concealment?:number|null;firstAudioMs?:number|null})[]){
   return rows.slice(0,20).map(r=>{
     const sample={delay:metric(r.delay),jitter:metric(r.jitter),loss:metric(r.loss,100)}
-    return {...sample,score:rating(sample)}
+    return {...sample,score:rating(sample),
+      ...('concealment' in r?{concealment:metric(r.concealment,100)}:{}),
+      ...('firstAudioMs' in r?{firstAudioMs:metric(r.firstAudioMs,86400000)}:{})}
   })
 }
 function windowState(){
