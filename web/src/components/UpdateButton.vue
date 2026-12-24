@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -20,7 +21,7 @@ const percent = computed(() => Math.floor(progressOf(items.value) * 100))
 const label = computed(() => autoUpdateState.installing ? word('installing')
   : active.value ? word('downloading') + ' ' + percent.value + '%'
   : failed.value ? word('installFailed')
-  : word('update') + ' · ' + (hubReady.value ? 'NasSimHub ' + hubItem.value?.tag : word('stick')))
+  : word('update') + ' · ' + (hubReady.value ? 'NasSimHub ' + hubVersion(hubItem.value?.tag) : word('stick')))
 
 async function open() {
   if (autoUpdateState.installing) return
@@ -29,15 +30,16 @@ async function open() {
     return
   }
   failed.value = false
-  if (!await requestConfirmation({ title: word('installTitle') + hubItem.value?.tag, message: word('installText') })) return
-  try { await installHub() } catch { failed.value = true }
+  const approved = hubItem.value?.tag
+  if (!await requestConfirmation({ title: word('installTitle') + hubVersion(approved), message: word('installText') })) return
+  try { await installHub(approved) } catch { failed.value = true }
 }
 </script>
 
 <template>
   <button v-if="active || ready" type="button" class="icon-button update-button" :class="{ ready }" :title="label" :aria-label="label" @click="open">
     <UpdateRing :progress="autoUpdateState.installing ? .3 : percent / 100" :active="active" :ready="ready" />
-    <span v-if="ready">{{ word('update') }}</span>
+    <span v-if="ready">{{ word(hubReady ? 'update' : 'select') }}</span>
   </button>
 </template>
 

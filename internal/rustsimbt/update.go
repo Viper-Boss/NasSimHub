@@ -3,16 +3,17 @@ package rustsimbt
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"strings"
-	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
 
 // UpdateTarget binds both requests to the same authenticated path and
-// installed version. The owner proof and signed package checks remain mandatory.
+// installed version. Delegation authorizes only signed application updates.
 type UpdateTarget struct {
 	Address     string `json:"address"`
 	Certificate string `json:"certificate"`
@@ -37,7 +38,41 @@ func (t UpdateTarget) route(paths Paths) *NetworkRoute {
 	return nil
 }
 
-func (f *Fleet) SignedUpdate(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
+func (f *Fleet) SignedUpdate(ctx context.Context, caller, id, username, password string, pkg []byte, manifest string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
+	if caller == "" || len(pkg) < 76 {
+		return rustsimlan.UpdateReceipt{}, ErrInvalid
+	}
+	return f.updateAction(ctx, id, username, password, pkg, manifest, expected, "upload", caller)
+}
+func (f *Fleet) UpdateReceipt(ctx context.Context, id string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
+	return f.updateAction(ctx, id, "", "", nil, "", expected, "receipt", "")
+}
+func (f *Fleet) GrantUpdate(ctx context.Context, id, user, password string, expected UpdateTarget, revoke bool) error {
+	f.edit.Lock()
+	defer f.edit.Unlock()
+	action := "grant"
+	if revoke {
+		action = "revoke"
+	}
+	_, e := f.updateAction(ctx, id, user, password, nil, "", expected, action, "")
+	return e
+}
+
+// The app credential is distinct for every paired device and certificate.
+// No owner key or password is kept in the encrypted fleet profile.
+func pairedUpdateKey(cred Credential, pin string) (ed25519.PrivateKey, error) {
+	salt, e := hex.DecodeString(pin)
+	if e != nil || len(salt) != 32 || cred.Key == [32]byte{} || cred.Agent == "" {
+		return nil, ErrInvalid
+	}
+	seed, e := hkdf.Key(sha256.New, cred.Key[:], salt, "NasSimHub/signed-update/v1/"+cred.Agent, 32)
+	if e != nil {
+		return nil, e
+	}
+	defer clear(seed)
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string) (rustsimlan.UpdateReceipt, error) {
 	var zero rustsimlan.UpdateReceipt
 	f.mu.RLock()
 	peer := f.peers[id]
@@ -53,7 +88,14 @@ func (f *Fleet) SignedUpdate(ctx context.Context, id, username, password string,
 	route := expected.route(peer.profile.Paths)
 	if !current || route == nil || !expected.matches(peer.epoch, peer.resources) || !peer.online || peer.updating || len(peer.call) > 0 || peer.client.OwnedCall() != "" {
 		peer.mu.Unlock()
-		return zero, ErrDenied
+		return zero, rustsimlan.UpdateError("target")
+	}
+	if (action == "receipt" || (action == "upload" && username == "" && password == "")) && peer.profile.UpdatePin != route.Certificate {
+		peer.mu.Unlock()
+		return zero, rustsimlan.UpdateError("grant")
+	}
+	if action == "grant" || action == "revoke" {
+		peer.upload.Reset()
 	}
 	credential := peer.profile.Credential
 	peer.updating = true
@@ -66,33 +108,50 @@ func (f *Fleet) SignedUpdate(ctx context.Context, id, username, password string,
 	}
 	pinned := newClient(dial, credential)
 	if _, e = pinned.Device(ctx); e != nil {
-		return zero, ErrDenied
+		return zero, rustsimlan.UpdateError("device")
+	}
+	// Read the device key before the final line and call checks. A busy
+	// Core can close the identity stream without producing a reply.
+	target, names, e := updateIdentity(ctx, *route, tlsAddress)
+	if e != nil {
+		return zero, e
 	}
 	status, e := pinned.Status(ctx)
 	if e != nil || !expected.matches(status.LineEpoch, status.Resources) {
-		return zero, ErrDenied
+		return zero, rustsimlan.UpdateError("line")
 	}
 	if active, _, err := pinned.Calls(ctx); err != nil || active != nil {
-		return zero, ErrDenied
+		return zero, rustsimlan.UpdateError("calls")
 	}
-	pin, _ := hex.DecodeString(route.Certificate)
-	conn, _, e := tlsRoute(ctx, route.Address, pin)
+	binding := rustsimlan.UploadBinding{Caller: caller, Line: expected.LineEpoch, Installed: expected.Installed}
+	if action == "upload" && (username != "" || password != "") {
+		return peer.upload.Send(ctx, binding, target, username, password, nil, pkg, manifest, names)
+	}
+	key, e := pairedUpdateKey(credential, route.Certificate)
 	if e != nil {
-		return zero, ErrDenied
+		return zero, e
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-	if _, e = conn.Write([]byte{5}); e != nil {
-		return zero, ErrDenied
+	defer clear(key)
+	if action == "grant" || action == "revoke" {
+		if e = rustsimlan.GrantUpdate(ctx, target, username, password, key, names, action == "revoke"); e != nil {
+			return zero, e
+		}
+		others := f.profiles(id)
+		peer.mu.Lock()
+		defer peer.mu.Unlock()
+		profile := peer.profile
+		profile.UpdatePin = route.Certificate
+		if action == "revoke" {
+			profile.UpdatePin = ""
+		}
+		if e = f.save(append(others, profile)); e != nil {
+			return zero, e
+		}
+		peer.profile.UpdatePin = profile.UpdatePin
+		return zero, nil
 	}
-	device := make([]byte, 32)
-	if _, e = io.ReadFull(conn, device); e != nil {
-		return zero, ErrDenied
+	if action == "receipt" {
+		return rustsimlan.ReadUpdateReceipt(ctx, target, key, names, status.Resources.Version)
 	}
-	conn.Close()
-	target, e := rustsimlan.ParseTarget("https://"+route.Address+":8443", hex.EncodeToString(device), route.Certificate)
-	if e != nil {
-		return zero, ErrInvalid
-	}
-	return rustsimlan.SignedUpdate(ctx, target, username, password, pkg, manifest)
+	return peer.upload.Send(ctx, binding, target, "", "", key, pkg, manifest, names)
 }

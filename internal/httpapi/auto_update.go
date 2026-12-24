@@ -34,14 +34,14 @@ func regularFile(path string) bool {
 }
 
 func (api *API) nativeCurrent() string {
-	if v, e := os.ReadFile(nativeDir + "/current/NATIVE_VERSION"); e == nil && nativeTag.MatchString(strings.TrimSpace(string(v))) {
+	if v, e := os.ReadFile(nativeRoot() + "/current/NATIVE_VERSION"); e == nil && nativeTag.MatchString(strings.TrimSpace(string(v))) {
 		return strings.TrimSpace(string(v))
 	}
 	return "v" + strings.TrimPrefix(api.applicationVersion, "v")
 }
 
 func nativeSupported() bool {
-	return runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64") && regularFile(nativeDir+"/current/modemdeck")
+	return runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64") && regularFile(nativeRoot()+"/current/modemdeck")
 }
 
 func readNativeKey() (ed25519.PublicKey, error) {
@@ -105,6 +105,8 @@ func (api *API) startAutoUpdate(ctx context.Context) {
 	}
 	api.updates.Store(manager)
 	go manager.Run(ctx)
+	// An old armed pilot must never submit a package, even on restart.
+	api.retirePilot()
 }
 
 func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +177,7 @@ func installCached(ctx context.Context, manager *autoupdate.Manager, in cachedUp
 			continue
 		}
 		var receipt rustsimlan.UpdateReceipt
-		attempt, cancel := context.WithTimeout(ctx, 24*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, 65*time.Second)
 		receipt, err = send(attempt, data, in.Manifest)
 		cancel()
 		if err == nil {
@@ -184,7 +186,7 @@ func installCached(ctx context.Context, manager *autoupdate.Manager, in cachedUp
 		}
 		// Only a refused package justifies trying the other board. A failed
 		// login or an uncertain submission must never be repeated.
-		if in.Manifest != "" || !errors.Is(err, rustsimlan.ErrProtocol) {
+		if in.Manifest != "" || !errors.Is(err, rustsimlan.ErrWrongPackage) {
 			break
 		}
 	}
@@ -197,7 +199,12 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	manager := api.updates.Load()
-	if manager == nil || in.ID == "" || in.Username == "" || in.Password == "" {
+	caller, scopeErr := api.callLeaseHolder(r.Context())
+	if scopeErr != nil {
+		writeError(w, 403, "rsh_session", "Authenticated session required", "")
+		return
+	}
+	if manager == nil || in.ID == "" {
 		writeError(w, 400, "rsh_package", "Invalid application or target", "")
 		return
 	}
@@ -206,15 +213,16 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	defer api.updateBusy.Unlock()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(145 * time.Second))
 	receipt, err := installCached(r.Context(), manager, in, func(ctx context.Context, data []byte, manifest string) (rustsimlan.UpdateReceipt, error) {
-		return api.rustTransport.SignedUpdate(ctx, in.ID, in.Username, in.Password, data, manifest, in.Target)
+		return api.rustTransport.SignedUpdate(ctx, caller, in.ID, in.Username, in.Password, data, manifest, in.Target)
 	})
 	if errors.Is(err, errStickCurrent) {
 		writeError(w, 409, "rsh_current", "No newer package for this stick", "")
 		return
 	}
 	if err != nil {
-		writeError(w, 409, "rsh_update_failed", "Update not confirmed", "")
+		writeUpdateError(w, r.Context(), err)
 		return
 	}
 	writeJSON(w, 200, receipt)

@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Install a signed native NasSimHub bundle. Invoked by systemd, never by a shell in the web service."""
 import fcntl
+import importlib.util
 import json
 import os
 import platform
@@ -9,6 +10,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -19,6 +21,7 @@ from urllib.parse import urlsplit
 ROOT = Path('/opt/nassimhub')
 DATA = Path('/var/lib/nassimhub')
 KEY = Path('/etc/nassimhub/native-release.pub')
+FNOS = None
 BINS = ('modemdeck', 'modemdeck-agent', 'modemdeck-call-watchdog')
 TAG = re.compile(r'v(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})(?:-(beta|rc)\.([1-9][0-9]{0,5}))?')
 ARCH = {'aarch64':'arm64','x86_64':'amd64'}.get(platform.machine())
@@ -139,6 +142,7 @@ def backup_and_guard(version_tag):
             source.backup(target)
             require(target.execute('PRAGMA quick_check').fetchone()==('ok',))
         require(idle() and shutil.disk_usage(ROOT).free>512*MIB)
+        return backup
 
 def switch(target):
     link=ROOT/'current.native-next'
@@ -158,9 +162,14 @@ def healthy(tag):
             for unit in ('nassimhub-api','nassimhub-web','nassimhub-agent'):
                 run('systemctl','is-active','--quiet',unit,timeout=5)
             # Only the local loopback readiness probe uses the host's private certificate.
-            for endpoint in ('api/v1/health/ready','modemdeck-build.json'):
-                body=run('curl','--noproxy','*','-kfsS','--max-time','3','https://127.0.0.1:7577/'+endpoint,timeout=5)
-            if json.loads(body)['version']==tag:
+            results = {}
+            for endpoint in ('api/v1/health/ready', 'api/v1/version', 'modemdeck-build.json'):
+                body = run('curl', '--noproxy', '*', '-kfsS', '--max-time', '3',
+                           'https://127.0.0.1:7577/' + endpoint, timeout=5)
+                results[endpoint] = json.loads(body)
+            if (results['api/v1/health/ready'].get('status') == 'ok'
+                    and results['api/v1/version'].get('version') == tag
+                    and results['modemdeck-build.json'].get('version') == tag):
                 return True
         except (ValueError,KeyError,subprocess.SubprocessError):
             pass
@@ -186,8 +195,10 @@ def install(tag):
     require(ARCH and KEY.is_file() and shutil.disk_usage(ROOT).free>880*MIB)
     previous=(ROOT/'current').resolve(strict=True)
     require(previous.parent==ROOT/'releases' and previous.stat().st_uid==0)
-    marker=previous/'NATIVE_VERSION'
-    current=marker.read_text().strip() if marker.is_file() else 'v1.15.0'
+    marker = previous / 'NATIVE_VERSION'
+    if FNOS and not marker.is_file():
+        marker = previous / 'BUILD'
+    current = marker.read_text().strip() if marker.is_file() else 'v1.15.0'
     require(version(tag)>version(current))
     with tempfile.TemporaryDirectory(prefix='.native-',dir=ROOT/'releases') as directory:
         temp=Path(directory)
@@ -198,37 +209,65 @@ def install(tag):
         built=temp/'release'
         built.mkdir()
         unpack(archive,built,tag,ARCH)
-        for name in ['nginx.conf','nginx-entrypoint.sh','nginx-proxy-common.conf']:
-            shutil.copy2(previous/name,built/name)
+        if not FNOS:
+            for name in ('nginx.conf', 'nginx-entrypoint.sh', 'nginx-proxy-common.conf'):
+                shutil.copy2(previous / name, built / name)
         (built/'PREVIOUS').write_text(str(previous)+'\n')
         (built/'NATIVE_VERSION').write_text(tag+'\n')
         (built/'BUILD').write_text(tag+'\n')
         for marker in ('BUILD','NATIVE_VERSION','PREVIOUS'):
             (built/marker).chmod(0o644)
-        backup_and_guard(tag)
-        release=ROOT/'releases'/('native-'+tag+'-'+str(time.time_ns()))
+        if not FNOS:
+            backup_and_guard(tag)
+        release = ROOT / 'releases' / ('native-' + tag + '-' + str(time.time_ns()))
         built.rename(release)
-    return activate(previous,release,tag)
+    if FNOS:
+        return FNOS.activate(previous, release, tag)
+    return activate(previous, release, tag)
 
 def main():
+    global ROOT, DATA, FNOS
     os.umask(0o077)
-    with (ROOT/'native.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        request=DATA/'homesim/native-request.json'
+    args = sys.argv[1:]
+    recovery = len(args) == 2 and args[0] == '--fnos-recover'
+    if args:
+        require(len(args) == 2 and args[0] in ('--fnos', '--fnos-recover'))
+        ROOT = Path('/vol2/nassimhub')
+        DATA = ROOT / 'data'
+        trusted = ROOT.stat()
+        require(ROOT.resolve() == ROOT and trusted.st_uid == 0 and not trusted.st_mode & 0o022)
+        adapter = Path(__file__).with_name('fnos_layout.py')
+        require(adapter.is_file() and not adapter.is_symlink() and adapter.stat().st_uid == 0
+                and not adapter.stat().st_mode & 0o022)
+        spec = importlib.util.spec_from_file_location('fnos_layout', adapter)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        FNOS = module.FnOS(sys.modules[__name__], args[1])
+    with (ROOT / 'native.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if FNOS:
+            FNOS.recover()
+            if recovery:
+                return 0
+        request = DATA / 'homesim/native-request.json'
         tag=''
         try:
             # A request selects a version only. It cannot supply any path, key or host.
             fd=os.open(request,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             with os.fdopen(fd,'rb') as f:
                 require(stat.S_ISREG(os.fstat(fd).st_mode))
-                data=json.loads(f.read(512))
-            require(abs(time.time()-data['created'])<120)
+                raw = f.read(513)
+                require(len(raw) <= 512)
+                data = json.loads(raw)
+            require(type(data) is dict and set(data) == {'tag', 'created'}
+                    and type(data['created']) is int and abs(time.time() - data['created']) < 120)
             version(data['tag'])
             tag=data['tag']
             setstatus(tag,'checking')
             state=install(tag)
-        except Exception:
-            state='failed'
+        except Exception as error:
+            print(f'native update failed: {type(error).__name__}', file=sys.stderr)
+            state = 'failed'
         setstatus(tag,state)
         request.unlink(missing_ok=True)
         return 0 if state!='rollback_failed' else 1

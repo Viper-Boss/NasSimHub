@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -16,11 +17,17 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "rsh_https", "HTTPS required", "")
 		return
 	}
+	caller, scopeErr := api.callLeaseHolder(r.Context())
+	if scopeErr != nil {
+		writeError(w, 403, "rsh_session", "Authenticated session required", "")
+		return
+	}
 	if !api.updateBusy.TryLock() {
 		writeError(w, 409, "rsh_busy", "One stick at a time", "")
 		return
 	}
 	defer api.updateBusy.Unlock()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 	invalid := func() { writeError(w, 400, "rsh_package", "Invalid application or target", "") }
 	r.Body = http.MaxBytesReader(w, r.Body, rustsimlan.MaxUpdateBytes+8192)
 	parts, e := r.MultipartReader()
@@ -57,12 +64,28 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 		invalid()
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
 	defer cancel()
-	receipt, e := api.rustTransport.SignedUpdate(ctx, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
+	receipt, e := api.rustTransport.SignedUpdate(ctx, caller, req.ID, req.Username, req.Password, pkg, req.Manifest, req.Target)
 	if e != nil {
-		writeError(w, 409, "rsh_update_failed", "Update not confirmed", "")
+		writeUpdateError(w, ctx, e)
 		return
 	}
 	writeJSON(w, 200, receipt)
+}
+
+func writeUpdateError(w http.ResponseWriter, ctx context.Context, err error) {
+	code := "rsh_update_failed"
+	var stage rustsimlan.UpdateError
+	switch {
+	case ctx.Err() != nil:
+		code = "rsh_update_timeout"
+	case errors.As(err, &stage):
+		code = "rsh_update_" + string(stage)
+	case errors.Is(err, rustsimlan.ErrWrongPackage):
+		code = "rsh_update_signature"
+	case errors.Is(err, rustsimlan.ErrProtocol):
+		code = "rsh_update_receipt"
+	}
+	writeError(w, 409, code, "Update not confirmed", "")
 }

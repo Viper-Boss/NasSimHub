@@ -34,6 +34,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		AllowUpdate     bool                   `json:"allow_update"`
 		Revision        int64                  `json:"revision"`
 		Address         string                 `json:"address"`
 		Username        string                 `json:"username"`
@@ -55,6 +56,28 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "configure_pilot":
+		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
+	case "grant_update", "revoke_update", "update_receipt":
+		if !secureManagementRequest(r) || !api.updateBusy.TryLock() {
+			writeError(w, 409, "rsh_busy", "HTTPS required or update busy", "")
+			return
+		}
+		defer api.updateBusy.Unlock()
+		if in.Action == "update_receipt" {
+			receipt, e := api.rustTransport.UpdateReceipt(ctx, in.ID, in.Target)
+			if e != nil {
+				writeError(w, 409, "rsh_update_failed", "Receipt unavailable", "")
+				return
+			}
+			writeJSON(w, 200, receipt)
+			return
+		}
+		if api.rustTransport.GrantUpdate(ctx, in.ID, in.Username, in.Password, in.Target, in.Action == "revoke_update") != nil {
+			writeError(w, 409, "rsh_grant_failed", "Update authorization not confirmed", "")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	case "cached_update":
 		api.rustCachedUpdate(w, r, cachedUpdate{in.ID, in.Username, in.Password, in.Manifest, in.Board, in.Target})
 	case "restore_paths":
@@ -90,7 +113,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	case "alert_counts":
 		writeJSON(w, 200, map[string]any{"alerts": api.rustTransport.AlertCounts()})
 	case "list":
-		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List()})
+		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List(), "pilot": stickPilot{State: "off"}})
 	case "discover":
 		writeJSON(w, 200, map[string]any{"routes": rustsimbt.DiscoverNetwork(ctx)})
 	case "owner_pair", "policy":
@@ -108,6 +131,12 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			d, e = api.rustTransport.PairOwner(ctx, in.Address, in.Username, in.Password, *in.Policy)
+			if e == nil && in.AllowUpdate {
+				if target, ok := stickTarget(d); ok && api.updateBusy.TryLock() {
+					_ = api.rustTransport.GrantUpdate(ctx, d.ID, in.Username, in.Password, target, false)
+					api.updateBusy.Unlock()
+				}
+			}
 			in.Password = ""
 		}
 		if e != nil {

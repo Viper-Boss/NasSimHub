@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -46,9 +47,7 @@ onBeforeUnmount(() => { releaseSystemMetrics() })
 const current = computed(() => systemMetricsState.metrics)
 
 const buildId = import.meta.env?.VITE_MODEMDECK_BUILD_ID
-const version = typeof buildId === 'string' && buildId.trim()
-  ? `v${buildId.trim().replace(/^v/, '')}`
-  : ''
+const version = hubVersion(buildId)
 
 function formatUptime(seconds: number): string {
   if (!seconds || seconds <= 0) return '—'

@@ -41,9 +41,6 @@ const lines = computed(() => bootstrapResource.data?.lines || [])
 // with nothing that would pass for a live reading.
 const offlineLine = computed(() => offlineLineRecord(lineSelectionState.selectedLineID))
 
-const BUILD_ID = import.meta.env.VITE_MODEMDECK_BUILD_ID
-const version = typeof BUILD_ID === 'string' && BUILD_ID.trim() ? `v${BUILD_ID.trim().replace(/^v/, '')}` : ''
-
 // --- NKN network badge + popover -------------------------------------------
 const nknOpen = ref(false)
 const nknStatus = inject<Ref<NKNNetworkStatus | null>>('hubNetwork', ref(null))
@@ -535,7 +532,6 @@ onBeforeUnmount(() => {
           <span v-if="geoLine" class="line-status__geo" :title="geoLine">{{ geoLine }}</span>
         </div>
       </div>
-      <span v-if="version" class="line-status__version">{{ version }}</span>
     </div>
     </template>
 
@@ -547,7 +543,6 @@ onBeforeUnmount(() => {
       <span class="line-status__carrier">{{ t('shell.noModuleStatus') }}</span>
       <span class="line-status__divider" aria-hidden="true" />
       <span class="line-status__flatline" aria-hidden="true" />
-      <span v-if="version" class="line-status__version">{{ version }}</span>
     </div>
 
     <!-- NKN network: standalone box beside the status strip, independent of any line -->
@@ -946,17 +941,6 @@ onBeforeUnmount(() => {
   max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.line-status__version {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-self: stretch;
-  align-items: center;
-  padding-left: 10px;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10px;
-  border-left: 1px solid var(--border);
 }
 
 .line-status-pop {
@@ -1414,7 +1398,6 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1479px) {
   .line-status__geo,
-  .line-status__version,
   .line-status__ring {
     display: none;
   }

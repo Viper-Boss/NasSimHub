@@ -36,6 +36,9 @@ func testUpdates(t *testing.T, epoch uint64) *autoupdate.Manager {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "channel"), []byte("stable"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +69,7 @@ func TestCachedPackageFindsTheBoardOnceAndNeverRepeatsASubmission(t *testing.T) 
 			}
 			calls = append(calls, board+manifest)
 			if reply == nil && board != "ufi001c" {
-				return rustsimlan.UpdateReceipt{}, rustsimlan.ErrProtocol
+				return rustsimlan.UpdateReceipt{}, rustsimlan.ErrWrongPackage
 			}
 			return rustsimlan.UpdateReceipt{Epoch: 9}, reply
 		}

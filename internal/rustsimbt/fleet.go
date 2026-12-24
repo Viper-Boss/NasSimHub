@@ -20,6 +20,7 @@ import (
 
 	"github.com/human-agent65535/modemdeck/internal/agentclient"
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
+	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
 
 const fleetPrefix = "nsh:rsh-"
@@ -31,6 +32,7 @@ type ProfileSecrets interface {
 	Open([]byte, []byte, []byte) ([]byte, error)
 }
 type Profile struct {
+	UpdatePin    string          `json:"update_pin,omitempty"`
 	RouteHistory []RouteSnapshot `json:"route_history,omitempty"`
 	Backups      []PolicyBackup  `json:"backups,omitempty"`
 	VoiceCheck   *VoiceCheck     `json:"voice_check,omitempty"`
@@ -39,22 +41,24 @@ type Profile struct {
 	Paths        Paths
 }
 type DeviceView struct {
-	RouteRevisions []int64        `json:"route_revisions,omitempty"`
-	Diagnostics    Diagnostics    `json:"diagnostics"`
-	Backups        []PolicyBackup `json:"backups,omitempty"`
-	Policy         Policy         `json:"policy"`
-	Resources      Resources      `json:"resources"`
-	Operator       string         `json:"operator"`
-	Registered     bool           `json:"registered"`
-	InCall         bool           `json:"in_call"`
-	Seen           time.Time      `json:"last_seen"`
-	ID             string         `json:"id"`
-	Paths          Paths          `json:"paths"`
-	Transport      string         `json:"transport"`
-	Online         bool           `json:"online"`
-	LineEpoch      uint64         `json:"line_epoch"`
+	UpdateAuthorized bool           `json:"update_authorized"`
+	RouteRevisions   []int64        `json:"route_revisions,omitempty"`
+	Diagnostics      Diagnostics    `json:"diagnostics"`
+	Backups          []PolicyBackup `json:"backups,omitempty"`
+	Policy           Policy         `json:"policy"`
+	Resources        Resources      `json:"resources"`
+	Operator         string         `json:"operator"`
+	Registered       bool           `json:"registered"`
+	InCall           bool           `json:"in_call"`
+	Seen             time.Time      `json:"last_seen"`
+	ID               string         `json:"id"`
+	Paths            Paths          `json:"paths"`
+	Transport        string         `json:"transport"`
+	Online           bool           `json:"online"`
+	LineEpoch        uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
+	upload                            rustsimlan.UploadSession
 	readSync                          bool
 	afterSMS, afterCall, missedBefore int64
 	diagnostics                       Diagnostics
@@ -253,7 +257,7 @@ func (p *managedPeer) view() DeviceView {
 	return p.viewLocked()
 }
 func (p *managedPeer) viewLocked() DeviceView {
-	return DeviceView{RouteRevisions: p.profile.routeRevisions(), Diagnostics: p.diagnostics.view(p), Backups: p.profile.Backups, ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
+	return DeviceView{UpdateAuthorized: p.profile.UpdatePin != "" && ((p.profile.Paths.USB != nil && p.profile.Paths.USB.Certificate == p.profile.UpdatePin) || (p.profile.Paths.WiFi != nil && p.profile.Paths.WiFi.Certificate == p.profile.UpdatePin)), RouteRevisions: p.profile.routeRevisions(), Diagnostics: p.diagnostics.view(p), Backups: p.profile.Backups, ID: p.profile.Credential.Agent, Paths: p.profile.Paths, Transport: p.routes.Current(), Online: p.online, LineEpoch: p.epoch, Policy: p.profile.settings(), Resources: p.resources, Operator: p.line.OperatorName, Registered: p.online && p.line.State == "registered", InCall: len(p.call) > 0, Seen: p.last}
 }
 func (f *Fleet) List() []DeviceView {
 	out := []DeviceView{}
@@ -393,6 +397,11 @@ func applyRadioStatus(line *agentclient.Line, status LineStatus) {
 func (p *managedPeer) poll(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// The update path performs its own authenticated status and call reads.
+	// Don't contend for Core's auth lock or advance last_seen in the meantime.
+	if p.updating {
+		return nil
+	}
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
 		p.online = false

@@ -379,6 +379,9 @@ func seed(t *testing.T, f *fixture, name string, data []byte) netip.AddrPort {
 
 func TestBitTorrentTakesOverWhenTheDownloadAddressFails(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.sticks = []Stick{{"a", 1}}
 	name := "rustsimhub-ufi001c-9.rshapp"
 	data := stickBundle(testKey(2), "ufi001c", 9, bytes.Repeat([]byte("payload"), 100000))
@@ -399,6 +402,9 @@ func TestBitTorrentTakesOverWhenTheDownloadAddressFails(t *testing.T) {
 
 func TestUpdateWithoutGitHub(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.native, f.github.down = true, true
 	data, assets := hubAssets("v2")
 	name := hubName("arm64")
@@ -417,6 +423,9 @@ func TestUpdateWithoutGitHub(t *testing.T) {
 
 func TestForgedFeedIsIgnored(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.native, f.github.down = true, true
 	data, assets := hubAssets("v2")
 	name := hubName("arm64")
@@ -488,5 +497,75 @@ func TestPublishedPackagesVerifyWithTheEmbeddedKey(t *testing.T) {
 	epoch, _ := strconv.ParseUint(match[2], 10, 63)
 	if err := verifyStick(data, StickPublicKey, match[1], epoch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStableStickDoesNotTrustBetaOrForgedBytes(t *testing.T) {
+	f := setup(t)
+	data := stickBundle(testKey(2), "ufi003-v02", 9, []byte("app"))
+	a := asset{"rustsimhub-ufi003-v02-9.rshapp", data}
+	f.github.publish(stickProduct, "app9", true, a)
+	f.github.publish(stickProduct, "app-9-rc.1", false, a)
+	check := func() ([]byte, uint64, string, error) { return f.manager.StableStick(t.Context(), "ufi003-v02", 8) }
+	if pkg, _, _, e := check(); e != nil || pkg != nil {
+		t.Fatal("accepted preview", e)
+	}
+	f.github.publish(stickProduct, "app-9", false, a)
+	if pkg, epoch, hash, e := check(); e != nil || epoch != 9 || len(hash) != 64 || !bytes.Equal(pkg, data) {
+		t.Fatal("valid release refused", e)
+	}
+	if pkg, _, _, _ := f.manager.StableStick(t.Context(), "ufi003-v02", 9); pkg != nil {
+		t.Fatal("reinstall")
+	}
+	f.github.publish(stickProduct, "app-10", false, asset{"rustsimhub-ufi003-v02-10.rshapp", stickBundle(testKey(6), "ufi003-v02", 10, []byte("forged"))})
+	if pkg, _, _, e := check(); !errors.Is(e, ErrPilotSignature) || pkg != nil {
+		t.Fatal("wrong signing key accepted")
+	}
+}
+
+func TestManualInstallKeepsPreviewOutOfStableCache(t *testing.T) {
+	f := setup(t)
+	f.current = "v1-rc.8"
+	f.native = true
+	f.sticks = []Stick{{"paired", 213}}
+	f.open(t)
+	m := f.manager
+	if m.Status().Settings.Channel != "stable" || !m.Status().Settings.Auto {
+		t.Fatal("test installation opted into beta or disabled download")
+	}
+	data := stickBundle(testKey(2), "ufi003-v02", 217, []byte("signed candidate"))
+	f.github.publish(stickProduct, "app-217", true, asset{"rustsimhub-ufi003-v02-217.rshapp", data})
+	if m.SetSettings(Settings{Auto: true, Channel: "beta"}) != nil || m.round(t.Context(), false) != nil || len(m.StickPackages("paired")) != 1 {
+		t.Fatal("explicit beta missing")
+	}
+	if m.SetSettings(Settings{Auto: true, Channel: "stable"}) != nil {
+		t.Fatal("settings")
+	}
+	check := func(m *Manager) {
+		if len(m.StickPackages("paired")) != 0 || len(m.Status().Items) != 0 {
+			t.Fatal("stale preview")
+		}
+		if _, _, err := m.StickPackage("ufi003-v02"); err == nil {
+			t.Fatal("beta bytes exposed")
+		}
+	}
+	check(m)
+	f.open(t)
+	f.manager.restore()
+	check(f.manager)
+}
+
+func TestManualInstallDownloadRequestIsNotLost(t *testing.T) {
+	f := setup(t)
+	f.open(t)
+	m := f.manager
+	m.Check(false)
+	m.Check(true)
+	m.Check(false)
+	if len(m.trigger) != 1 || !m.manualDownload {
+		t.Fatal("a status check overrode the manual download")
+	}
+	if err := m.SetSettings(Settings{Auto: false, Channel: "beta"}); err != nil || m.manualDownload {
+		t.Fatal("a manual download crossed channels", err)
 	}
 }

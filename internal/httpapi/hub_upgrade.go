@@ -16,7 +16,12 @@ import (
 	"time"
 )
 
-const nativeDir = "/opt/nassimhub"
+func nativeRoot() string {
+	if os.Getenv("NASSIMHUB_NATIVE_LAYOUT") == "fnos" {
+		return "/vol2/nassimhub"
+	}
+	return "/opt/nassimhub"
+}
 
 type githubNative struct {
 	Tag     string `json:"tag_name"`
@@ -138,7 +143,7 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 	key := exists(nativeKeyPath)
 	worker := exists(nativeWorkerPath) && exists("/etc/systemd/system/multi-user.target.wants/nassimhub-native.path")
 	state := map[string]any{}
-	if data, e := os.ReadFile(nativeDir + "/native-status.json"); e == nil {
+	if data, e := os.ReadFile(nativeRoot() + "/native-status.json"); e == nil {
 		_ = json.Unmarshal(data, &state)
 	}
 	current := api.nativeCurrent()
@@ -152,7 +157,7 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	var item *hubVersion
 	var err error
-	if tag, ready := api.updates.Load().HubReady(); ready && in.Action == "install" && tag == in.Tag {
+	if tag, ready := api.updates.Load().HubReady(); ready && in.Action == "install" && tag == in.Tag && (in.Channel == "beta" || !strings.Contains(tag, "-")) {
 		// Already downloaded and verified: GitHub does not have to be reachable now.
 		item = &hubVersion{tag, strings.Contains(tag, "-"), "nassimhub-linux-" + runtime.GOARCH + ".tgz", true, repositoryURL + "/releases/tag/" + tag}
 	} else {
@@ -173,6 +178,11 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "not_ready", "升级条件已变化，请重新检查", "")
 		return
 	}
+	if !api.updateBusy.TryLock() {
+		writeError(w, 409, "busy", "另一个升级任务正在进行", "")
+		return
+	}
+	defer api.updateBusy.Unlock()
 	if e := api.beforeHubUpdate(r.Context()); e != nil {
 		writeError(w, 409, "not_ready", "未确认通话空闲或备份失败，已取消升级", "")
 		return

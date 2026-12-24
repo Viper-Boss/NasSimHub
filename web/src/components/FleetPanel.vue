@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { hubWord } from '../i18n/hubTools'
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {useRoute} from 'vue-router'
@@ -107,7 +108,7 @@ onUnmounted(()=>{closed=true;close();clearTimeout(secretTimer);key.value='';form
    <b>{{lineLabel(line)}}</b><button class="hub-btn" :disabled="!line.capabilities?.dial" @click="openDialer('', '',line.id)"><Phone :size="14"/>{{hubWord('k35')}}</button>
   </div>
   <div v-for="p in fleet.peers" :key="p.id" class="hub-rule">
-   <div class="hub-row hub-between"><div><b>{{p.name}}</b> · <span :class="p.snapshot?'hub-good':'hub-warn'">{{p.snapshot?p.snapshot.active?hubWord('k10'):hubWord('k11'):hubWord('k12')}}</span><p>{{p.url}} · {{p.snapshot?.version||hubWord('k13')}}</p></div>
+   <div class="hub-row hub-between"><div><b>{{p.name}}</b> · <span :class="p.snapshot?'hub-good':'hub-warn'">{{p.snapshot?p.snapshot.active?hubWord('k10'):hubWord('k11'):hubWord('k12')}}</span><p>{{p.url}} · {{hubVersion(p.snapshot?.version)||hubWord('k13')}}</p></div>
     <div class="hub-row">
      <button class="hub-btn" :disabled="!p.snapshot||busy" @click="act('read',p.id)">{{hubWord('k36')}}</button>
      <a class="hub-btn" :href="p.url+'/center/operations'" target="_blank" rel="noreferrer noopener">{{hubWord('k37')}} <ChevronRight :size="14"/></a>
