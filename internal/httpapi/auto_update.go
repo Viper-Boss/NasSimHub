@@ -105,9 +105,8 @@ func (api *API) startAutoUpdate(ctx context.Context) {
 	}
 	api.updates.Store(manager)
 	go manager.Run(ctx)
-	if api.rustTransport != nil {
-		go api.runPilot(ctx, manager)
-	}
+	// An old armed pilot must never submit a package, even on restart.
+	api.retirePilot()
 }
 
 func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {

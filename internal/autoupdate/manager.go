@@ -91,14 +91,15 @@ type cached struct {
 }
 
 type Manager struct {
-	options Options
-	http    *http.Client
-	api     string
-	assets  string
-	pause   time.Duration
-	hints   []netip.AddrPort
-	bt      func() (*btlite.Client, error)
-	trigger chan bool // true also downloads when automatic downloads are off
+	options        Options
+	http           *http.Client
+	api            string
+	assets         string
+	pause          time.Duration
+	hints          []netip.AddrPort
+	bt             func() (*btlite.Client, error)
+	trigger        chan struct{}
+	manualDownload bool
 
 	mu       sync.Mutex
 	settings Settings
@@ -121,16 +122,12 @@ func New(options Options) (*Manager, error) {
 	transport.ResponseHeaderTimeout = 25 * time.Second
 	transport.DisableCompression = true
 	m := &Manager{options: options, http: &http.Client{Transport: transport, CheckRedirect: redirect}, api: apiHost, assets: assetHost,
-		pause: 5 * time.Second, trigger: make(chan bool, 1), boards: map[string]string{}, items: map[string]*Item{},
+		pause: 5 * time.Second, trigger: make(chan struct{}, 1), boards: map[string]string{}, items: map[string]*Item{},
 		ready: map[string]*cached{}, feeds: map[string]*btlite.Item{},
 		bt: func() (*btlite.Client, error) {
 			return btlite.New(btlite.Options{Port: btPort, UploadBytes: uploadRate})
 		}}
 	m.settings = Settings{Auto: true, Channel: "stable"}
-	if options.Native() && previewTag.MatchString(options.Current()) {
-		// A test build follows the channel it came from.
-		m.settings.Channel = "beta"
-	}
 	var saved struct {
 		Settings *Settings         `json:"settings"`
 		Boards   map[string]string `json:"boards"`
@@ -179,6 +176,29 @@ func (m *Manager) SetSettings(next Settings) error {
 		m.mu.Unlock()
 		return err
 	}
+	if before.Channel != next.Channel {
+		// Don't present a queued beta as stable while the next check is pending.
+		clear(m.items)
+		for kind, c := range m.ready {
+			if c.release.Preview && next.Channel != "beta" {
+				if m.client != nil {
+					m.client.Remove(c.hash)
+				}
+				c.file.Close()
+				delete(m.ready, kind)
+				continue
+			}
+			m.show(kind, "ready", &c.release)
+		}
+	}
+	if before != next {
+		m.manualDownload = false
+		for kind, item := range m.items {
+			if item.Phase == "downloading" || item.Phase == "verifying" {
+				delete(m.items, kind)
+			}
+		}
+	}
 	if m.stop != nil && before != next {
 		m.stop() // the running check used the old settings
 	}
@@ -214,8 +234,11 @@ func (m *Manager) Learn(id, board string) {
 
 // Check asks the background worker for a new round without waiting for it.
 func (m *Manager) Check(download bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.manualDownload = m.manualDownload || download
 	select {
-	case m.trigger <- download:
+	case m.trigger <- struct{}{}:
 	default:
 	}
 }
@@ -264,7 +287,7 @@ func (m *Manager) HubReady() (tag string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := m.ready[Hub]
-	if c == nil || !m.options.Newer(c.release.Tag, m.options.Current()) {
+	if c == nil || (c.release.Preview && m.settings.Channel != "beta") || !m.options.Newer(c.release.Tag, m.options.Current()) {
 		return "", false
 	}
 	return c.release.Tag, true
@@ -276,7 +299,7 @@ func (m *Manager) StickPackages(id string) []string {
 	defer m.mu.Unlock()
 	out := []string{}
 	for _, board := range Boards {
-		if m.ready[board] != nil && (m.boards[id] == "" || m.boards[id] == board) {
+		if c := m.ready[board]; c != nil && (!c.release.Preview || m.settings.Channel == "beta") && (m.boards[id] == "" || m.boards[id] == board) {
 			out = append(out, board)
 		}
 	}
@@ -287,8 +310,9 @@ func (m *Manager) StickPackages(id string) []string {
 func (m *Manager) StickPackage(board string) ([]byte, uint64, error) {
 	m.mu.Lock()
 	c := m.ready[board]
+	allowed := c != nil && (!c.release.Preview || m.settings.Channel == "beta")
 	m.mu.Unlock()
-	if c == nil || board == Hub {
+	if !allowed || board == Hub {
 		return nil, 0, errRelease
 	}
 	data, err := os.ReadFile(c.path)
@@ -318,7 +342,11 @@ func (m *Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case download = <-m.trigger:
+		case <-m.trigger:
+			m.mu.Lock()
+			download = m.manualDownload
+			m.manualDownload = false
+			m.mu.Unlock()
 		case <-next.C:
 		case <-refresh.C:
 			m.keepFeeds(ctx)
@@ -363,6 +391,10 @@ func (m *Manager) round(parent context.Context, download bool) error {
 			continue
 		}
 		m.mu.Lock()
+		if ctx.Err() != nil || settings != m.settings {
+			m.mu.Unlock()
+			break
+		}
 		held := m.ready[kind]
 		if held != nil && !m.newer(r, &held.release) {
 			m.show(kind, "ready", &held.release)
@@ -377,6 +409,10 @@ func (m *Manager) round(parent context.Context, download bool) error {
 		if err := m.fetch(ctx, r, settings); err != nil {
 			failure = errors.Join(failure, err)
 			m.mu.Lock()
+			if ctx.Err() != nil || settings != m.settings {
+				m.mu.Unlock()
+				break
+			}
 			item := m.show(kind, "error", r)
 			item.Error = "download"
 			if errors.Is(err, errSignature) {
@@ -594,12 +630,16 @@ func (m *Manager) fetch(ctx context.Context, r *release, settings Settings) erro
 	for i, source := range sources {
 		progress := func(done int64) {
 			m.mu.Lock()
-			if item := m.items[r.Kind]; item != nil {
+			if item := m.items[r.Kind]; item != nil && item.Tag == r.Tag && item.Phase == "downloading" {
 				item.Done = done
 			}
 			m.mu.Unlock()
 		}
 		m.mu.Lock()
+		if ctx.Err() != nil || settings != m.settings {
+			m.mu.Unlock()
+			return context.Canceled
+		}
 		m.show(r.Kind, "downloading", r).Via = source
 		m.mu.Unlock()
 		if source == "bt" {
@@ -614,6 +654,10 @@ func (m *Manager) fetch(ctx context.Context, r *release, settings Settings) erro
 			continue
 		}
 		m.mu.Lock()
+		if ctx.Err() != nil || settings != m.settings {
+			m.mu.Unlock()
+			return context.Canceled
+		}
 		item := m.show(r.Kind, "verifying", r)
 		item.Via, item.Done = source, r.Size
 		m.mu.Unlock()
@@ -649,6 +693,17 @@ func (m *Manager) accept(r *release, file *os.File, part string) error {
 			return err
 		}
 	}
+	// GitHub may mark a release as prerelease without any hint in its tag.
+	// Preserve that decision across restarts and require provenance for sticks.
+	if r.Kind != Hub {
+		channel := "stable"
+		if r.Preview {
+			channel = "beta"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "channel"), []byte(channel), 0600); err != nil {
+			return err
+		}
+	}
 	if err := os.Rename(part, path); err != nil {
 		return err
 	}
@@ -667,6 +722,10 @@ func (m *Manager) keep(r *release, path string, data []byte) error {
 	next := &cached{release: *r, path: path, file: file, hash: info.Hash()}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if r.Preview && m.settings.Channel != "beta" {
+		file.Close()
+		return errRelease
+	}
 	if old := m.ready[r.Kind]; old != nil {
 		if m.client != nil {
 			m.client.Remove(old.hash)
@@ -705,6 +764,17 @@ func (m *Manager) restore() {
 				continue
 			}
 			r, data := m.load(kind, tag.Name())
+			m.mu.Lock()
+			optedIn := m.settings.Channel == "beta"
+			m.mu.Unlock()
+			if r != nil && r.Preview && !optedIn {
+				continue
+			}
+			if r == nil && kind != Hub {
+				if _, err := os.Stat(filepath.Join(dir, "channel")); os.IsNotExist(err) {
+					continue
+				}
+			}
 			if r == nil || best != nil && !m.newer(r, best) {
 				_ = os.RemoveAll(dir)
 				continue
@@ -732,6 +802,13 @@ func (m *Manager) load(kind, tag string) (*release, []byte) {
 		if kind == Hub {
 			p = hubProduct
 			r.Sig, _ = os.ReadFile(m.path(kind, tag, r.Name+".sig"))
+		} else {
+			channel, _ := os.ReadFile(m.path(kind, tag, "channel"))
+			// Older caches have no channel marker. They must be rediscovered.
+			if string(channel) != "stable" && string(channel) != "beta" {
+				continue
+			}
+			r.Preview = r.Preview || string(channel) == "beta"
 		}
 		if !m.acceptable(p, r) || r.Kind != kind {
 			continue

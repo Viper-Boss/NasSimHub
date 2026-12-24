@@ -1,14 +1,12 @@
 package httpapi
 
 import (
-	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
-	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
+	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
-func TestPilotGuards(t *testing.T) {
+func TestLegacyUnattendedInstallRetired(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state")
 	if readPilot(path).State != "off" {
 		t.Fatal("not opt-in")
@@ -17,23 +15,18 @@ func TestPilotGuards(t *testing.T) {
 	if savePilot(path, p) != nil || readPilot(path) != p {
 		t.Fatal("missing restart guard")
 	}
-	d := rustsimbt.DeviceView{Online: true, UpdateAuthorized: true, Registered: true, Seen: time.Now()}
-	if !pilotHealthy(d) {
-		t.Fatal("healthy")
+	api := &API{}
+	api.hub.dir = filepath.Dir(path)
+	if err := os.MkdirAll(filepath.Dir(api.pilotPath()), 0700); err != nil {
+		t.Fatal(err)
 	}
-	d.InCall = true
-	if pilotHealthy(d) {
-		t.Fatal("call")
-	}
-	d.InCall = false
-	d.Diagnostics.Alerts = []string{"space"}
-	if pilotHealthy(d) {
-		t.Fatal("space")
-	}
-	a := rustsimlan.UpdateReceipt{Request: "a", Manifest: "m", Epoch: 12}
-	b := a
-	b.Request = "b"
-	if sameReceipt(a, b) {
-		t.Fatal("unrelated receipt")
+	for _, state := range []string{"armed", "installing", "stopped"} {
+		if savePilot(api.pilotPath(), stickPilot{State: state, ID: "test"}) != nil {
+			t.Fatal("fixture")
+		}
+		api.retirePilot()
+		if readPilot(api.pilotPath()) != (stickPilot{State: "off"}) {
+			t.Fatal("did not retire legacy setting")
+		}
 	}
 }

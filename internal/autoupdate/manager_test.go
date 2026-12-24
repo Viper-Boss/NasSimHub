@@ -522,3 +522,50 @@ func TestStableStickDoesNotTrustBetaOrForgedBytes(t *testing.T) {
 		t.Fatal("wrong signing key accepted")
 	}
 }
+
+func TestManualInstallKeepsPreviewOutOfStableCache(t *testing.T) {
+	f := setup(t)
+	f.current = "v1-rc.8"
+	f.native = true
+	f.sticks = []Stick{{"paired", 213}}
+	f.open(t)
+	m := f.manager
+	if m.Status().Settings.Channel != "stable" || !m.Status().Settings.Auto {
+		t.Fatal("test installation opted into beta or disabled download")
+	}
+	data := stickBundle(testKey(2), "ufi003-v02", 217, []byte("signed candidate"))
+	f.github.publish(stickProduct, "app-217", true, asset{"rustsimhub-ufi003-v02-217.rshapp", data})
+	if m.SetSettings(Settings{Auto: true, Channel: "beta"}) != nil || m.round(t.Context(), false) != nil || len(m.StickPackages("paired")) != 1 {
+		t.Fatal("explicit beta missing")
+	}
+	if m.SetSettings(Settings{Auto: true, Channel: "stable"}) != nil {
+		t.Fatal("settings")
+	}
+	check := func(m *Manager) {
+		if len(m.StickPackages("paired")) != 0 || len(m.Status().Items) != 0 {
+			t.Fatal("stale preview")
+		}
+		if _, _, err := m.StickPackage("ufi003-v02"); err == nil {
+			t.Fatal("beta bytes exposed")
+		}
+	}
+	check(m)
+	f.open(t)
+	f.manager.restore()
+	check(f.manager)
+}
+
+func TestManualInstallDownloadRequestIsNotLost(t *testing.T) {
+	f := setup(t)
+	f.open(t)
+	m := f.manager
+	m.Check(false)
+	m.Check(true)
+	m.Check(false)
+	if len(m.trigger) != 1 || !m.manualDownload {
+		t.Fatal("a status check overrode the manual download")
+	}
+	if err := m.SetSettings(Settings{Auto: false, Channel: "beta"}); err != nil || m.manualDownload {
+		t.Fatal("a manual download crossed channels", err)
+	}
+}

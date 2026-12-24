@@ -57,7 +57,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	switch in.Action {
 	case "configure_pilot":
-		api.configurePilot(w, r, in.ID, in.Board, in.Target)
+		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
 	case "grant_update", "revoke_update", "update_receipt":
 		if !secureManagementRequest(r) || !api.updateBusy.TryLock() {
 			writeError(w, 409, "rsh_busy", "HTTPS required or update busy", "")
@@ -113,7 +113,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	case "alert_counts":
 		writeJSON(w, 200, map[string]any{"alerts": api.rustTransport.AlertCounts()})
 	case "list":
-		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List(), "pilot": readPilot(api.pilotPath())})
+		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List(), "pilot": stickPilot{State: "off"}})
 	case "discover":
 		writeJSON(w, 200, map[string]any{"routes": rustsimbt.DiscoverNetwork(ctx)})
 	case "owner_pair", "policy":

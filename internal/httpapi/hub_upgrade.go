@@ -178,6 +178,11 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "not_ready", "升级条件已变化，请重新检查", "")
 		return
 	}
+	if !api.updateBusy.TryLock() {
+		writeError(w, 409, "busy", "另一个升级任务正在进行", "")
+		return
+	}
+	defer api.updateBusy.Unlock()
 	if e := api.beforeHubUpdate(r.Context()); e != nil {
 		writeError(w, 409, "not_ready", "未确认通话空闲或备份失败，已取消升级", "")
 		return

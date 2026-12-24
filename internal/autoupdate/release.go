@@ -141,9 +141,12 @@ func (m *Manager) fromFeed(p product, item *btlite.Item, channel string) (out []
 	}
 	root, _ := value.(map[string]any)
 	tag, _ := root["t"].(string)
-	preview, _ := root["p"].(int64)
+	preview, ok := root["p"].(int64)
+	if !ok || (preview != 0 && preview != 1) {
+		return nil
+	}
 	files, _ := root["f"].([]any)
-	if (preview != 0) != (channel == "beta") {
+	if (preview != 0) != (channel == "beta") || (channel == "stable" && previewTag.MatchString(tag)) {
 		return nil
 	}
 	for _, entry := range files {
@@ -154,7 +157,7 @@ func (m *Manager) fromFeed(p product, item *btlite.Item, channel string) (out []
 			continue
 		}
 		hash := btlite.Hash([]byte(text("h")))
-		r := release{Tag: tag, Preview: preview != 0, Name: text("n"), Size: size, SHA256: []byte(text("s")), Torrent: &hash}
+		r := release{Tag: tag, Preview: preview != 0 || previewTag.MatchString(tag), Name: text("n"), Size: size, SHA256: []byte(text("s")), Torrent: &hash}
 		if p == hubProduct {
 			if r.Name != hubName(m.options.Arch) || len(text("g")) != ed25519.SignatureSize {
 				continue

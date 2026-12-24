@@ -33,7 +33,8 @@ function change(part: Partial<UpdateSettings>) {
   if (status.value) void guard(() => saveUpdateSettings({ ...status.value!.settings, ...part }), 'saveFailed')
 }
 async function install(item: UpdateItem) {
-  if (await requestConfirmation({ title: word('installTitle') + item.tag, message: word('installText') })) await guard(installHub, 'installFailed')
+  const approved = item.tag
+  if (await requestConfirmation({ title: word('installTitle') + approved, message: word('installText') })) await guard(() => installHub(approved), 'installFailed')
 }
 const checked = (event: Event) => (event.target as HTMLInputElement).checked
 </script>
@@ -53,10 +54,11 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
         </div>
         <button v-if="item.phase === 'available' || item.phase === 'error'" type="button" class="hub-btn" :disabled="saving" @click="guard(() => checkUpdates(true), 'unreachable')">{{ word('download') }}</button>
         <button v-else-if="item.phase === 'ready' && item.kind === 'hub'" type="button" class="hub-btn hub-cta" :disabled="saving || autoUpdateState.installing" @click="install(item)">{{ word('update') }}</button>
-        <RouterLink v-else-if="item.phase === 'ready'" class="hub-btn hub-cta" to="/devices/node-pairing">{{ word('update') }}</RouterLink>
+        <RouterLink v-else-if="item.phase === 'ready'" class="hub-btn hub-cta" to="/devices/node-pairing">{{ word('select') }}</RouterLink>
       </li>
     </ul>
     <p v-else role="status">{{ summary }}</p>
+    <p v-if="autoUpdateState.result" role="status" :class="{'hub-warn':autoUpdateState.result!=='installed'}">{{word(autoUpdateState.result)}}</p>
     <p v-if="error" role="alert" class="hub-warn">{{ error }}</p>
     <template v-if="status">
       <p v-if="status.native && !status.cached_worker" class="hub-tip">{{ word('worker') }}</p>

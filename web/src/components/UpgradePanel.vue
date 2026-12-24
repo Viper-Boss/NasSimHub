@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { hubWord } from '../i18n/hubTools'
-import {computed,onMounted,onUnmounted,ref} from 'vue'
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {PackageCheck,RefreshCw,ShieldCheck,ExternalLink} from '@lucide/vue'
 import {fixtureMode,writeJSON} from '../api/client'
 import {hubBase} from '../api/hubExtras'
 import {requestConfirmation} from '../state/confirmation'
 import SelectControl from './SelectControl.vue'
 import SoftwareUpdateCard from './SoftwareUpdateCard.vue'
+import {autoUpdateState} from '../state/autoUpdate'
 import AutoUpdateCard from './AutoUpdateCard.vue'
 import './hubPanels.css'
 type Item={tag:string;preview:boolean;artifact:string;url:string;packaged:boolean}
@@ -18,11 +19,16 @@ let poll=0,closed=false,tries=0
 function reset(){checked.value=false;error.value='';if(status.value){status.value.newer=false;status.value.release=undefined}}
 async function run(action:'check'|'status'|'install'){
  if(loading.value)return
- if(action==='install'&&(!ready.value||!await requestConfirmation({title:hubWord('k140')+status.value?.release?.tag+hubWord('k141')})))return
+ const tag=status.value?.release?.tag??''
+ const approvedChannel=channel.value
+ if(action==='install'){
+   if(!ready.value||autoUpdateState.installing||!await requestConfirmation({title:hubWord('k140')+tag+hubWord('k141')}))return
+   if(closed||loading.value||!ready.value||autoUpdateState.installing||tag!==status.value?.release?.tag||approvedChannel!==channel.value)return
+ }
  error.value='';loading.value=action
  try{
    if(fixtureMode)status.value={arch:'arm64',current:hubWord('k142'),native:true,managed:false,worker:false,trusted:false,pending:false,job:{}}
-   else status.value=await writeJSON(hubBase+'/upgrade','POST',{action,channel:channel.value,tag:status.value?.release?.tag??''},200,undefined,action==='install'?180000:18000) as State
+   else status.value=await writeJSON(hubBase+'/upgrade','POST',{action,channel:approvedChannel,tag},200,undefined,action==='install'?180000:18000) as State
    checked.value=action==='check'
    if(action==='install')tries=0
  }catch{
@@ -33,6 +39,7 @@ async function run(action:'check'|'status'|'install'){
    if(!closed&&status.value?.pending&&tries++<90)poll=window.setTimeout(()=>run('status'),4000)
  }
 }
+watch(()=>autoUpdateState.result, result=>{if(result)void run('status')})
 onMounted(()=>run('status'))
 onUnmounted(()=>{closed=true;clearTimeout(poll)})
 </script>
@@ -52,8 +59,8 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
  <AutoUpdateCard/>
  <SoftwareUpdateCard v-if="status?.managed"/>
  <div class="hub-split">
-  <div class="hub-card">
-   <h3>{{hubWord('k167')}}</h3>
+  <details class="hub-card">
+   <summary class="ui-disclosure-summary">{{hubWord('k167')}}</summary>
    <SelectControl v-model="channel" :disabled="!!loading" :label="hubWord('k161')" :options="[{value:'stable',label:hubWord('k153')},{value:'beta',label:hubWord('k154')}]" @update:model-value="reset"/>
    <div class="hub-row"><button class="hub-btn hub-cta" :disabled="!!loading||fixtureMode||status?.pending" @click="run('check')">{{loading==='check'?hubWord('k76'):hubWord('k155')}}</button><a class="hub-btn" href="https://github.com/Viper-Boss/NasSimHub/releases" target="_blank" rel="noopener noreferrer">{{hubWord('k168')}}<ExternalLink :size="14"/></a></div>
    <p v-if="fixtureMode">{{hubWord('k169')}}</p>
@@ -65,8 +72,8 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
     </div>
     <p v-else class="hub-tip">{{hubWord('k171')}}</p>
    </template>
-   <button class="hub-btn" :disabled="!ready||!!loading" @click="run('install')">{{loading==='install'?hubWord('k159'):hubWord('k160')}}</button>
-  </div>
+   <button class="hub-btn" :disabled="!ready||!!loading||autoUpdateState.installing" @click="run('install')">{{loading==='install'?hubWord('k159'):hubWord('k160')}}</button>
+  </details>
   <div class="hub-card">
    <h3 class="hub-row"><ShieldCheck :size="18"/> {{hubWord('k172')}}</h3>
    <p class="hub-warn" v-if="!status?.native">{{hubWord('k173')}}</p>

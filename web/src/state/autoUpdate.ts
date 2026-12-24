@@ -28,7 +28,7 @@ export type UpdateStatus = {
   cached_worker: boolean
 }
 
-const state = reactive({ status: null as UpdateStatus | null, installing: false })
+const state = reactive({ status: null as UpdateStatus | null, installing: false, result: null as null | "installed" | "rolledBack" | "uncertain" })
 export const autoUpdateState = readonly(state)
 
 const working = (item: UpdateItem) => item.phase === 'downloading' || item.phase === 'verifying'
@@ -43,19 +43,27 @@ export function progressOf(items: readonly UpdateItem[]): number {
 }
 export const isWorking = (items: readonly UpdateItem[]) => items.some(working)
 
+let requestNumber = 0
 async function call(input: Record<string, unknown>) {
+  const sequence = ++requestNumber
   const result = await writeJSON(hubBase + '/auto-update', 'POST', input, 200, undefined, 12000) as UpdateStatus
   if (!Array.isArray(result?.items) || !result.settings) throw new Error('unexpected update status')
-  state.status = result
+  if (sequence === requestNumber) state.status = result
 }
 
-export const checkUpdates = (download = false) => call({ action: download ? 'download' : 'check' })
+export async function checkUpdates(download = false) {
+  await call({ action: download ? 'download' : 'check' })
+  clearTimeout(timer)
+  if (users) timer = setTimeout(poll, 800)
+}
 export const saveUpdateSettings = (settings: UpdateSettings) => call({ action: 'settings', settings })
 
 /** Install the verified package that is already on this gateway. */
-export async function installHub() {
+export async function installHub(approvedTag?: string) {
   const item = hubItem.value
-  if (!item || item.phase !== 'ready' || state.installing || fixtureMode) return
+  if (state.installing || fixtureMode) return
+  if (!approvedTag || !item || item.phase !== 'ready' || item.tag !== approvedTag) throw new Error('Update changed')
+  state.result = null
   state.installing = true
   try {
     await writeJSON(hubBase + '/upgrade', 'POST',
@@ -69,15 +77,20 @@ export async function installHub() {
 }
 
 async function waitForInstall(tag?: string) {
+  let outcome: typeof state.result = 'uncertain'
   for (let n = 0; n < 150; n++) {
     await new Promise(resolve => setTimeout(resolve, 4000))
     try {
       const result = await writeJSON(hubBase + '/upgrade', 'POST', { action: 'status', channel: 'stable', tag: '' }, 200, undefined, 8000) as
-        { pending: boolean; job: { status?: string; tag?: string } }
-      if (!result.pending && result.job.tag === tag && !['checking', 'switching'].includes(result.job.status ?? '')) break
+        { current?: string; pending: boolean; job: { status?: string; tag?: string } }
+      if (result.pending || result.job.tag !== tag) continue
+      if (result.job.status === 'success' && result.current === tag) { outcome = 'installed'; break }
+      if (result.job.status === 'rollback') { outcome = 'rolledBack'; break }
+      if (['rollback_failed','failed'].includes(result.job.status ?? '')) break
     } catch { /* The gateway is restarting. */ }
   }
   state.installing = false
+  state.result = outcome
   await call({ action: 'status' }).catch(() => undefined)
 }
 

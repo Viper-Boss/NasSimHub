@@ -19,7 +19,7 @@ afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
 it('shows a turning ring while downloading and installs only after the click', async () => {
   let items: unknown[] = []
   request.mockImplementation(async (path: string, _method: string, input: { action: string }) =>
-    path === '/api/v1/settings/hub/upgrade' ? { pending: false, job: { status: 'success', tag: 'v2' }, input } : { ...base, items })
+    path === '/api/v1/settings/hub/upgrade' ? { current:'v2', pending: false, job: { status: 'success', tag: 'v2' }, input } : { ...base, items })
   const UpdateButton = (await import('../src/components/UpdateButton.vue')).default
   const view = mount(UpdateButton, plugins())
   try {
@@ -36,7 +36,7 @@ it('shows a turning ring while downloading and installs only after the click', a
     items = [hub('ready', 200)]
     await vi.advanceTimersByTimeAsync(1500)
     expect(view.get('.update-ring').classes()).not.toContain('active')
-    expect(view.text()).toBe('更新')
+    expect(view.text()).toBe('立即升级')
     expect(request.mock.calls.some(call => call[0] === '/api/v1/settings/hub/upgrade')).toBe(false)
     confirm.mockResolvedValueOnce(false)
     await view.get('button').trigger('click')
@@ -94,6 +94,8 @@ it('updates every outdated stick from the cached package after one confirmation'
   try {
     await flushPromises()
     expect(view.get('.lan-update').text()).toContain('2 台棒子可更新')
+    expect(view.get('.lan-update button[type="submit"]').attributes('disabled')).toBeDefined()
+    for(const box of view.findAll('.lan-update input[type="checkbox"]')) await box.setValue(true)
     const [name, pass] = view.findAll('.update-login input')
     await name!.setValue('owner')
     await pass!.setValue('password1')
@@ -123,6 +125,8 @@ it('stops the LAN batch after an unconfirmed submission', async () => {
   const view = mount(Transport, { ...plugins(), props: { lines: [] } })
   try {
     await flushPromises()
+    expect(view.get('.lan-update button[type="submit"]').attributes('disabled')).toBeDefined()
+    for(const box of view.findAll('.lan-update input[type="checkbox"]')) await box.setValue(true)
     const [name, pass] = view.findAll('.update-login input')
     await name!.setValue('owner')
     await pass!.setValue('password1')
@@ -130,5 +134,56 @@ it('stops the LAN batch after an unconfirmed submission', async () => {
     await vi.advanceTimersByTimeAsync(20000)
     expect(cached).toEqual(['a', 'a'])
     expect(view.text()).toContain('提交结果尚未确认')
+  } finally { view.unmount() }
+})
+
+it('never installs a replacement while confirmation is open',async()=>{
+ let tag='v2'
+ request.mockImplementation(async()=>({...base,items:[{...hub('ready'),tag}]}))
+ const {refreshUpdates}=await import('../src/state/autoUpdate')
+ confirm.mockImplementationOnce(async()=>{tag='v3';await refreshUpdates();return true})
+ const view=mount((await import('../src/components/UpdateButton.vue')).default,plugins())
+ try{
+  await flushPromises()
+  await view.get('button').trigger('click')
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(request.mock.calls.some(c=>c[2].action==='install')).toBe(false)
+ }finally{view.unmount()}
+})
+
+it('submits only the selected authorized stick and never sends a password', async () => {
+  const manifest = 'd'.repeat(64)
+  const calls: Record<string, unknown>[] = []
+  let version = 200, time = Date.now()
+  request.mockImplementation(async (_url:string, _method:string, input:Record<string,unknown>) => {
+    if (input.action === 'list') {
+      time += 5000
+      return {devices:['a','b'].map((id,index)=>({id, online:true, in_call:false, registered:true,
+        update_authorized:id==='b', line_epoch:1, transport:'wifi', last_seen:new Date(time).toISOString(),
+        operator:'', policy:{}, diagnostics:{alerts:[]}, resources:{firmware_epoch:index?version:200},
+        paths:{wifi:{address:'192.168.1.'+(20+index),certificate:'ab'}}}))}
+    }
+    if (input.action === 'update_receipt') return {request_id:'r',manifest_sha256:manifest,phase:'confirmed'}
+    if (input.action !== 'cached_update') return {...base,items:[{kind:'ufi001c',phase:'ready',epoch:210,done:9,total:9,targets:2}]}
+    calls.push(input)
+    if (input.manifest) version=210
+    return {epoch:210,manifest_sha256:manifest,board:'ufi001c',verified:true,state:input.manifest?'received':'preview',request_id:'r'}
+  })
+  const view=mount((await import('../src/components/RustSimHubTransport.vue')).default,{...plugins(),props:{lines:[]}})
+  try {
+    await flushPromises()
+    await view.findAll('.lan-update input[type="checkbox"]')[1]!.setValue(true)
+    expect(view.find('.update-login input').exists()).toBe(false)
+    confirm.mockResolvedValueOnce(false)
+    await view.get('.lan-update').trigger('submit')
+    await flushPromises()
+    expect(calls).toHaveLength(0)
+    confirm.mockResolvedValueOnce(true)
+    await view.get('.lan-update').trigger('submit')
+    await vi.advanceTimersByTimeAsync(90000)
+    expect(calls.map(c=>[c.id,c.manifest])).toEqual([['b',''],['b',manifest]])
+    expect(calls.some(c=>'password' in c || 'username' in c)).toBe(false)
+    expect(request.mock.calls.some(c=>c[2].action==='update_receipt'&&c[2].id==='b')).toBe(true)
   } finally { view.unmount() }
 })
