@@ -7,6 +7,11 @@ const hardware={line_id:'first',details:{},volte:{policy:'enabled'}} as DeviceHa
 const playback={active:true,callID:'other-call',codec:'OPUS'}
 const session={id:'call',line_id:'first',phase:'active'} as CallSession
 
+it('accepts a registered modem with LTE bitmask but no separate registration code',()=>{
+  const modem={...line,registration_state_known:false,state:'registered',serving_radio:undefined,access_technologies:1<<14}
+  expect(voiceEvidence({line:modem,hardware,session:null,bearer:''},playback,true)[0][1]).toBe('LTE · 已驻网')
+})
+
 it('never treats LTE, enabled policy, or an unrelated browser codec as IMS or a live bearer',()=>{
   const rows=voiceEvidence({line,hardware,session,bearer:''},playback,true)
   expect(rows.map(row=>row[1])).toEqual(['LTE · 已驻网','未上报','未上报','未上报','未上报'])

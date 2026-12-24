@@ -19,8 +19,11 @@ export function voiceEvidence(
   const match=hardware.line_id===line.id
   const tech=detailedServingTechnologyLabel(line.serving_radio ?? (match?hardware.details.serving_radio:undefined),
     line.access_technologies ?? (match?hardware.details.access_technologies:undefined))
-  const registered=line.registration_state_known&&['home','roaming','registered'].includes(line.registration_state)
-  const offline=line.registration_state_known&&['idle','searching','denied','unregistered'].includes(line.registration_state)
+  // RustSimHub reports the modem state and radio bitmask even when a
+  // separate ModemManager registration code is unavailable.
+  const registration=line.registration_state_known?line.registration_state:line.state??''
+  const registered=['home','roaming','registered'].includes(registration)
+  const offline=['idle','searching','denied','unregistered'].includes(registration)
   const access=line.emergency_only?(zh?'仅限紧急呼叫':'Emergency only'):
     registered?[tech,zh?'已驻网':'Registered'].filter(Boolean).join(' · '):
       offline?(zh?'未驻网':'Not registered'):unknown
