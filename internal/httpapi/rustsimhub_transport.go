@@ -34,6 +34,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		PackageBytes    uint64                 `json:"package_bytes"`
 		AllowUpdate     bool                   `json:"allow_update"`
 		Revision        int64                  `json:"revision"`
 		Address         string                 `json:"address"`
@@ -58,12 +59,21 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "configure_pilot":
 		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
-	case "grant_update", "revoke_update", "update_receipt":
+	case "grant_update", "revoke_update", "update_receipt", "update_space":
 		if !secureManagementRequest(r) || !api.updateBusy.TryLock() {
 			writeError(w, 409, "rsh_busy", "HTTPS required or update busy", "")
 			return
 		}
 		defer api.updateBusy.Unlock()
+		if in.Action == "update_space" {
+			plan, err := api.rustTransport.UpdateSpace(ctx, in.ID, in.Target, in.PackageBytes)
+			if err != nil {
+				writeError(w, 409, "rsh_space_unavailable", "Space estimate unavailable", "")
+				return
+			}
+			writeJSON(w, 200, plan)
+			return
+		}
 		if in.Action == "update_receipt" {
 			receipt, e := api.rustTransport.UpdateReceipt(ctx, in.ID, in.Target)
 			if e != nil {

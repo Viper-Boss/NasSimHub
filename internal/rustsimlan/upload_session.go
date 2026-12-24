@@ -27,10 +27,11 @@ type previewBinding struct {
 }
 
 type pendingPreview struct {
-	binding previewBinding
-	token   string
-	expires time.Time
-	timer   *time.Timer
+	binding             previewBinding
+	hasUpload, hasTrial bool
+	token               string
+	expires             time.Time
+	timer               *time.Timer
 }
 
 // UploadSession belongs to one live peer only. No owner password or signing
@@ -51,10 +52,10 @@ func (s *UploadSession) Reset() {
 
 const previewLifetime = 2 * time.Minute
 
-func (s *UploadSession) remember(binding previewBinding, token string) {
+func (s *UploadSession) remember(binding previewBinding, token string, plan *SpacePlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := &pendingPreview{binding: binding, token: token, expires: time.Now().Add(previewLifetime)}
+	p := &pendingPreview{hasUpload: plan != nil, hasTrial: plan != nil && plan.Trial != nil, binding: binding, token: token, expires: time.Now().Add(previewLifetime)}
 	p.timer = time.AfterFunc(previewLifetime, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -67,19 +68,19 @@ func (s *UploadSession) remember(binding previewBinding, token string) {
 
 // Consume before network I/O. Even a lost acknowledgement cannot cause
 // another submission, a fallback login, or a transfer with changed bytes.
-func (s *UploadSession) take(binding previewBinding) (string, bool) {
+func (s *UploadSession) take(binding previewBinding) (*pendingPreview, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.pending
 	if p == nil {
-		return "", false
+		return nil, false
 	}
 	s.pending = nil
 	p.timer.Stop()
 	if p.binding != binding || !time.Now().Before(p.expires) {
-		return "", false
+		return nil, false
 	}
-	return p.token, true
+	return p, true
 }
 
 func (s *UploadSession) Send(ctx context.Context, b UploadBinding, target Target, username, password string, key ed25519.PrivateKey, pkg []byte, manifest string, names []string) (UpdateReceipt, error) {
@@ -114,6 +115,7 @@ func (s *UploadSession) run(ctx context.Context, c *client, b UploadBinding, key
 	var empty UpdateReceipt
 	binding := previewBinding{b, c.target, [32]byte(key.Public().(ed25519.PublicKey)), scope, sha256.Sum256(pkg), manifest}
 	var token string
+	var previous *pendingPreview
 	if manifest == "" {
 		s.Reset()
 		var err error
@@ -123,19 +125,31 @@ func (s *UploadSession) run(ctx context.Context, c *client, b UploadBinding, key
 		}
 	} else {
 		var ok bool
-		token, ok = s.take(binding)
+		previous, ok = s.take(binding)
 		if !ok {
 			return empty, UpdateError("preview_required")
 		}
+		token = previous.token
 	}
 	// Recheck the live permission on the same device before each operation.
-	if _, err := c.uploadStatus(ctx, token); err != nil {
+	status, err := c.uploadStatus(ctx, token)
+	if err != nil {
 		return empty, UpdateError("status")
+	}
+	space := status.spacePlan(uint64(len(pkg)), b.Installed)
+	// Older peers may lack trial telemetry. Once shown, it must not
+	// silently disappear between approval and submission.
+	if previous != nil && (space.blocked() || previous.hasUpload && space == nil || previous.hasTrial && space.Trial == nil) {
+		return empty, UpdateError("space")
 	}
 	receipt, err := c.transfer(ctx, token, pkg, manifest)
 	if err == nil && manifest == "" && receipt.Verified && receipt.Epoch > b.Installed && ctx.Err() == nil {
+		receipt.Space = space
+		if space.blocked() {
+			return receipt, nil
+		}
 		binding.Manifest = receipt.Manifest
-		s.remember(binding, token)
+		s.remember(binding, token, space)
 	}
 	return receipt, err
 }

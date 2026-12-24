@@ -28,6 +28,7 @@ import LineSelector from '../components/LineSelector.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
+import SmsEvidence from './messages/SmsEvidence.vue'
 import SmsCodeShelf from '../components/SmsCodeShelf.vue'
 import SelectControl from '../components/SelectControl.vue'
 import SimOverviewButton from '../components/SimOverviewButton.vue'
@@ -1627,6 +1628,7 @@ onBeforeUnmount(() => {
                     · {{ statusLabel(message.delivery_status) }}
                   </template>
                 </span>
+                <SmsEvidence v-if="/^[1-9][0-9]*$/.test(message.id)" :message="message" />
               </div>
             </div>
             </div>

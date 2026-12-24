@@ -42,10 +42,17 @@ func (f *Fleet) SignedUpdate(ctx context.Context, caller, id, username, password
 	if caller == "" || len(pkg) < 76 {
 		return rustsimlan.UpdateReceipt{}, ErrInvalid
 	}
-	return f.updateAction(ctx, id, username, password, pkg, manifest, expected, "upload", caller)
+	return f.updateAction(ctx, id, username, password, pkg, manifest, expected, "upload", caller, 0)
 }
 func (f *Fleet) UpdateReceipt(ctx context.Context, id string, expected UpdateTarget) (rustsimlan.UpdateReceipt, error) {
-	return f.updateAction(ctx, id, "", "", nil, "", expected, "receipt", "")
+	return f.updateAction(ctx, id, "", "", nil, "", expected, "receipt", "", 0)
+}
+func (f *Fleet) UpdateSpace(ctx context.Context, id string, expected UpdateTarget, size uint64) (*rustsimlan.SpacePlan, error) {
+	if size < 76 || size > rustsimlan.MaxUpdateBytes {
+		return nil, ErrInvalid
+	}
+	result, err := f.updateAction(ctx, id, "", "", nil, "", expected, "space", "", size)
+	return result.Space, err
 }
 func (f *Fleet) GrantUpdate(ctx context.Context, id, user, password string, expected UpdateTarget, revoke bool) error {
 	f.edit.Lock()
@@ -54,7 +61,7 @@ func (f *Fleet) GrantUpdate(ctx context.Context, id, user, password string, expe
 	if revoke {
 		action = "revoke"
 	}
-	_, e := f.updateAction(ctx, id, user, password, nil, "", expected, action, "")
+	_, e := f.updateAction(ctx, id, user, password, nil, "", expected, action, "", 0)
 	return e
 }
 
@@ -104,18 +111,19 @@ func (f *Fleet) reserveUpdate(id string, expected UpdateTarget, action string, d
 	if !current || route == nil || !expected.matches(peer.epoch, peer.resources) || !peer.online || peer.updating || peer.readingReceipt || len(peer.call) > 0 || peer.client.OwnedCall() != "" {
 		return nil, rustsimlan.UpdateError("target")
 	}
-	if (action == "receipt" || (action == "upload" && delegated)) && peer.profile.UpdatePin != route.Certificate {
+	passive := action == "receipt" || action == "space"
+	if (passive || (action == "upload" && delegated)) && peer.profile.UpdatePin != route.Certificate {
 		return nil, rustsimlan.UpdateError("grant")
 	}
 	if action == "grant" || action == "revoke" {
 		peer.upload.Reset()
 	}
-	peer.readingReceipt = action == "receipt"
+	peer.readingReceipt = passive
 	peer.updating = !peer.readingReceipt
 	return &updateReservation{peer: peer, route: *route, credential: peer.profile.Credential}, nil
 }
 
-func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string) (rustsimlan.UpdateReceipt, error) {
+func (f *Fleet) updateAction(ctx context.Context, id, username, password string, pkg []byte, manifest string, expected UpdateTarget, action, caller string, size uint64) (rustsimlan.UpdateReceipt, error) {
 	var zero rustsimlan.UpdateReceipt
 	reservation, err := f.reserveUpdate(id, expected, action, username == "" && password == "")
 	if err != nil {
@@ -171,6 +179,18 @@ func (f *Fleet) updateAction(ctx context.Context, id, username, password string,
 		}
 		peer.profile.UpdatePin = profile.UpdatePin
 		return zero, nil
+	}
+	if action == "space" {
+		plan, err := rustsimlan.ReadSpace(ctx, target, key, names, expected.Installed, size)
+		if err != nil {
+			return zero, err
+		}
+		peer.mu.Lock()
+		defer peer.mu.Unlock()
+		if !peer.online || !expected.matches(peer.epoch, peer.resources) || expected.route(peer.profile.Paths) == nil || peer.profile.UpdatePin != route.Certificate {
+			return zero, rustsimlan.UpdateError("target")
+		}
+		return rustsimlan.UpdateReceipt{Space: plan}, nil
 	}
 	if action == "receipt" {
 		return rustsimlan.ReadUpdateReceipt(ctx, target, key, names, status.Resources.Version)

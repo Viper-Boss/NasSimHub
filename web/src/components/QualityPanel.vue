@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import { audioWord } from '../i18n/audioReview'
+import CallReplay from './CallReplay.vue'
 import {fleetWord} from '../i18n/fleetHealth'
+import { readTiming } from '../utils/callReplay'
 import { pathName } from '../i18n/voiceDiagnostics'
 import { hubWord, issueName } from '../i18n/hubTools'
-import {onMounted, ref,computed} from 'vue'
+import {sessionState} from '../state/session'
+import {watch, ref,computed} from 'vue'
 import {audioState} from '../state/audio'
 import {quality as q, reports, loadReports,clearReports} from '../state/quality'
 import {processing,saveProcessing} from '../state/voiceProcessing'
-import { rating, safeQuality, faultKeys, type LevelHistory } from '../state/linkQuality'
+import { rating, safeQuality } from '../state/linkQuality'
 import { useI18n } from 'vue-i18n'
 const {locale}=useI18n()
 function exportReport(){
@@ -29,13 +33,7 @@ const output=computed(()=>{
 const modes=[['echoCancellation',hubWord('k109')],['noiseSuppression',hubWord('k110')],['autoGainControl',hubWord('k111')]] as const
 const bad=ref(false)
 function save(){bad.value=!saveProcessing(prefs.value)}
-onMounted(()=>{if(!props.compact)loadReports()})
-function findings(history:LevelHistory){
-  return faultKeys.flatMap(name=>{
-    const at=history.faults[name]
-    return at==null?[]:[{name,at}]
-  }).sort((a,b)=>a.at-b.at)
-}
+watch(()=>sessionState.userID,()=>{if(!props.compact)loadReports()},{immediate:true,flush:'sync'})
 const elapsed=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
 const level=(v?:number|null)=>v==null?'—':Math.round(v)+'%'
 const peak=(values:(number|null)[])=>{
@@ -96,17 +94,15 @@ function metrics(row:Metrics,live=false){
               <span>{{i?hubWord('k114'):hubWord('k115')}}</span>
               <div class="history-bars" aria-hidden="true">
                 <i v-for="(v,j) in series" :key="j"
-                  :title="elapsed(j*r.history!.span)+' · '+level(v)"
+                  :title="elapsed(j*r.history!.span + (readTiming(r.timing)?.setupMs ?? 0)/1000)+' · '+level(v)"
                   :style="{height:v==null?'0':Math.max(4,v)+'%'}"/>
               </div>
               <b>{{peak(series)}}</b>
             </div>
-            <small>{{fleetWord(locale,'peakHint')}}</small>
-            <p v-for="{at,name} in findings(r.history)" :key="name">
-              <time>{{elapsed(at)}}</time> {{fleetWord(locale,name)}}
-            </p>
+            <small>{{audioWord(locale,'peaks')}}</small>
           </div>
           <p v-else-if="r.issue">{{r.issue}}</p>
+          <CallReplay :report="r" />
         </div>
         <div v-if="!reports.length" class="quality-record">{{hubWord('k133')}}</div>
       </div>
@@ -138,5 +134,4 @@ function metrics(row:Metrics,live=false){
 .history-channel b{text-align:right}
 .history-bars{display:flex;gap:1px;height:34px;align-items:flex-end;border-bottom:1px solid var(--border)}
 .history-bars i{min-width:0;flex:1;background:currentColor;border-radius:2px 2px 0 0}
-.history time{font-weight:600}
 </style>

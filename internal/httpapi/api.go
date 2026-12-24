@@ -1550,6 +1550,10 @@ func (api *API) messages(response http.ResponseWriter, request *http.Request) {
 		writeError(response, http.StatusBadRequest, "invalid_argument", "peer is required", "peer")
 		return
 	}
+	if request.URL.Query().Has("evidence_id") {
+		api.smsEvidence(response, request, lineID, peer)
+		return
+	}
 	queryIdentity := lineID + "\x00" + peer
 	var after store.MessageCursor
 	hasCursor, ok := decodePageCursor(

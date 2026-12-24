@@ -10,6 +10,8 @@ import { issues } from '../i18n/fleetHealth'
 import { ApiError, type LineSummary } from '../api/types'
 import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '../api/client'
 import { useI18n } from 'vue-i18n'
+import { usageWord } from '../i18n/usageAndSpace'
+import { checkSpace, spaceSummary } from './updateSpace'
 import { updateWord } from '../i18n/autoUpdate'
 import { autoUpdateState, isWorking, progressOf, refreshUpdates, stickItems, useAutoUpdate } from '../state/autoUpdate'
 import UpdateRing from './UpdateRing.vue'
@@ -220,7 +222,7 @@ const outdated=computed(()=>eligible.value.filter(d=>{
 }))
 const chosen=computed(()=>outdated.value.filter(d=>cachedSelection.value.includes(d.id)))
 const cacheLogin=computed(()=>chosen.value.some(d=>!d.update_authorized))
-type Preview={epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string;board?:string}
+type Preview={space?:unknown;epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string;board?:string}
 // Cached and file uploads each have an explicit selection.
 async function upgrade(cached=false){
   const pkg=file.value
@@ -292,7 +294,12 @@ async function upgrade(cached=false){
       if(preview.state!=='preview'||preview.verified!==true||!Number.isSafeInteger(preview.epoch)||
         preview.epoch<=installed||!/^[a-f0-9]{64}$/i.test(preview.manifest_sha256)) throw Error()
       if(cached && !approvedPackages.some(p=>p.board===preview.board && p.epoch===preview.epoch))throw Error()
-      if(disposed || stopAfter.value || !cached && !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+stickVersion(installed)+' → '+stickVersion(preview.epoch)}) || disposed || stopAfter.value){
+      const plan = checkSpace(preview.space, cached ? null : pkg!.size)
+      if (preview.space !== undefined && (!plan || plan.blocked)) {
+        failure = plan ? spaceSummary(locale.value, plan) : usageWord(locale.value, 'unavailable')
+        throw Error()
+      }
+      if(disposed || stopAfter.value || !cached && !await requestConfirmation({message:plan ? spaceSummary(locale.value, plan) : undefined,title:words.value.submit+' · '+networkIP(target)+' · '+stickVersion(installed)+' → '+stickVersion(preview.epoch)}) || disposed || stopAfter.value){
         notes.value[id]=words.value.cancel
         break
       }
@@ -345,7 +352,8 @@ async function upgrade(cached=false){
       processed.value++
     }
   } catch (cause) {
-    if(cause instanceof ApiError && cause.code?.startsWith("rsh_update_"))failure+=" · "+cause.code
+    if(cause instanceof ApiError && cause.code==='rsh_update_space')failure=usageWord(locale.value, 'changed')
+    else if(cause instanceof ApiError && cause.code?.startsWith("rsh_update_"))failure+=" · "+cause.code
     error.value=failure
     if(current)notes.value[current]=failure
   } finally {

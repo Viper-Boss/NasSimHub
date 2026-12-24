@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -17,12 +18,15 @@ import {
   type NetworkCounterSample,
   type NetworkRate
 } from '../utils/networkRate'
+import TrafficAlerts from './TrafficAlerts.vue'
+import { alertScope } from './trafficAlerts'
 import TrafficUsage from './TrafficUsage.vue'
 import { trafficLineState } from './trafficLineState'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const props = defineProps<{
   line: LineSummary
+  userId?: string
   fallback: string
   runtime?: NetworkLineStatus
   today?: NetworkUsage
@@ -33,6 +37,7 @@ const props = defineProps<{
 }>()
 
 const connection = computed(() => trafficLineState(props.runtime))
+const scope = computed(() => alertScope(props.userId, props.line))
 const rate = ref<NetworkRate>()
 let previousSample: NetworkCounterSample | undefined
 let rateIdleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
@@ -48,6 +53,8 @@ watch(
   // object with unchanged counters cannot clear the rate or renew its TTL.
   [
     () => props.line.id,
+    scope,
+    () => props.runtime?.line_id,
     () => props.bootEpoch,
     () => props.observedAt,
     () => props.stale,
@@ -56,10 +63,12 @@ watch(
     () => props.runtime?.rx_bytes,
     () => props.runtime?.tx_bytes
   ],
-  ([lineID], [oldLineID]) => {
+  ([lineID, card], [oldLineID, oldCard]) => {
     clearRateIdleTimer()
-    if (oldLineID !== lineID) previousSample = undefined
-    if (props.stale || !props.runtime?.connected || !props.observedAt || !Number.isFinite(Date.parse(props.observedAt))) {
+    if (oldLineID !== lineID || oldCard !== card) previousSample = undefined
+    if (props.stale || !props.runtime?.connected || props.runtime.line_id !== lineID.trim() ||
+        !props.observedAt || !Number.isFinite(Date.parse(props.observedAt)) ||
+        ![props.runtime.rx_bytes, props.runtime.tx_bytes].every(n => Number.isSafeInteger(n) && n >= 0)) {
       rate.value = undefined
       previousSample = undefined
       return
@@ -143,6 +152,11 @@ onBeforeUnmount(clearRateIdleTimer)
         </dd>
       </div>
     </dl>
+    <TrafficAlerts v-if="scope" :scope="scope" :id="line.id.trim()" :month="month"
+      :rate="bootEpoch ? rate : undefined" :stale="stale" />
+    <small v-else-if="userId" class="traffic-line-card__state">
+      {{ usageWord(locale, 'noCard') }}
+    </small>
   </article>
 </template>
 

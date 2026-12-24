@@ -22,6 +22,7 @@ import ListItemAvatarStatus from '../components/ListItemAvatarStatus.vue'
 import ListItemStatusRail from '../components/ListItemStatusRail.vue'
 import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
+import RecordingAudit from '../components/RecordingAudit.vue'
 import RecordingPlayer from '../components/RecordingPlayer.vue'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -44,15 +45,16 @@ import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { requestConfirmation } from '../state/confirmation'
 import {
-  deleteRecording,
-  deleteRecordings,
+  clearRecordingCatalog,
   loadRecordingEntries,
   loadMoreRecordingEntries,
   recordingCatalogPagination,
   recordingCatalogState,
+  recordingKey,
   refreshRecordingEntries,
-  setRecordingsFavorite
+  setRecordingDetailVerifier
 } from '../state/recording'
+import { deleteRecording, deleteRecordings, reconcileDetail, setRecordingsFavorite } from '../state/recordingDetail'
 import {
   bootstrapResource,
   contactForNumber,
@@ -99,21 +101,13 @@ async function refreshNotes(){
     localReady.value=false
   }
 }
-watch(()=>JSON.stringify([sessionState.status,sessionState.role,sessionState.userID,sessionState.allowedLineIDs]),()=>{
-  ownerGeneration++
-  requestNumber++
-  pending.value=failedSegment.value=noteTerm.value=''
-  notes.value=[]
-  localReady.value=noteFailed.value=false
-  void refreshNotes()
-},{immediate:true,flush:'sync'})
 const lineFilterKey = ref('all')
 const favoriteOnly = ref(route.query.favorite === '1')
 const deletingRecordingID = ref('')
 const favoritePendingCallID = ref('')
 const deleteError = ref('')
 const batchBusy = ref(false)
-const selection = useListSelection<RecordingEntry>(recording => recording.id)
+const selection = useListSelection<RecordingEntry>(recordingKey)
 const selecting = selection.active
 const selectionCount = selection.count
 const { loading: initialLoading, waitFor: waitForInitialLoad } = useInitialLoadBarrier()
@@ -122,7 +116,7 @@ useDurablePageRefresh(
     refreshRecordingEntries(search.value),
     refreshContacts()
   ]),
-  { enabled: () => route.name === 'recordings' }
+  { enabled: () => route.name === 'recordings' && sessionState.status === 'authenticated' }
 )
 const recordingArrivals = useListArrivals(
   () => ({
@@ -130,22 +124,81 @@ const recordingArrivals = useListArrivals(
     ready: recordingCatalogState.status === 'ready',
     animate: !recordingCatalogPagination.loadingMore
   }),
-  recording => recording.id
+  recordingKey
 )
 let searchTimer: number | undefined
+
+watch(() => JSON.stringify([
+  sessionState.status, sessionState.role, sessionState.userID, [...sessionState.allowedLineIDs].sort()
+]), (_, previous) => {
+  if (previous !== undefined) {
+    deleteError.value = ''
+    if (searchTimer !== undefined) window.clearTimeout(searchTimer)
+    selection.exit()
+    clearRecordingCatalog()
+  }
+  ownerGeneration++
+  requestNumber++
+  pending.value=failedSegment.value=noteTerm.value=''
+  notes.value=[]
+  localReady.value=noteFailed.value=false
+  void refreshNotes()
+},{immediate:true,flush:'sync'})
 
 const selectedID = computed(() =>
   typeof route.query.selected === 'string' ? route.query.selected : ''
 )
-const selected = computed(() =>
-  recordingCatalogState.data.find(recording => recording.id === selectedID.value)
+const selectedCallID = computed(() =>
+  typeof route.query.call === 'string' ? route.query.call : ''
+)
+const selected = computed(() => recordingCatalogState.detail)
+
+function canOpen(entry: RecordingEntry): boolean {
+  return sessionState.status === 'authenticated' && entry.call.id === entry.call_id &&
+    (sessionState.role === 'admin' || sessionState.allowedLineIDs.includes(entry.call.line_id))
+}
+
+function isSelected(entry: RecordingEntry): boolean {
+  return !!selected.value && recordingKey(selected.value) === recordingKey(entry)
+}
+
+// Resolve legacy links once, then keep the exact call/segment identity. Once
+// revoked or removed, do not page through older results to reopen the same URL.
+const resolved = ref(false)
+watch([selectedID, selectedCallID, search], () => {
+  resolved.value = false
+  recordingCatalogState.detail = null
+}, { immediate: true, flush: 'sync' })
+watch(
+  [selectedID, selectedCallID, search, () => recordingCatalogState.data,
+    () => recordingCatalogState.status, () => recordingCatalogPagination.hasMore,
+    () => recordingCatalogPagination.loadingMore],
+  ([id, callID, query, entries, status, hasMore, loadingMore]) => {
+    if (!id || status !== 'ready' || query.trim() !== recordingCatalogState.query ||
+        sessionState.status !== 'authenticated' || (resolved.value && !selected.value)) return
+    const owner = selected.value?.call_id || callID
+    const entry = entries.find(item => item.id === id && (!owner || item.call_id === owner))
+    if (!entry) {
+      if (!resolved.value && hasMore && !loadingMore && !recordingCatalogPagination.error && !query.trim()) {
+        void loadMoreRecordingEntries()
+      }
+      return
+    }
+    if (!canOpen(entry)) {
+      recordingCatalogState.detail = null
+      return
+    }
+    resolved.value = true
+    recordingCatalogState.detail = entry
+  },
+  { immediate: true }
 )
 const transcript=computed(()=>notes.value.find(n=>n.call===selected.value?.call.id && n.segment===selected.value?.id))
 async function transcribe(record:RecordingEntry){
   if(!localReady.value || !allowed.value || pending.value || !record.playable)return
   const generation=ownerGeneration
   if(!await requestConfirmation({title:words.value.transcribe,message:words.value.confirm,confirmLabel:words.value.transcribe})) return
-  if(generation!==ownerGeneration || pending.value || record.id!==selected.value?.id)return
+  if(generation!==ownerGeneration || pending.value || !isSelected(record))return
   pending.value=record.id
   failedSegment.value=''
   try{
@@ -164,7 +217,7 @@ function openTranscript(n:HubNote){
   favoriteOnly.value=false
   lineFilterKey.value='all'
   noteTerm.value=''
-  void router.push({name:'recordings',query:{selected:n.segment}})
+  void router.push({name:'recordings',query:{selected:n.segment,call:n.call}})
 }
 const lines = computed(() => bootstrapResource.data?.lines || [])
 const defaultLineID = computed(
@@ -258,10 +311,16 @@ function formatSize(bytes: number): string {
 }
 
 function selectRecording(recording: RecordingEntry): void {
+  if (!canOpen(recording)) return
+  if (selectedID.value === recording.id && selectedCallID.value === recording.call_id) {
+    recordingCatalogState.detail = recording
+    resolved.value = true
+  }
   void router.push({
     name: 'recordings',
     query: {
       selected: recording.id,
+      call: recording.call_id,
       ...(favoriteOnly.value ? { favorite: '1' } : {})
     }
   })
@@ -273,6 +332,7 @@ function setFavoriteFilter(value: boolean): void {
     name: 'recordings',
     query: {
       ...(selectedID.value ? { selected: selectedID.value } : {}),
+      ...(selectedCallID.value ? { call: selectedCallID.value } : {}),
       ...(value ? { favorite: '1' } : {})
     }
   })
@@ -285,7 +345,7 @@ async function toggleRecordingFavorite(recording: RecordingEntry): Promise<void>
   const favorite = !recording.favorite
   try {
     await setRecordingsFavorite([recording], favorite)
-    if (!favorite && favoriteOnly.value && selectedID.value === recording.id) {
+    if (!favorite && favoriteOnly.value && isSelected(recording)) {
       await router.replace({
         name: 'recordings',
         query: { favorite: '1' }
@@ -300,6 +360,7 @@ async function toggleRecordingFavorite(recording: RecordingEntry): Promise<void>
 }
 
 async function removeRecording(recording: RecordingEntry): Promise<void> {
+  const generation = ownerGeneration
   const confirmed = await requestConfirmation({
     title: t('recordings.deleteConfirmTitle'),
     message: t('recordings.deleteConfirmMessage', {
@@ -308,12 +369,13 @@ async function removeRecording(recording: RecordingEntry): Promise<void> {
     confirmLabel: t('common.delete'),
     tone: 'danger'
   })
-  if (!confirmed) return
+  if (!confirmed || generation !== ownerGeneration) return
+  const removingSelected = isSelected(recording)
   deletingRecordingID.value = recording.id
   deleteError.value = ''
   try {
     await deleteRecording(recording.call_id, recording.id)
-    if (selectedID.value === recording.id) {
+    if (generation === ownerGeneration && removingSelected && !selected.value && selectedID.value === recording.id) {
       await router.replace({ name: 'recordings' })
     }
   } catch (error) {
@@ -327,19 +389,22 @@ async function removeRecording(recording: RecordingEntry): Promise<void> {
 async function batchDelete(): Promise<void> {
   const recordings = batchRecordings.value
   if (batchBusy.value || recordings.length === 0) return
+  const generation = ownerGeneration
   const confirmed = await requestConfirmation({
     title: t('recordings.deleteSelectedTitle'),
     message: t('recordings.deleteSelectedMessage', { count: recordings.length }),
     confirmLabel: t('common.delete'),
     tone: 'danger'
   })
-  if (!confirmed) return
+  if (!confirmed || generation !== ownerGeneration) return
   batchBusy.value = true
   deleteError.value = ''
   try {
-    const deleted = new Set(recordings.map(recording => recording.id))
+    const deleted = new Set(recordings.map(recordingKey))
+    const detail = selected.value
     await deleteRecordings(recordings)
-    if (deleted.has(selectedID.value)) {
+    if (generation !== ownerGeneration) return
+    if (detail && deleted.has(recordingKey(detail)) && !selected.value && selectedID.value === detail.id) {
       await router.replace({ name: 'recordings' })
     }
     selection.exit()
@@ -359,7 +424,7 @@ async function batchSetFavorite(favorite: boolean): Promise<void> {
   try {
     await setRecordingsFavorite(recordings, favorite)
     if (!favorite && favoriteOnly.value) {
-      if (recordings.some(recording => recording.id === selectedID.value)) {
+      if (recordings.some(isSelected)) {
         await router.replace({
           name: 'recordings',
           query: { favorite: '1' }
@@ -401,28 +466,6 @@ watch(
 
 watch([favoriteOnly, lineFilterKey], () => selection.clear())
 
-watch(
-  [
-    selectedID,
-    selected,
-    () => recordingCatalogState.status,
-    () => recordingCatalogPagination.hasMore,
-    () => recordingCatalogPagination.loadingMore
-  ],
-  ([id, recording, status, hasMore, loadingMore]) => {
-    if (
-      id &&
-      !recording &&
-      status === 'ready' &&
-      hasMore &&
-      !loadingMore && !recordingCatalogPagination.error && !search.value.trim()
-    ) {
-      void loadMoreRecordingEntries()
-    }
-  },
-  { immediate: true }
-)
-
 watch(filteredRecordings, recordings => selection.reconcile(recordings))
 
 watch(lines, availableLines => {
@@ -436,6 +479,7 @@ watch(lines, availableLines => {
 })
 
 onMounted(() => {
+  setRecordingDetailVerifier(reconcileDetail)
   window.addEventListener('keydown', onSelectionKeydown)
   void waitForInitialLoad([
     () => loadBootstrap(),
@@ -445,8 +489,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  setRecordingDetailVerifier()
   ownerGeneration++
   requestNumber++
+  recordingCatalogState.detail = null
   window.removeEventListener('keydown', onSelectionKeydown)
   if (searchTimer !== undefined) window.clearTimeout(searchTimer)
 })
@@ -569,10 +615,10 @@ onBeforeUnmount(() => {
         <template v-else>
           <SelectableListRow
             v-for="recording in filteredRecordings"
-            :key="recording.id"
+            :key="recordingKey(recording)"
             :active="selecting"
             :selected="selection.has(recording)"
-            :arriving="recordingArrivals.isArriving(recording.id)"
+            :arriving="recordingArrivals.isArriving(recordingKey(recording))"
             :label="t('common.selectItem', { name: displayName(recording) })"
             @toggle="selection.toggle(recording)"
           >
@@ -587,7 +633,7 @@ onBeforeUnmount(() => {
             >
               <button
                 class="list-item recording-list-item"
-                :class="{ 'is-selected': recording.id === selectedID }"
+                :class="{ 'is-selected': isSelected(recording) }"
                 type="button"
                 @click="selectRecording(recording)"
               >
@@ -751,8 +797,10 @@ onBeforeUnmount(() => {
           <section class="recording-player" :aria-label="t('recordings.playback')">
             <template v-if="selected.playable && selected.download_url">
               <RecordingPlayer
+                :key="recordingKey(selected)"
                 class="recording-player__controls"
                 :src="selected.download_url"
+                :expected-seconds="selected.duration_seconds"
                 :label="t('recordings.playback')"
               />
               <a
@@ -772,6 +820,8 @@ onBeforeUnmount(() => {
               :detail="unavailableDetail(selected)"
             />
           </section>
+
+          <RecordingAudit :recording="selected" />
 
           <section v-if="allowed && selected.playable" class="transcription">
             <div class="archive-row">

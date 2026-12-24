@@ -113,6 +113,42 @@ it('updates every outdated stick from the cached package after one confirmation'
   } finally { view.unmount() }
 })
 
+it('stops before submitting a cached manifest when trial space is insufficient', async () => {
+  const versions: Record<string, number> = { a: 200, b: 205, c: 210 }
+  let clock = Date.parse('2026-12-23T00:00:00Z')
+  const device = (id: string) => ({ id, online: true, in_call: false, registered: true, line_epoch: 1, transport: 'wifi', last_seen: new Date(clock).toISOString(), operator: '',
+    policy: {}, diagnostics: { alerts: [] }, resources: { firmware_epoch: versions[id] }, paths: { wifi: { address: '192.168.1.1' + id.charCodeAt(0), certificate: 'ab' } } })
+  const cached: Record<string, unknown>[] = []
+  request.mockImplementation(async (_path: string, _method: string, input: Record<string, unknown>) => {
+    if (input.action === 'list') { clock += 5000; return { devices: Object.keys(versions).map(device) } }
+    if (input.action !== 'cached_update') {
+      const targets = Object.values(versions).filter(v => v < 210).length
+      return { ...base, items: targets ? [{ kind: 'ufi001c', phase: 'ready', epoch: 210, done: 9, total: 9, targets }] : [] }
+    }
+    cached.push(input)
+    const reply = { epoch: 210, manifest_sha256: 'c'.repeat(64), board: 'ufi001c', verified: true, state: 'preview', request_id: 'r' }
+    if (!input.manifest) return {...reply, space:{package_bytes:1024, available_bytes:2048, upload_required:2048, trial_required:2049}}
+    versions[input.id as string] = 210
+    return { ...reply, state: 'received' }
+  })
+  confirm.mockResolvedValue(true)
+  const Transport = (await import('../src/components/RustSimHubTransport.vue')).default
+  const view = mount(Transport, { ...plugins(), props: { lines: [] } })
+  try {
+    await flushPromises()
+    for(const box of view.findAll('.lan-update input[type="checkbox"]')) await box.setValue(true)
+    const [name, pass] = view.findAll('.update-login input')
+    await name!.setValue('owner')
+    await pass!.setValue('password1')
+    await view.get('.lan-update').trigger('submit')
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(cached).toHaveLength(1)
+    expect(cached[0]?.manifest).toBeFalsy()
+    expect(view.text()).toContain('试用还差 1 B')
+  } finally { view.unmount() }
+})
+
 it('stops the LAN batch after an unconfirmed submission', async () => {
   const device = (id: string) => ({ id, online: true, in_call: false, registered: true, line_epoch: 1, transport: 'wifi', last_seen: '2026-12-23T00:00:00Z', operator: '',
     policy: {}, diagnostics: { alerts: [] }, resources: { firmware_epoch: 200 }, paths: { wifi: { address: '192.168.1.2' + id.charCodeAt(0), certificate: 'ab' } } })
