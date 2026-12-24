@@ -244,7 +244,14 @@ func (c *client) transfer(ctx context.Context, token string, pkg []byte, manifes
 		return empty, UpdateError("denied")
 	case 409:
 		return empty, UpdateError("pending")
-	case 429, 503:
+	case http.StatusServiceUnavailable:
+		// A submit can reach Core before Edge loses its acknowledgement.
+		// A preview has no side effects and may safely report a busy device.
+		if id != "" {
+			return empty, UpdateError("transfer")
+		}
+		return empty, UpdateError("busy")
+	case http.StatusTooManyRequests:
 		return empty, UpdateError("busy")
 	case 507:
 		return empty, UpdateError("space")

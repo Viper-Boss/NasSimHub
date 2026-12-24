@@ -54,8 +54,9 @@ it('shows a turning ring while downloading and installs only after the click', a
 })
 
 it('keeps the update available when the gateway refuses to start', async () => {
+  const { ApiError: CurrentApiError } = await import('../src/api/types')
   request.mockImplementation(async (path: string) => {
-    if (path === '/api/v1/settings/hub/upgrade') throw new ApiError('busy', 409, 'not_ready')
+    if (path === '/api/v1/settings/hub/upgrade') throw new CurrentApiError('busy', 409, 'not_ready')
     return { ...base, items: [hub('ready', 200)] }
   })
   confirm.mockResolvedValue(true)
@@ -204,5 +205,26 @@ it('submits only the selected authorized stick and never sends a password', asyn
     expect(calls.map(c=>[c.id,c.manifest])).toEqual([['b',''],['b',manifest]])
     expect(calls.some(c=>'password' in c || 'username' in c)).toBe(false)
     expect(request.mock.calls.some(c=>c[2].action==='update_receipt'&&c[2].id==='b')).toBe(true)
+  } finally { view.unmount() }
+})
+
+it.each([0, 503])('routes an uncertain NAS submission (%i) to history without resubmitting', async status => {
+  const { ApiError: CurrentApiError } = await import('../src/api/types')
+  request.mockImplementation(async (path: string) => {
+    if (path === '/api/v1/settings/hub/upgrade') throw new CurrentApiError('lost response', status)
+    return { ...base, items: [hub('ready', 200)] }
+  })
+  confirm.mockResolvedValue(true)
+  const view = mount((await import('../src/components/UpdateButton.vue')).default, plugins())
+  try {
+    await flushPromises()
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(view.get('button').attributes('title')).toContain('未确认升级成功')
+    expect(view.text()).toContain('查看记录')
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith('/center/upgrades')
+    expect(request.mock.calls.filter(c => c[2].action === 'install')).toHaveLength(1)
   } finally { view.unmount() }
 })
