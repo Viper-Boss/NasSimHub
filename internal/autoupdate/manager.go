@@ -126,7 +126,7 @@ func New(options Options) (*Manager, error) {
 		bt: func() (*btlite.Client, error) {
 			return btlite.New(btlite.Options{Port: btPort, UploadBytes: uploadRate})
 		}}
-	m.settings = Settings{Auto: true, P2P: true, Channel: "stable"}
+	m.settings = Settings{Auto: true, Channel: "stable"}
 	if options.Native() && previewTag.MatchString(options.Current()) {
 		// A test build follows the channel it came from.
 		m.settings.Channel = "beta"

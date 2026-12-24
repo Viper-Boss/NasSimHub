@@ -379,6 +379,9 @@ func seed(t *testing.T, f *fixture, name string, data []byte) netip.AddrPort {
 
 func TestBitTorrentTakesOverWhenTheDownloadAddressFails(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.sticks = []Stick{{"a", 1}}
 	name := "rustsimhub-ufi001c-9.rshapp"
 	data := stickBundle(testKey(2), "ufi001c", 9, bytes.Repeat([]byte("payload"), 100000))
@@ -399,6 +402,9 @@ func TestBitTorrentTakesOverWhenTheDownloadAddressFails(t *testing.T) {
 
 func TestUpdateWithoutGitHub(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.native, f.github.down = true, true
 	data, assets := hubAssets("v2")
 	name := hubName("arm64")
@@ -417,6 +423,9 @@ func TestUpdateWithoutGitHub(t *testing.T) {
 
 func TestForgedFeedIsIgnored(t *testing.T) {
 	f := setup(t)
+	if err := f.manager.SetSettings(Settings{Auto: true, P2P: true, Channel: "stable"}); err != nil {
+		t.Fatal(err)
+	}
 	f.native, f.github.down = true, true
 	data, assets := hubAssets("v2")
 	name := hubName("arm64")
