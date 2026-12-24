@@ -104,6 +104,10 @@ final class ModemDeckCallAudioSession: NSObject {
     private var activePollAttempt = 0
     private var waitingForICE = false
     private var mediaClaimed = false
+    private var handoffTicket: String?
+    private var pollingHandoff = false
+    private var audioActivated = false
+    private var awaitingActivation = false
     private var stopped = false
     private var connecting = false
     private var reportedActive = false
@@ -111,7 +115,8 @@ final class ModemDeckCallAudioSession: NSObject {
     private var connectTimeout: DispatchWorkItem?
     private var disconnectTimeout: DispatchWorkItem?
 
-    init(callID: String, credential: ModemDeckCredential) {
+    init(callID: String, credential: ModemDeckCredential, handoffTicket: String? = nil) {
+        self.handoffTicket = handoffTicket
         self.callID = callID
         self.credential = credential
         queue = DispatchQueue(label: "modemdeck.call-audio.\(callID)")
@@ -175,7 +180,11 @@ final class ModemDeckCallAudioSession: NSObject {
             }
             self.connectTimeout = timeout
             self.queue.asyncAfter(deadline: .now() + 20, execute: timeout)
-            self.waitForActiveCall()
+            if self.handoffTicket != nil && !self.audioActivated {
+                self.awaitingActivation = true
+            } else {
+                self.waitForActiveCall()
+            }
         }
     }
 
@@ -184,6 +193,11 @@ final class ModemDeckCallAudioSession: NSObject {
             let rtcSession = RTCAudioSession.sharedInstance()
             rtcSession.audioSessionDidActivate(audioSession)
             rtcSession.isAudioEnabled = true
+            self.audioActivated = true
+            if self.awaitingActivation {
+                self.awaitingActivation = false
+                self.waitForActiveCall()
+            }
         }
     }
 
@@ -191,6 +205,7 @@ final class ModemDeckCallAudioSession: NSObject {
         queue.async {
             let rtcSession = RTCAudioSession.sharedInstance()
             rtcSession.isAudioEnabled = false
+            self.audioActivated = false
             rtcSession.audioSessionDidDeactivate(audioSession)
         }
     }
@@ -202,8 +217,8 @@ final class ModemDeckCallAudioSession: NSObject {
     }
 
     func stop() {
-        queue.async { [weak self] in
-            self?.stopLocked(notifyRemoteEnd: false)
+        queue.async {
+            self.stopLocked(notifyRemoteEnd: false)
         }
     }
 
@@ -235,7 +250,8 @@ final class ModemDeckCallAudioSession: NSObject {
                 }
                 switch call.phase {
                 case "active":
-                    guard call.mediaAvailable else {
+                    guard call.mediaAvailable,
+                          self.handoffTicket == nil || call.controlState == "occupied" else {
                         self.finishConnection(.failure(ModemDeckCallAudioError.mediaUnavailable))
                         return
                     }
@@ -271,7 +287,7 @@ final class ModemDeckCallAudioSession: NSObject {
         request(
             path: callPath("media/ice"),
             method: "POST",
-            json: [:]
+            json: handoffTicket.map { ["handoff_ticket": $0] } ?? [:]
         ) { [weak self] result in
             guard let self, !self.stopped else { return }
             switch result {
@@ -358,14 +374,13 @@ final class ModemDeckCallAudioSession: NSObject {
     private func exchangeGatheredOffer() {
         guard waitingForICE, let offer = peerConnection?.localDescription?.sdp else { return }
         waitingForICE = false
-        mediaClaimed = true
+        mediaClaimed = handoffTicket == nil
+        var payload = ["owner_token": ownerToken, "offer_sdp": offer]
+        payload["handoff_ticket"] = handoffTicket
         request(
             path: callPath("media"),
             method: "POST",
-            json: [
-                "owner_token": ownerToken,
-                "offer_sdp": offer
-            ]
+            json: payload
         ) { [weak self] result in
             guard let self, !self.stopped else { return }
             switch result {
@@ -389,13 +404,49 @@ final class ModemDeckCallAudioSession: NSObject {
                             self.finishConnection(.failure(error))
                             return
                         }
-                        self.startLeaseHeartbeat()
+                        if self.handoffTicket == nil { self.startLeaseHeartbeat() }
                         if peer.iceConnectionState == .connected ||
                             peer.iceConnectionState == .completed {
                             self.finishConnection(.success(()))
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ICE connectivity alone does not authorize controls, renewal or DELETE.
+    // Wait for the server to commit the handoff for this exact ticket.
+    private func confirmHandoff(_ ticket: String) {
+        guard !pollingHandoff, !stopped, connectCompletion != nil else { return }
+        guard audioActivated, localAudioTrack?.isEnabled == true,
+              let peer = peerConnection,
+              peer.iceConnectionState == .connected || peer.iceConnectionState == .completed else {
+            finishConnection(.failure(ModemDeckCallAudioError.negotiationFailed))
+            return
+        }
+        pollingHandoff = true
+        request(path: callPath("handoff"), method: "POST",
+                json: ["action": "status", "ticket": ticket, "ready": true]) { [weak self] result in
+            guard let self, !self.stopped, self.handoffTicket == ticket else { return }
+            self.pollingHandoff = false
+            if case .success(let data) = result {
+                struct Receipt: Decodable { let state: String }
+                let state = (try? JSONDecoder().decode(Receipt.self, from: data))?.state
+                if state == "accepted" {
+                    self.handoffTicket = nil
+                    self.mediaClaimed = true
+                    self.startLeaseHeartbeat()
+                    self.finishConnection(.success(()))
+                    return
+                }
+                if state != "connecting" && state != "invited" {
+                    self.finishConnection(.failure(ModemDeckCallAudioError.negotiationFailed))
+                    return
+                }
+            }
+            self.queue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.confirmHandoff(ticket)
             }
         }
     }
@@ -418,6 +469,10 @@ final class ModemDeckCallAudioSession: NSObject {
 
     private func finishConnection(_ result: Result<Void, Error>) {
         guard let completion = connectCompletion else { return }
+        if case .success = result, let ticket = handoffTicket {
+            confirmHandoff(ticket)
+            return
+        }
         connectCompletion = nil
         connecting = false
         connectTimeout?.cancel()
@@ -444,8 +499,11 @@ final class ModemDeckCallAudioSession: NSObject {
         localAudioTrack = nil
         RTCAudioSession.sharedInstance().isAudioEnabled = false
         urlSession.invalidateAndCancel()
-        if mediaClaimed {
-            releaseMedia()
+        if let ticket = handoffTicket {
+            finishRemote(path: "handoff", method: "POST", payload: ["action": "cancel", "ticket": ticket])
+            handoffTicket = nil
+        } else if mediaClaimed {
+            finishRemote(path: "media", method: "DELETE", payload: ["owner_token": ownerToken])
         }
         if let completion = connectCompletion {
             connectCompletion = nil
@@ -460,13 +518,13 @@ final class ModemDeckCallAudioSession: NSObject {
         }
     }
 
-    private func releaseMedia() {
+    private func finishRemote(path: String, method: String, payload: [String: String]) {
         guard let body = try? JSONSerialization.data(
-            withJSONObject: ["owner_token": ownerToken]
+            withJSONObject: payload
         ), let request = try? authorizedRequest(
             credential: credential,
-            path: callPath("media"),
-            method: "DELETE",
+            path: callPath(path),
+            method: method,
             headers: [
                 "Accept": "application/json",
                 "Content-Type": "application/json"

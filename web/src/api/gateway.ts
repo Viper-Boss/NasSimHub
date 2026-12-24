@@ -233,13 +233,15 @@ export interface ModemDeckGateway {
   renewCallLease(id: string): Promise<CallLeaseStatus>
   getCallMediaICEConfiguration(
     id: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ticket?: string
   ): Promise<CallMediaICEConfiguration>
   exchangeCallMedia(
     id: string,
     ownerToken: string,
     offerSDP: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ticket?: string
   ): Promise<string>
   releaseCallMedia(id: string, ownerToken: string): Promise<void>
   listRecordings(query?: ListQuery): Promise<Page<RecordingEntry>>
