@@ -32,7 +32,7 @@ import SmsCodeShelf from '../components/SmsCodeShelf.vue'
 import SelectControl from '../components/SelectControl.vue'
 import SimOverviewButton from '../components/SimOverviewButton.vue'
 import SmsCodeButton from '../components/SmsCodeButton.vue'
-import { analyzeSms, signatureGroups } from '../utils/smsInsight'
+import { analyzeSms, signatureGroups, threadTopics, type SmsCategory } from '../utils/smsInsight'
 import { groupedPhone, messageTime } from '../utils/homesimDisplay'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -154,6 +154,19 @@ const { t } = i18n
 const search = ref('')
 const lineFilterKey = ref('all')
 const signatureFilter = ref('')
+const topicFilter = ref('')
+const topics: SmsCategory[] = ['code','bank','bill','courier','carrier','promo']
+const topicMap = computed(() => {
+  const results = new Map<string,Set<SmsCategory>>()
+  for (const thread of threadsResource.data) {
+    if (lineFilterKey.value !== 'all' && thread.line_id !== lineFilterKey.value) continue
+    results.set(thread.key, threadTopics(thread,messageResources[thread.key]?.data))
+  }
+  return results
+})
+const topicOptions = computed(() => [{value:'', label:t('common.all')}, ...topics.map(key=>({
+  value:key, label:t('homesim.category.'+key)+' · '+[...topicMap.value.values()].filter(group=>group.has(key)).length
+}))])
 const senderGroups = computed(() => signatureGroups(
   threadsResource.data.filter(thread => lineFilterKey.value === 'all' || thread.line_id === lineFilterKey.value)
 ))
@@ -316,6 +329,7 @@ const filteredThreads = computed(() => {
       ? undefined
       : lines.value.find(line => lineKey(line) === lineFilterKey.value)
   return threadsResource.data.filter(thread => {
+    if (topicFilter.value && !topicMap.value.get(thread.key)?.has(topicFilter.value as SmsCategory)) return false
     if (signatureKeys.value && !signatureKeys.value.has(thread.key)) return false
     if (filteredLine && !threadUsesLine(thread, filteredLine)) return false
     if (favoriteOnly.value && !thread.favorite) return false
@@ -551,7 +565,7 @@ watch([messageFilter, favoriteOnly], () => {
   selection.clear()
 })
 
-watch([search, lineFilterKey, signatureFilter], () => selection.clear())
+watch([search, lineFilterKey, signatureFilter, topicFilter], () => selection.clear())
 
 watch(filteredThreads, threads => selection.reconcile(threads))
 
@@ -1195,6 +1209,12 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
+      <div v-if="!selecting && (threadsResource.data.length || topicFilter)" class="homesim-signature-filter">
+        <label><span>{{ t('homesim.topic') }}</span>
+          <SelectControl v-model="topicFilter" :label="t('homesim.topic')" :options="topicOptions" />
+        </label>
+        <small v-if="topicFilter">{{ t('homesim.topicHelp') }}</small>
+      </div>
       <div v-if="senderGroups.length && !selecting" class="homesim-signature-filter">
         <label><span>{{ t('homesim.signatureGroup') }}</span>
           <SelectControl v-model="signatureFilter" :label="t('homesim.signatureGroup')" :options="[{ value: '', label: t('common.all') }, ...senderGroups.map(group => ({ value: group.source, label: `${group.source} · ${group.keys.length} ${t('homesim.senderNumbers')}${group.unread ? ' · ●' : ''}` }))]" />
@@ -1244,7 +1264,7 @@ onBeforeUnmount(() => {
           <StatePanel
             state="empty"
             :title="
-              search || signatureFilter || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
+              search || signatureFilter || topicFilter || messageFilter !== 'all' || favoriteOnly || lineFilterKey !== 'all'
                 ? t('messages.noMatches')
                 : t('messages.empty')
             "
