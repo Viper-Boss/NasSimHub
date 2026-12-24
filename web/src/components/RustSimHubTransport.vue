@@ -4,6 +4,7 @@ import { automaticCatalogEnabled, setAutomaticCatalog, reserveCatalogCheck, prob
 import {fleetWord} from '../i18n/fleetHealth'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Radio, Activity, Smartphone, Phone, Send, MessagesSquare, ArrowUpRight, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
+import StandbyPlan from './StandbyPlan.vue'
 import SelectControl from './SelectControl.vue'
 import { issues } from '../i18n/fleetHealth'
 import { ApiError, type LineSummary } from '../api/types'
@@ -556,6 +557,7 @@ onUnmounted(() => {
         <button type="submit" class="primary" :disabled="busy || upgrading || fixtureMode"><ShieldCheck :size="17"/>{{busy?words.saving:words.enroll}}</button>
       </div>
     </form>
+    <StandbyPlan :devices="devices" :disabled="busy || upgrading || stale || scanning" @refresh="run('list')" />
     <details ref="advanced">
     <summary class="ui-disclosure-summary">{{ words.advanced }}</summary>
     <p>{{ words.hint }}</p>

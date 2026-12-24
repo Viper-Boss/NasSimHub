@@ -1,5 +1,7 @@
 # NAS 备份与恢复演练指南
 
+在不同 NAS 间传输前，先按[加密迁移与定期演练](nas-migration.md)封装归档。迁移命令会单独清理旧设备授权，下面原始快照的凭据范围不代表目标 NAS 会继承它们。
+
 ## 1. 备份机制与范围
 
 - **一致性快照**：复用 SQLite `VACUUM INTO ?`（[hub_backup.go](../../internal/store/hub_backup.go)）生成包含已提交 WAL 数据的单一一致副本。

@@ -26,6 +26,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/communication"
 	"github.com/human-agent65535/modemdeck/internal/diagnostics"
 	"github.com/human-agent65535/modemdeck/internal/httpapi"
+	"github.com/human-agent65535/modemdeck/internal/hubbackup"
 	"github.com/human-agent65535/modemdeck/internal/license"
 	"github.com/human-agent65535/modemdeck/internal/mediaapp"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
@@ -51,6 +52,12 @@ const hostAgentRequestTimeout = 15 * time.Second
 var version = "dev"
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "migration" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := hubbackup.RunMigration(ctx, os.Args[2:], os.Stdout)
+		cancel()
+		os.Exit(code)
+	}
 	logBuffer := diagnostics.NewLogBuffer(diagnostics.DefaultLogCapacity)
 	logger := slog.New(logBuffer.Handler(slog.NewJSONHandler(os.Stdout, nil)))
 	secureCookiesDefault, err := environmentBool("MODEMDECK_SECURE_COOKIES", true)

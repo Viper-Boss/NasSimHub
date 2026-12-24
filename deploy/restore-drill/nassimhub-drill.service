@@ -1,0 +1,24 @@
+[Unit]
+Description=Verify the encrypted NasSimHub migration archive in isolation
+RequiresMountsFor=/var/lib/nassimhub-drill
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=nassimhub-drill
+UMask=0077
+LoadCredential=migration.key:/etc/nassimhub/migration.key
+ExecStart=/opt/nassimhub/current/modemdeck migration drill -key-file %d/migration.key -in /var/lib/nassimhub-drill/hub.tgz.age -work /var/lib/nassimhub-drill/tmp
+TimeoutStartSec=4h
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/nassimhub-drill/tmp
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0

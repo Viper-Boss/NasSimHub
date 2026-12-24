@@ -62,6 +62,11 @@ corresponding license and notice material.
 
 ## Runtime and hardware image
 
+The Linux migration command uses filippo.io/age and filippo.io/hpke.
+The BSD-3-Clause notices are included in
+[LICENSE-age](deploy/restore-drill/LICENSE-age) and
+[LICENSE-hpke](deploy/restore-drill/LICENSE-hpke).
+
 The application and hardware images include Go, ModemManager, Alpine Linux,
 Debian, and their transitive system libraries and utilities. Their individual
 licenses and copyright notices are provided by the corresponding upstream

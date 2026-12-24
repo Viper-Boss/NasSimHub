@@ -42,6 +42,8 @@ import { useInitialLoadBarrier } from '../composables/useInitialLoadBarrier'
 import { audioState, refreshAudioDevices } from '../state/audio'
 import { requestConfirmation } from '../state/confirmation'
 import { useDiagnosticDevices } from '../state/diagnosticDevices'
+import { reportWord } from '../i18n/diagnosticReport'
+import DiagnosticReport from './DiagnosticReport.vue'
 import {
   bootstrapResource,
   lineLabel,
@@ -731,6 +733,12 @@ function clearLocalLogs(): void {
 
 async function downloadLogs(): Promise<void> {
   if (downloading.value) return
+  const confirmed = await requestConfirmation({
+    title: t('diagnostics.downloadLogs'),
+    message: reportWord(locale.value, 'rawWarning'),
+    confirmLabel: t('diagnostics.downloadLogs')
+  })
+  if (!confirmed || disposed) return
   downloading.value = true
   logError.value = ''
   try {
@@ -844,6 +852,8 @@ onBeforeUnmount(() => {
             {{ statusLabel }}
           </span>
         </header>
+
+        <DiagnosticReport v-if="snapshotState !== 'forbidden'" />
 
         <div v-if="!snapshot" class="runtime-errors" role="alert">
           <p>

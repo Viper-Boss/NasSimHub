@@ -196,6 +196,9 @@ func (f *Fleet) AddWithPolicy(ctx context.Context, paths Paths, code string, exi
 	}
 	f.edit.Lock()
 	defer f.edit.Unlock()
+	return f.addLocked(ctx, paths, code, existing, policy)
+}
+func (f *Fleet) addLocked(ctx context.Context, paths Paths, code string, existing *Credential, policy Policy) (DeviceView, error) {
 	if len(f.all()) >= 16 {
 		return DeviceView{}, ErrAlreadyPaired
 	}

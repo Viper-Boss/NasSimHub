@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { thermalWords } from '../i18n/thermalWords'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RefreshCw } from '@lucide/vue'
@@ -7,6 +8,7 @@ import { elapsed, imsText, vitalsWords, warnings } from '../i18n/fleetVitals'
 import { readModuleRoutes } from '../state/moduleContacts'
 import { sessionState } from '../state/session'
 import { bootstrapResource } from '../state/workspace'
+import { thermalTrend } from '../state/thermalTrend'
 import { vitalSeries, type Metric } from '../state/vitalSeries'
 import { lineDisplayLabel } from '../utils/lineIdentity'
 
@@ -23,6 +25,8 @@ const options = computed(() => [...nodes.value].map(([id, row], i) => {
   return { id, name, ...row.vitals, alert: warnings(row.vitals, locale.value) }
 }))
 const node = computed(() => options.value.find(row => row.id === selected.value) ?? options.value[0])
+const heat = computed(()=>node.value && thermalTrend(node.value))
+const copyText = computed(() => thermalWords(locale.value))
 const charts = computed(() => {
   const w = words.value
   const names: Record<Metric,string> = {
@@ -96,6 +100,12 @@ watch(account,(id,_,cleanup) => {
       <span v-else class="hub-warn">{{ words.offline }} · {{ words.stale }}</span>
     </div>
     <p v-if="node.alert" class="hub-tip hub-warn">{{ words.danger }} · {{ node.alert }}</p>
+    <div v-if="heat && (heat.level==='critical' || heat.level==='hot' || heat.sustained)" class="heat" role="status">
+      <strong v-if="heat.level==='critical'">{{copyText.critical}}</strong>
+      <strong v-else-if="heat.level==='hot'">{{copyText.hot}}</strong>
+      <span v-if="heat.sustained">{{copyText.risk}} {{heat.minutes}} {{copyText.delta}} {{heat.change}} °C</span>
+      <small v-if="heat.sustained">{{copyText.hint}}</small>
+    </div>
     <small v-if="node.history.length">{{ clock(node.history[0]!.at) }} – {{ clock(node.history.at(-1)!.at) }} · {{ words.sampled }} {{ node.history.length }}</small>
     <div class="vital-series">
       <div v-for="chart in charts" :key="chart.key" class="vital-chart" :class="chart.key">
@@ -121,6 +131,7 @@ watch(account,(id,_,cleanup) => {
  </section>
 </template>
 <style scoped>
+.heat {display:grid;gap:4px;padding:12px;border-radius:12px;border:1px solid currentColor;color:var(--warning, #d78d26);font-size:13px}
 .vitals {display:grid;gap:14px;min-width:0}
 .vital-nodes,.vital-series {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:10px}
 .vital-nodes button,.vital-chart {border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0;text-align:left;background:var(--surface-subtle);color:var(--text);overflow-wrap:anywhere}
