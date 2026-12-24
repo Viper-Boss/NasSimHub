@@ -13,7 +13,6 @@ import type {
 import { ApiError } from '../api/types'
 import { translate } from '../i18n'
 import {
-  acceptFirstPage,
   acceptNextPage,
   mergeUnique,
   paginationState,
@@ -88,9 +87,11 @@ export const recordingCatalogState = reactive<{
   query: string
   status: ResourceStatus
   data: RecordingEntry[]
+  detail: RecordingEntry | null
   error: string
 }>({
   query: '',
+  detail: null,
   status: 'idle',
   data: [],
   error: ''
@@ -109,6 +110,7 @@ let activeSnapshotRequest: Promise<void> | undefined
 let activeSnapshotDirty = false
 let recordingListGeneration = 0
 let recordingCatalogGeneration = 0
+let recordingOwnerGeneration = 0
 
 function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.status === 403) {
@@ -374,20 +376,9 @@ export function syncCallRecording(session: CallSession | null): void {
   const snapshotEligible = session.control_state === 'owned'
   let snapshotRequested = false
   if (callRecordingState.callID !== session.id) {
-    callSyncGeneration += 1
-    activeSnapshotCallID = ''
+    clearActiveRecording()
     activeSnapshotEligible = snapshotEligible
-    activeSnapshotDirty = false
     callRecordingState.callID = session.id
-    callRecordingState.status = 'idle'
-    callRecordingState.enabled = false
-    callRecordingState.recordingStatus = 'off'
-    callRecordingState.activeSegmentID = ''
-    callRecordingState.busy = false
-    callRecordingState.error = ''
-    callRecordingState.segmentsStatus = 'idle'
-    callRecordingState.segments = []
-    callRecordingState.segmentsError = ''
     if (snapshotEligible) {
       void requestActiveCallRecordingRefresh()
       snapshotRequested = true
@@ -483,14 +474,18 @@ export async function setCallRecordingEnabled(enabled: boolean): Promise<void> {
   }
 }
 
+function clearRecordingList(): void {
+  recordingListGeneration += 1
+  recordingListState.callID = ''
+  recordingListState.status = 'idle'
+  recordingListState.data = []
+  recordingListState.error = ''
+}
+
 export async function loadCallRecordings(callID: string, force = false): Promise<void> {
   const normalizedCallID = callID.trim()
   if (!normalizedCallID) {
-    recordingListGeneration += 1
-    recordingListState.callID = ''
-    recordingListState.status = 'idle'
-    recordingListState.data = []
-    recordingListState.error = ''
+    clearRecordingList()
     return
   }
   const keepPlayback =
@@ -524,48 +519,59 @@ export async function loadCallRecordings(callID: string, force = false): Promise
   }
 }
 
+type RecordingRef = Pick<RecordingEntry, 'call_id' | 'id'>
+
+export function recordingKey(entry: RecordingRef): string {
+  return JSON.stringify([entry.call_id, entry.id])
+}
+
+function invalidateCatalogReads(): void {
+  recordingCatalogGeneration += 1
+  recordingCatalogPagination.generation += 1
+  recordingCatalogPagination.loadingMore = false
+}
+
+export function clearRecordingCatalog(): void {
+  recordingOwnerGeneration += 1
+  invalidateCatalogReads()
+  recordingCatalogState.detail = null
+  recordingCatalogState.query = ''
+  recordingCatalogState.status = 'idle'
+  recordingCatalogState.data = []
+  recordingCatalogState.error = ''
+  resetPagination(recordingCatalogPagination)
+}
+
+export function accessLost(error: unknown): error is ApiError {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
+function rejectCatalog(error: ApiError): void {
+  const query = recordingCatalogState.query
+  clearRecordingCatalog()
+  recordingCatalogState.query = query
+  recordingCatalogState.status = error.status === 403 ? 'forbidden' : 'error'
+  recordingCatalogState.error = failureMessage(error, translate('runtime.callRecordingsLoadFailed'))
+}
+
 export async function loadRecordingEntries(
   query = '',
   force = false
 ): Promise<RecordingEntry[] | null> {
   const normalizedQuery = query.trim()
   if (
-    !force &&
     recordingCatalogState.query === normalizedQuery &&
     recordingCatalogState.status === 'ready'
   ) {
-    return recordingCatalogState.data
+    return force ? refreshRecordingEntries(normalizedQuery) : recordingCatalogState.data
   }
-
-  const token = ++recordingCatalogGeneration
+  recordingCatalogState.detail = null
+  recordingCatalogState.data = []
   resetPagination(recordingCatalogPagination)
-  const pageGeneration = recordingCatalogPagination.generation
+  recordingCatalogState.error = ''
   recordingCatalogState.query = normalizedQuery
   recordingCatalogState.status = 'loading'
-  recordingCatalogState.data = []
-  recordingCatalogState.error = ''
-  try {
-    const page = await gateway.listRecordings(
-      normalizedQuery ? { q: normalizedQuery } : undefined
-    )
-    if (
-      token !== recordingCatalogGeneration ||
-      pageGeneration !== recordingCatalogPagination.generation
-    ) return null
-    recordingCatalogState.data = page.items
-    recordingCatalogState.status = 'ready'
-    acceptFirstPage(recordingCatalogPagination, page.meta)
-    return page.items
-  } catch (error) {
-    if (token !== recordingCatalogGeneration) return null
-    recordingCatalogState.status =
-      error instanceof ApiError && error.status === 403 ? 'forbidden' : 'error'
-    recordingCatalogState.error =
-      error instanceof ApiError && error.status === 403
-        ? translate('runtime.callRecordingsForbidden')
-        : failureMessage(error, translate('runtime.callRecordingsLoadFailed'))
-    return null
-  }
+  return refreshRecordingEntries(normalizedQuery)
 }
 
 export async function loadMoreRecordingEntries(): Promise<RecordingEntry[] | null> {
@@ -577,8 +583,9 @@ export async function loadMoreRecordingEntries(): Promise<RecordingEntry[] | nul
     recordingCatalogPagination.loadingMore
   ) return recordingCatalogState.data
 
-  const token = recordingCatalogGeneration
   const pageGeneration = recordingCatalogPagination.generation
+  const current = () => pageGeneration === recordingCatalogPagination.generation &&
+    recordingCatalogPagination.nextCursor === cursor
   const query = recordingCatalogState.query
   recordingCatalogPagination.loadingMore = true
   recordingCatalogPagination.error = ''
@@ -587,29 +594,26 @@ export async function loadMoreRecordingEntries(): Promise<RecordingEntry[] | nul
       ...(query ? { q: query } : {}),
       cursor
     })
-    if (
-      token !== recordingCatalogGeneration ||
-      pageGeneration !== recordingCatalogPagination.generation ||
-      recordingCatalogPagination.nextCursor !== cursor
-    ) return null
+    if (!current()) return null
     recordingCatalogState.data = mergeUnique(
       recordingCatalogState.data,
       page.items,
-      recording => recording.id
+      recordingKey
     )
     acceptNextPage(recordingCatalogPagination, page.meta)
     return recordingCatalogState.data
   } catch (error) {
-    if (
-      token !== recordingCatalogGeneration ||
-      pageGeneration !== recordingCatalogPagination.generation
-    ) return null
+    if (!current()) return null
     if (
       error instanceof ApiError &&
       error.code === 'invalid_argument' &&
       error.field === 'cursor'
     ) {
-      return loadRecordingEntries(query, true)
+      return refreshRecordingEntries(query)
+    }
+    if (accessLost(error)) {
+      rejectCatalog(error)
+      return null
     }
     recordingCatalogPagination.error = failureMessage(
       error,
@@ -617,13 +621,21 @@ export async function loadMoreRecordingEntries(): Promise<RecordingEntry[] | nul
     )
     return null
   } finally {
-    if (
-      token === recordingCatalogGeneration &&
-      pageGeneration === recordingCatalogPagination.generation
-    ) {
-      recordingCatalogPagination.loadingMore = false
-    }
+    if (current()) recordingCatalogPagination.loadingMore = false
   }
+}
+
+// Only the recording library has a selected detail. Keep its verification
+// out of the application shell and unregister it when the view unmounts.
+type VerifyDetail = (hasMore: boolean, isCurrent: () => boolean) => Promise<void>
+let verifyDetail: VerifyDetail | undefined
+
+export function setRecordingDetailVerifier(verify?: VerifyDetail): void {
+  verifyDetail = verify
+}
+
+export function recordingCatalogOwner(): number {
+  return recordingOwnerGeneration
 }
 
 export async function refreshRecordingEntries(
@@ -633,17 +645,13 @@ export async function refreshRecordingEntries(
   if (normalizedQuery !== recordingCatalogState.query) {
     return loadRecordingEntries(normalizedQuery, true)
   }
+  invalidateCatalogReads()
   const token = recordingCatalogGeneration
-  const pageGeneration = recordingCatalogPagination.generation
-  const currentQuery = recordingCatalogState.query
   try {
     const page = await gateway.listRecordings(
-      currentQuery ? { q: currentQuery } : undefined
+      normalizedQuery ? { q: normalizedQuery } : undefined
     )
-    if (
-      token !== recordingCatalogGeneration ||
-      pageGeneration !== recordingCatalogPagination.generation
-    ) return null
+    if (token !== recordingCatalogGeneration) return null
     recordingCatalogState.data = replaceFirstPage(
       recordingCatalogPagination,
       page.items,
@@ -651,12 +659,15 @@ export async function refreshRecordingEntries(
     )
     recordingCatalogState.status = 'ready'
     recordingCatalogState.error = ''
-    return recordingCatalogState.data
+    if (verifyDetail) await verifyDetail(page.meta.has_more, () => token === recordingCatalogGeneration)
+    return token === recordingCatalogGeneration ? recordingCatalogState.data : null
   } catch (error) {
-    if (
-      token !== recordingCatalogGeneration ||
-      pageGeneration !== recordingCatalogPagination.generation
-    ) return null
+    if (token !== recordingCatalogGeneration) return null
+    if (accessLost(error)) {
+      rejectCatalog(error)
+      return null
+    }
+    if (recordingCatalogState.status !== 'ready') recordingCatalogState.status = 'error'
     recordingCatalogState.error = failureMessage(
       error,
       translate('runtime.callRecordingsLoadFailed')
@@ -680,86 +691,25 @@ export async function refreshRecordingWorkspace(includeActive = true): Promise<v
   await Promise.all(requests)
 }
 
-export async function deleteRecording(
-  callID: string,
-  recordingID: string
-): Promise<void> {
-  const recording = recordingCatalogState.data.find(item => item.id === recordingID)
-  await deleteRecordings(
-    recording
-      ? [recording]
-      : [{ call_id: callID, id: recordingID }]
-  )
-}
-
-export async function deleteRecordings(
-  recordings: Array<{ call_id: string; id: string }>
-): Promise<void> {
-  const unique = Array.from(
-    new Map(
-      recordings.map(recording => [
-        `${recording.call_id}\u0000${recording.id}`,
-        recording
-      ])
-    ).values()
-  )
-  if (unique.length === 0) return
-  await gateway.updateRecordings('delete', unique)
-  const deleted = new Set(unique.map(recording => recording.id))
-  recordingCatalogState.data = recordingCatalogState.data.filter(
-    recording => !deleted.has(recording.id)
-  )
-  if (recordingListState.callID) {
-    recordingListState.data = recordingListState.data.filter(
-      recording => !deleted.has(recording.id)
-    )
-  }
-}
-
-export async function setRecordingsFavorite(
-  recordings: Array<{ call_id: string; id: string }>,
-  favorite: boolean
-): Promise<void> {
-  const unique = Array.from(
-    new Map(
-      recordings.map(recording => [
-        `${recording.call_id}\u0000${recording.id}`,
-        recording
-      ])
-    ).values()
-  )
-  if (unique.length === 0) return
-  await gateway.updateRecordings(
-    favorite ? 'favorite' : 'unfavorite',
-    unique
-  )
-  const selectedCallIDs = new Set(unique.map(recording => recording.call_id))
-  for (const recording of recordingCatalogState.data) {
-    if (selectedCallIDs.has(recording.call_id)) recording.favorite = favorite
-  }
+export function invalidateDeletedRecordingReads(): void {
+  if (recordingCatalogState.status === 'ready') invalidateCatalogReads()
+  if (recordingListState.status === 'ready') recordingListGeneration += 1
 }
 
 export function forgetCallRecordings(callID: string): void {
+  if (recordingCatalogState.status === 'ready') invalidateCatalogReads()
+  if (recordingCatalogState.detail?.call_id === callID) recordingCatalogState.detail = null
   recordingCatalogState.data = recordingCatalogState.data.filter(
     recording => recording.call_id !== callID
   )
-  if (recordingListState.callID === callID) {
-    recordingListState.callID = ''
-    recordingListState.status = 'idle'
-    recordingListState.data = []
-    recordingListState.error = ''
-  }
+  if (recordingListState.callID === callID) clearRecordingList()
 }
 
 export function resetRecordingState(): void {
   settingsGeneration += 1
   dialerResetGeneration += 1
-  callSyncGeneration += 1
-  recordingListGeneration += 1
-  recordingCatalogGeneration += 1
+  clearActiveRecording()
   settingsRequest = undefined
-  activeSnapshotCallID = ''
-  activeSnapshotEligible = false
   preferredCallID = ''
   preferredCallEnabled = false
 
@@ -773,26 +723,6 @@ export function resetRecordingState(): void {
   dialerRecordingState.overridden = false
   dialerRecordingState.error = ''
 
-  callRecordingState.callID = ''
-  callRecordingState.status = 'idle'
-  callRecordingState.enabled = false
-  callRecordingState.recordingStatus = 'off'
-  callRecordingState.activeSegmentID = ''
-  callRecordingState.busy = false
-  callRecordingState.error = ''
-  callRecordingState.segmentsStatus = 'idle'
-  callRecordingState.segments = []
-  callRecordingState.segmentsError = ''
-  activeSnapshotDirty = false
-
-  recordingListState.callID = ''
-  recordingListState.status = 'idle'
-  recordingListState.data = []
-  recordingListState.error = ''
-
-  recordingCatalogState.query = ''
-  recordingCatalogState.status = 'idle'
-  recordingCatalogState.data = []
-  recordingCatalogState.error = ''
-  resetPagination(recordingCatalogPagination)
+  clearRecordingList()
+  clearRecordingCatalog()
 }

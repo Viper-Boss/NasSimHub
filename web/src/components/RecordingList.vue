@@ -5,8 +5,8 @@ import { Download, LoaderCircle, RefreshCw, Trash2 } from '@lucide/vue'
 import LoadingSkeletonBoundary from './skeletons/LoadingSkeletonBoundary.vue'
 import RecordingPlayer from './RecordingPlayer.vue'
 import SectionSkeleton from './skeletons/SectionSkeleton.vue'
+import { deleteRecording } from '../state/recordingDetail'
 import {
-  deleteRecording,
   loadCallRecordings,
   recordingListState
 } from '../state/recording'
