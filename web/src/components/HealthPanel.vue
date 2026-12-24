@@ -5,6 +5,7 @@ import {ShieldCheck,Download,RefreshCw,Stethoscope} from '@lucide/vue'
 import {fixtureMode,writeJSON} from '../api/client'
 import {hubBase} from '../api/hubExtras'
 import {hubStatus,type Sample} from '../api/hubOps'
+import FleetVitals from './FleetVitals.vue'
 import './hubPanels.css'
 type Line={number:number;state:string;registered:boolean|null;signal:number|null;sim:boolean|null;voice:boolean;sms:boolean;media:boolean;lte:boolean|null;hint:string}
 type Result={wear?:'unknown'|'normal'|'warn'|'critical';lines:Line[];sample:Sample;wifi:boolean|null;calls:number|null;pending:number;deep:boolean;lastBackup?:number}
@@ -51,6 +52,7 @@ onMounted(()=>run())
    <div class="hub-stat"><small>{{hubWord('lastBackup')}}</small><strong>{{data.lastBackup?new Date(data.lastBackup).toLocaleDateString():'—'}}</strong></div>
   </div>
  </div>
+ <FleetVitals />
  <template v-if="data">
   <div class="hub-card">
    <div class="hub-row hub-between"><h3>{{hubWord('k97')}}</h3><small>{{new Date(data.sample.at).toLocaleString('zh-CN')}}</small></div>

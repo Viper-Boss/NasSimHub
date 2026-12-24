@@ -14,6 +14,8 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
+	OnlineSeconds  *uint64 `json:"online_seconds,omitempty"`
+	onlineFrom     time.Time
 	SIMState       string        `json:"sim_state,omitempty"`
 	History        []HealthPoint `json:"history"`
 	SMSReadFailed  bool          `json:"sms_read_failed"`
@@ -30,6 +32,17 @@ type Diagnostics struct {
 	lastErrors     uint64
 	restartUntil   time.Time
 	storageUntil   time.Time
+}
+
+// OnlineSeconds covers only the current observed transport session. A
+// restart, SIM replacement, failed poll or gap breaks continuity.
+func (d *Diagnostics) trackConnection(connected bool, previous, now time.Time, uptime uint64) {
+	restarted := len(d.History) > 0 && uptime > 0 && d.History[len(d.History)-1].Uptime > uptime
+	if !connected || restarted || d.onlineFrom.IsZero() || now.Before(previous) || now.Sub(previous) > time.Minute {
+		d.onlineFrom = now
+	}
+	seconds := uint64(now.Sub(d.onlineFrom) / time.Second)
+	d.OnlineSeconds = &seconds
 }
 
 func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
@@ -96,6 +109,7 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 	d.Alerts = append([]string{}, d.Alerts...)
 	d.Voice = "unknown"
 	if !p.online {
+		d.OnlineSeconds = nil
 		d.Alerts = []string{"offline"}
 		d.SIMState = ""
 		d.PCM = 0

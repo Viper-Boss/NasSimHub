@@ -1,0 +1,48 @@
+import { issues } from './fleetHealth'
+import type { Vitals } from '../state/moduleContacts'
+
+const zh = {
+  title: 'SIM 节点健康趋势', active: '已连接', offline: '已离线', wait: '正在读取设备数据…',
+  online: '连续在线', temperature: '温度', signal: '蜂窝信号', memory: '内存占用', free: '应用可用空间',
+  danger: '需留意', quiet: '暂无设备告警', noSamples: '暂无样本', hint: '逐卡显示 NAS 最近收到的 120 个样本，通常每 15 秒一次。空白处无有效读数，信号强度不代表网络延迟。',
+  ims: '最近 24 小时同一卡的 IMS 检测结果', unknown: '未核验', unregistered: '未注册',
+  hours: '小时', days: '天', minutes: '分', seconds: '秒', retry: '重试', swapped: '线路信息更新中',
+  failed: '暂时无法读取节点状态', sample: '最新样本', range: '最低 / 最高', refresh: '刷新',
+  other: '其他告警', node: '节点', select: '选择线路', awaiting: '等待读数', weak: '当前蜂窝信号较弱',
+  sampled: '采样', missing: '最近未上报', stale: '仅显示历史样本'
+}
+
+const en: typeof zh = {
+  title: 'SIM node health trends', active: 'Connected', offline: 'Offline', wait: 'Loading devices…',
+  online: 'Online for', temperature: 'Temperature', signal: 'Cellular signal', memory: 'Memory used', free: 'Free app space',
+  danger: 'Check', quiet: 'No device alerts', noSamples: 'No samples', hint: 'Up to 120 recent samples per SIM, usually every 15 seconds. Gaps mean no valid reading. Signal strength is not network latency.',
+  ims: 'IMS check on this SIM in the last 24 hours', unknown: 'Not verified', unregistered: 'Not registered',
+  hours: 'h', days: 'd', minutes: 'm', seconds: 's', retry: 'Retry', swapped: 'Updating SIM information',
+  failed: 'Node status unavailable', sample: 'Last sample', range: 'Min / Max', refresh: 'Refresh',
+  other: 'Other alert', node: 'Node', select: 'Select a line', awaiting: 'Awaiting data', weak: 'Weak cellular signal',
+  sampled: 'Samples', missing: 'No recent reading', stale: 'Historical samples only'
+}
+
+export const vitalsWords = (locale: string) => locale.startsWith('zh') ? zh : en
+
+export function elapsed(value: number | null, locale: string) {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—'
+  const t = vitalsWords(locale)
+  if (value < 60) return Math.floor(value) + t.seconds
+  if (value < 3600) return Math.floor(value / 60) + t.minutes
+  if (value < 86400) return Math.floor(value / 3600) + t.hours + ' ' + Math.floor(value % 3600 / 60) + t.minutes
+  return Math.floor(value / 86400) + t.days + ' ' + Math.floor(value % 86400 / 3600) + t.hours
+}
+
+export function imsText(value: Vitals['ims'], locale: string) {
+  if (value === 'volte') return 'VoLTE'
+  if (value === 'vowifi') return 'VoWiFi'
+  return vitalsWords(locale)[value]
+}
+
+export function warnings(v: Vitals, locale: string) {
+  const t = vitalsWords(locale)
+  const result = v.alerts.map(k => Object.hasOwn(issues,k) ? issues[k]![locale.startsWith('zh') ? 0 : 1] : t.other)
+  if (v.active && v.signal != null && v.signal < 20) result.push(t.weak)
+  return [...new Set(result)].join(' · ')
+}

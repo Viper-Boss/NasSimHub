@@ -535,8 +535,10 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	p.resources = status.Resources
 	line.NodeVoice = p.profile.VoiceCheck.forLine(p.epoch, time.Now())
 	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
+	now := time.Now()
+	p.diagnostics.trackConnection(p.online, p.last, now, p.resources.Uptime)
 	p.online = true
-	p.last = time.Now()
+	p.last = now
 	p.diagnostics.record(p, status, p.last)
 	return nil
 }

@@ -67,6 +67,7 @@ import {
 } from '../state/dashboardDevices'
 import { acquireNodeFleet, nodeFleetState, releaseNodeFleet } from '../state/nodeFleet'
 import { fixtureMode, writeJSON } from '../api/client'
+import { elapsed, imsText, vitalsWords, warnings as nodeWarnings } from '../i18n/fleetVitals'
 import { moduleRows, readModuleRoutes } from '../state/moduleContacts'
 import { sessionState } from '../state/session'
 import {
@@ -764,8 +765,18 @@ function retryActivities(): void {
 }
 
 const moduleRoutes = ref(readModuleRoutes(null))
+const vitalsText = computed(() => vitalsWords(locale.value))
 const moduleCards = computed(() =>
-  moduleRows(presentModules.value, devicesResource.data, moduleRoutes.value, isAdmin.value)
+  moduleRows(presentModules.value, devicesResource.data, moduleRoutes.value, isAdmin.value).map(row => {
+    const { changed, line, number, vitals } = row
+    return {
+      ...row,
+      label: changed ? vitalsText.value.swapped : lineDisplayLabel({ ...line, phone_number: number }),
+      strength: changed ? null : vitals ? vitals.signal : line.signal_quality,
+      registered: !changed && (vitals?.registered ?? isRegisteredNetwork(line)),
+      alert: vitals ? nodeWarnings(vitals, locale.value) : ''
+    }
+  })
 )
 const routeScope = computed(() => {
   if (!showLanding.value || !isAdmin.value || fixtureMode) return ''
@@ -908,20 +919,22 @@ onBeforeUnmount(() => {
             <RouterLink to="/devices">{{ t('dashboard.manageDevices') }}<ChevronRight :size="16" /></RouterLink>
           </header>
           <div v-if="presentModules.length" class="home-lines">
-            <RouterLink v-for="{ line, number, ip, usb } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
-              <span class="sim-symbol" :class="{ registered: isRegisteredNetwork(line) }"><Smartphone :size="21" /></span>
+            <RouterLink v-for="{ line, number, ip, usb, label, registered, strength, vitals, alert } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
+              <span class="sim-symbol" :class="{ registered }"><Smartphone :size="21" /></span>
               <span class="home-line__identity">
-                <strong :title="lineDisplayLabel(line)">
-                  {{ lineDisplayLabel(line) }}
-                </strong>
+                <strong :title="label">{{ label }}</strong>
                 <small class="home-line__contact">
                   <span v-if="!number">{{ t('calls.unknownNumber') }}</span>
                   <span v-if="isAdmin && (ip || line.iccid.startsWith('rsh:'))"><b>{{ usb ? 'USB' : 'IP' }}</b><bdi dir="ltr">{{ ip || '—' }}</bdi></span>
+                  <span v-if="vitals?.active" :title="vitalsText.ims"><b>IMS</b>{{ imsText(vitals.ims, locale) }}</span>
+                  <span v-if="vitals?.temperature != null" :title="vitalsText.temperature">{{ vitals.temperature.toFixed(1) }} °C</span>
+                  <span v-if="vitals?.online != null">{{ vitalsText.online }} {{ elapsed(vitals.online, locale) }}</span>
                 </small>
+                <small v-if="alert" class="node-warning">{{ alert }}</small>
               </span>
               <span class="signal">
-                <b v-if="isRegisteredNetwork(line)">{{ accessTechnologyLabel(line.serving_radio?.access_technology) }}</b>
-                <small v-if="line.signal_quality != null">{{ line.signal_quality }}%</small>
+                <b v-if="registered">{{ accessTechnologyLabel(line.serving_radio?.access_technology) }}</b>
+                <small v-if="strength != null">{{ strength }}%</small>
                 <small v-else>{{ t('signal.unknown') }}</small>
               </span>
             </RouterLink>
@@ -1577,7 +1590,8 @@ onBeforeUnmount(() => {
 .home-panel :is(small,time) {margin-top:4px;color:var(--muted);font-size:12px}
 .home-message time {align-self:start}
 .new-dot {display:inline-block;background:var(--danger);border-radius:50%;width:7px;height:7px;vertical-align:2px;margin-right:7px}
-.home-lines {max-height:320px;overflow:auto}
+.home-lines {max-height:416px;overflow:auto}
+.home-line__identity .node-warning {color:var(--warning);white-space:normal;overflow-wrap:anywhere}
 .home-line__identity {min-width:0}
 .home-line__identity strong,.home-line__identity .home-line__contact {white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .home-line__identity .home-line__contact {display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted-strong)}
