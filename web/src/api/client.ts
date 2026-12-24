@@ -1209,7 +1209,7 @@ export async function fetchStickRelease(id: string, signal: AbortSignal): Promis
 }
 
 export function submitStickPackage(body: FormData) {
-  return request('/api/v1/nodes/rustsimhub-transport', {method:'POST', body}, 200, 30000)
+  return request('/api/v1/nodes/rustsimhub-transport', {method:'POST', body}, 200, 100000)
 }
 
 export function writeJSON(

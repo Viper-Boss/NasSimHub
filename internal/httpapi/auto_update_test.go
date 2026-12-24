@@ -66,7 +66,7 @@ func TestCachedPackageFindsTheBoardOnceAndNeverRepeatsASubmission(t *testing.T) 
 			}
 			calls = append(calls, board+manifest)
 			if reply == nil && board != "ufi001c" {
-				return rustsimlan.UpdateReceipt{}, rustsimlan.ErrProtocol
+				return rustsimlan.UpdateReceipt{}, rustsimlan.ErrWrongPackage
 			}
 			return rustsimlan.UpdateReceipt{Epoch: 9}, reply
 		}

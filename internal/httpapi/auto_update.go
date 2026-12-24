@@ -105,6 +105,9 @@ func (api *API) startAutoUpdate(ctx context.Context) {
 	}
 	api.updates.Store(manager)
 	go manager.Run(ctx)
+	if api.rustTransport != nil {
+		go api.runPilot(ctx, manager)
+	}
 }
 
 func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +178,7 @@ func installCached(ctx context.Context, manager *autoupdate.Manager, in cachedUp
 			continue
 		}
 		var receipt rustsimlan.UpdateReceipt
-		attempt, cancel := context.WithTimeout(ctx, 24*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, 65*time.Second)
 		receipt, err = send(attempt, data, in.Manifest)
 		cancel()
 		if err == nil {
@@ -184,7 +187,7 @@ func installCached(ctx context.Context, manager *autoupdate.Manager, in cachedUp
 		}
 		// Only a refused package justifies trying the other board. A failed
 		// login or an uncertain submission must never be repeated.
-		if in.Manifest != "" || !errors.Is(err, rustsimlan.ErrProtocol) {
+		if in.Manifest != "" || !errors.Is(err, rustsimlan.ErrWrongPackage) {
 			break
 		}
 	}
@@ -197,7 +200,7 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	manager := api.updates.Load()
-	if manager == nil || in.ID == "" || in.Username == "" || in.Password == "" {
+	if manager == nil || in.ID == "" {
 		writeError(w, 400, "rsh_package", "Invalid application or target", "")
 		return
 	}
@@ -206,6 +209,7 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	defer api.updateBusy.Unlock()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(145 * time.Second))
 	receipt, err := installCached(r.Context(), manager, in, func(ctx context.Context, data []byte, manifest string) (rustsimlan.UpdateReceipt, error) {
 		return api.rustTransport.SignedUpdate(ctx, in.ID, in.Username, in.Password, data, manifest, in.Target)
 	})
@@ -214,7 +218,7 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	if err != nil {
-		writeError(w, 409, "rsh_update_failed", "Update not confirmed", "")
+		writeUpdateError(w, r.Context(), err)
 		return
 	}
 	writeJSON(w, 200, receipt)

@@ -126,8 +126,8 @@ func (c *client) command(ctx context.Context, command map[string]any, result any
 	if err != nil {
 		return ErrInvalid
 	}
-	req.URL.Scheme, req.URL.Host, req.Host = "https", c.authority, c.authority
-	req.Header.Set("Origin", c.target.Origin)
+	req.URL.Scheme, req.URL.Host, req.Host = "https", strings.TrimPrefix(c.target.Origin, "https://"), c.authority
+	req.Header.Set("Origin", "https://"+c.authority)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-RustSimHub-Request", "2")
 	// A device may only answer this command, never redirect it.
@@ -175,9 +175,9 @@ func octets(value []byte) []int {
 }
 
 func (c *client) prove(ctx context.Context, private ed25519.PrivateKey, purpose string, ask map[string]any, answer string, result any) error {
-	return c.provePrincipal(ctx, private, purpose, ask, answer, result, false)
+	return c.provePrincipal(ctx, private, purpose, ask, answer, result, 1)
 }
-func (c *client) provePrincipal(ctx context.Context, private ed25519.PrivateKey, purpose string, ask map[string]any, answer string, result any, owner bool) error {
+func (c *client) provePrincipal(ctx context.Context, private ed25519.PrivateKey, purpose string, ask map[string]any, answer string, result any, scope int) error {
 	if len(private) != ed25519.PrivateKeySize {
 		return ErrInvalid
 	}
@@ -212,8 +212,8 @@ func (c *client) provePrincipal(ctx context.Context, private ed25519.PrivateKey,
 	if json.Unmarshal(challenge.Transcript, &transcript) != nil ||
 		transcript.Domain != "RustSimHub.Auth.v1" || transcript.Purpose != purpose ||
 		!validHex(transcript.Instance, 32) || transcript.ChallengeID != challenge.ID ||
-		(!owner && (transcript.Kind != "nas" || transcript.Scopes != 1)) ||
-		(owner && (transcript.Kind != "owner" || purpose != "login" || transcript.Scopes <= 0)) || transcript.Generation == nil ||
+		(scope != 0 && (transcript.Kind != "nas" || transcript.Scopes != scope)) ||
+		(scope == 0 && (transcript.Kind != "owner" || purpose != "login" || transcript.Scopes <= 0)) || transcript.Generation == nil ||
 		purpose == "login" && *transcript.Generation == 0 ||
 		!bytes.Equal(transcript.Device, device) || !bytes.Equal(transcript.Client, public) {
 		return ErrTrust

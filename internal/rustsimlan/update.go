@@ -10,10 +10,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 )
+
+// Never return arbitrary response text or device identifiers to the UI.
+type UpdateError string
+
+func (e UpdateError) Error() string { return string(e) }
+
+var ErrWrongPackage = errors.New("signed package rejected by device")
 
 const MaxUpdateBytes = 24*1024*1024 + 8192 + 76
 
@@ -22,6 +32,7 @@ type UpdateReceipt struct {
 	Manifest string `json:"manifest_sha256"`
 	Request  string `json:"request_id,omitempty"`
 	State    string `json:"state"`
+	Phase    string `json:"phase,omitempty"`
 	Verified bool   `json:"verified"`
 }
 
@@ -39,12 +50,115 @@ func OwnerKey(device []byte, username, password string) (ed25519.PrivateKey, err
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// Use the device's fixed local name only for HTTP Host and Origin.
+// The dial address always remains the pinned private IP, never a DNS lookup.
+var deviceName = regexp.MustCompile(`^rustsimhub-[a-z0-9-]{1,48}\.local$`)
+
+func (c *client) updateAuthority(names []string) {
+	for _, name := range names {
+		if deviceName.MatchString(name) {
+			c.authority = name + ":8443"
+			return
+		}
+	}
+}
+
 // Only the two signed-application operations on the enrolled device are allowed.
 // A preview never grants permission to install. Each submission needs fresh
-// owner authentication and is bound to the manifest approved by the user.
-func SignedUpdate(ctx context.Context, target Target, username, password string, pkg []byte, manifest string) (UpdateReceipt, error) {
+// authentication and is bound to the manifest approved by the user.
+func SignedUpdate(ctx context.Context, target Target, username, password string, pkg []byte, manifest string, names ...string) (UpdateReceipt, error) {
+	return Update(ctx, target, username, password, nil, pkg, manifest, names)
+}
+
+const updateScope = 1 << 8
+
+func (c *client) updateLogin(ctx context.Context, key ed25519.PrivateKey, scope int) (string, error) {
+	var login struct{ Token string }
+	if e := c.provePrincipal(ctx, key, "login", map[string]any{"op": "challenge"}, "authenticate", &login, scope); e != nil || !validHex(login.Token, 32) {
+		return "", ErrDenied
+	}
+	return login.Token, nil
+}
+
+type uploadStatus struct {
+	Available  bool
+	Submit     bool `json:"can_submit"`
+	Delegation bool `json:"nas_update"`
+	Receipt    UpdateReceipt
+}
+
+func (c *client) uploadStatus(ctx context.Context, token string) (uploadStatus, error) {
+	var s uploadStatus
+	if c.command(ctx, map[string]any{"op": "update_upload_status", "token": token}, &s) != nil || !s.Available || !s.Submit {
+		return s, ErrDenied
+	}
+	return s, nil
+}
+
+// GrantUpdate enrolls exactly the key derived for this pairing. No password or
+// owner key survives the operation. Existing grants can be checked without it.
+func GrantUpdate(ctx context.Context, target Target, user, pass string, key ed25519.PrivateKey, names []string, revoke bool) error {
+	if !validHex(target.Certificate, 32) || len(key) != 64 {
+		return ErrInvalid
+	}
+	c, close, e := newClient(target)
+	if e != nil {
+		return e
+	}
+	defer close()
+	c.updateAuthority(names)
+	c.transport.ExpectContinueTimeout = 2 * time.Second
+	device, _ := hex.DecodeString(target.DeviceKey)
+	owner, e := OwnerKey(device, user, pass)
+	if e != nil {
+		return e
+	}
+	defer clear(owner)
+	token, e := c.updateLogin(ctx, owner, 0)
+	if e != nil {
+		return e
+	}
+	pub := key.Public().(ed25519.PublicKey)
+	var ok struct{ OK bool }
+	if revoke {
+		if c.command(ctx, map[string]any{"op": "revoke", "token": token, "public_key": octets(pub)}, &ok) != nil || !ok.OK {
+			return ErrDenied
+		}
+		return nil
+	}
+	status, e := c.uploadStatus(ctx, token)
+	if e != nil || !status.Delegation {
+		return ErrDenied
+	}
+	if _, e = c.updateLogin(ctx, key, updateScope); e == nil {
+		return nil
+	}
+	if c.command(ctx, map[string]any{"op": "open_pairing", "token": token}, &ok) != nil || !ok.OK {
+		return ErrDenied
+	}
+	scopes := []string{"update.manage"}
+	var proof struct {
+		ID string `json:"pairing_id"`
+	}
+	if e = c.provePrincipal(ctx, key, "pair", map[string]any{"op": "pair_challenge", "kind": "nas", "scopes": scopes}, "pair_proof", &proof, updateScope); e != nil || !validHex(proof.ID, 32) {
+		return ErrDenied
+	}
+	var grant struct {
+		Kind   string
+		Scopes int
+		Active bool
+		Public []byte `json:"public_key"`
+	}
+	if e = c.command(ctx, map[string]any{"op": "approve", "token": token, "pairing_id": proof.ID, "public_key": octets(pub), "kind": "nas", "scopes": scopes}, &grant); e != nil || grant.Kind != "nas" || !grant.Active || grant.Scopes != updateScope || !bytes.Equal(grant.Public, pub) {
+		return ErrDenied
+	}
+	return nil
+}
+
+func Update(ctx context.Context, target Target, username, password string, key ed25519.PrivateKey, pkg []byte, manifest string, names []string) (UpdateReceipt, error) {
 	var empty UpdateReceipt
-	if !validHex(target.Certificate, 32) || len(pkg) < 76 || len(pkg) > MaxUpdateBytes || string(pkg[:8]) != "RSHAPP01" || manifest != "" && !validHex(manifest, 32) {
+	poll := pkg == nil && manifest == "" && len(key) == 64
+	if !validHex(target.Certificate, 32) || !poll && (len(pkg) < 76 || len(pkg) > MaxUpdateBytes || string(pkg[:8]) != "RSHAPP01" || manifest != "" && !validHex(manifest, 32)) {
 		return empty, ErrInvalid
 	}
 	c, close, e := newClient(target)
@@ -52,22 +166,28 @@ func SignedUpdate(ctx context.Context, target Target, username, password string,
 		return empty, e
 	}
 	defer close()
+	c.updateAuthority(names)
+	c.transport.ExpectContinueTimeout = 2 * time.Second
 	device, _ := hex.DecodeString(c.target.DeviceKey)
-	key, e := OwnerKey(device, username, password)
+	scope := updateScope
+	if key == nil {
+		key, e = OwnerKey(device, username, password)
+		if e != nil {
+			return empty, e
+		}
+		defer clear(key)
+		scope = 0
+	}
+	token, e := c.updateLogin(ctx, key, scope)
 	if e != nil {
-		return empty, e
+		return empty, UpdateError("login")
 	}
-	defer clear(key)
-	var login struct{ Token string }
-	if e = c.provePrincipal(ctx, key, "login", map[string]any{"op": "challenge"}, "authenticate", &login, true); e != nil || !validHex(login.Token, 32) {
-		return empty, ErrDenied
+	status, e := c.uploadStatus(ctx, token)
+	if e != nil {
+		return empty, UpdateError("status")
 	}
-	var status struct {
-		Available bool
-		Submit    bool `json:"can_submit"`
-	}
-	if c.command(ctx, map[string]any{"op": "update_upload_status", "token": login.Token}, &status) != nil || !status.Available || !status.Submit {
-		return empty, ErrDenied
+	if poll {
+		return status.Receipt, nil
 	}
 	action := "preview"
 	id := ""
@@ -86,21 +206,39 @@ func SignedUpdate(ctx context.Context, target Target, username, password string,
 	if e != nil {
 		return empty, ErrInvalid
 	}
-	req.Header.Set("Origin", c.target.Origin)
+	req.Host = c.authority
+	req.Header.Set("Origin", "https://"+c.authority)
 	req.Header.Set("X-RustSimHub-Request", "2")
-	req.Header.Set("Authorization", "Bearer "+login.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if id != "" {
 		req.Header.Set("X-RustSimHub-Update-Request", id)
 		req.Header.Set("X-RustSimHub-Update-Manifest", manifest)
 	}
+	req.Header.Set("Expect", "100-continue")
+
 	resp, e := c.transport.RoundTrip(req)
 	if e != nil {
-		return empty, e
+		return empty, UpdateError("transfer")
 	}
 	defer resp.Body.Close()
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 16385))
 	var reply UpdateReceipt
+	if resp.StatusCode == 422 && id == "" {
+		return empty, ErrWrongPackage
+	}
+	switch resp.StatusCode {
+	case 403, 401:
+		return empty, UpdateError("denied")
+	case 409:
+		return empty, UpdateError("pending")
+	case 429, 503:
+		return empty, UpdateError("busy")
+	case 507:
+		return empty, UpdateError("space")
+	case 422:
+		return empty, ErrWrongPackage
+	}
 	if e != nil || len(b) > 16384 || json.Unmarshal(b, &reply) != nil || reply.Epoch == 0 || !validHex(reply.Manifest, 32) {
 		return empty, ErrProtocol
 	}

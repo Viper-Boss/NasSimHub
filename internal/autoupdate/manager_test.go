@@ -499,3 +499,26 @@ func TestPublishedPackagesVerifyWithTheEmbeddedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStableStickDoesNotTrustBetaOrForgedBytes(t *testing.T) {
+	f := setup(t)
+	data := stickBundle(testKey(2), "ufi003-v02", 9, []byte("app"))
+	a := asset{"rustsimhub-ufi003-v02-9.rshapp", data}
+	f.github.publish(stickProduct, "app9", true, a)
+	f.github.publish(stickProduct, "app-9-rc.1", false, a)
+	check := func() ([]byte, uint64, string, error) { return f.manager.StableStick(t.Context(), "ufi003-v02", 8) }
+	if pkg, _, _, e := check(); e != nil || pkg != nil {
+		t.Fatal("accepted preview", e)
+	}
+	f.github.publish(stickProduct, "app-9", false, a)
+	if pkg, epoch, hash, e := check(); e != nil || epoch != 9 || len(hash) != 64 || !bytes.Equal(pkg, data) {
+		t.Fatal("valid release refused", e)
+	}
+	if pkg, _, _, _ := f.manager.StableStick(t.Context(), "ufi003-v02", 9); pkg != nil {
+		t.Fatal("reinstall")
+	}
+	f.github.publish(stickProduct, "app-10", false, asset{"rustsimhub-ufi003-v02-10.rshapp", stickBundle(testKey(6), "ufi003-v02", 10, []byte("forged"))})
+	if pkg, _, _, e := check(); !errors.Is(e, ErrPilotSignature) || pkg != nil {
+		t.Fatal("wrong signing key accepted")
+	}
+}
