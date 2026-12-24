@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { migrationWords } from '../i18n/migrationWords'
 import { hubWord } from '../i18n/hubTools'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -13,6 +14,7 @@ import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
 defineProps<{tab:string}>()
 const {locale}=useI18n()
+const copyText = computed(() => migrationWords(locale.value))
 const confirmStep=(title:string)=>requestConfirmation({title})
 const t=computed(()=>opsText(locale.value))
 const form=ref(defaults())
@@ -201,6 +203,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <p v-for="w in drillResult.warnings" :key="w" class="warn">{{w}}</p>
             <small v-for="item in drillResult.reauthorization_required" :key="item">{{t.migrationNote}}: {{item}}</small>
           </div>
+          <details class="migration-tip">
+            <summary class="ui-disclosure-summary">{{copyText.title}}</summary>
+            <p>{{copyText.hint}}</p>
+            <code>modemdeck migration -h</code>
+            <p>docs/operations/nas-migration.md</p>
+          </details>
           <p v-if="status?.backupSummary?.reauthorization_required?.length" class="warn">{{t.reauthHint}}: {{status.backupSummary.reauthorization_required.join(' / ')}}</p>
         </section>
       </div>

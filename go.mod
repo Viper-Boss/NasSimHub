@@ -3,6 +3,7 @@ module github.com/human-agent65535/modemdeck
 go 1.26.5
 
 require (
+	filippo.io/age v1.4.0
 	github.com/google/uuid v1.6.0
 	github.com/human-agent65535/nassimhub-node/core v0.0.0
 	github.com/human-agent65535/nassimhub-node/proto v0.0.0
@@ -22,6 +23,7 @@ require (
 )
 
 require (
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/golang/protobuf v1.5.2 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect

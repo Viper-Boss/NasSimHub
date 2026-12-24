@@ -117,6 +117,30 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List(), "pilot": stickPilot{State: "off"}})
 	case "discover":
 		writeJSON(w, 200, map[string]any{"routes": rustsimbt.DiscoverNetwork(ctx)})
+	case "standby_check", "standby_claim":
+		if !secureManagementRequest(r) || in.Paths.WiFi == nil || in.Paths.USB != nil || in.Paths.Bluetooth != "" || in.ImportBluetooth || in.AllowUpdate || in.Password != "" {
+			writeError(w, 400, "rsh_invalid", "Secure single-device standby request required", "")
+			return
+		}
+		if in.Action == "standby_check" {
+			if api.rustTransport.CheckStandby(ctx, *in.Paths.WiFi) != nil {
+				writeError(w, 409, "rsh_standby_check", "Check network, device identity and existing bindings", "")
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"verified": true})
+			return
+		}
+		if in.Policy == nil || !api.updateBusy.TryLock() {
+			writeError(w, 409, "rsh_busy", "Missing policy or update busy", "")
+			return
+		}
+		defer api.updateBusy.Unlock()
+		d, e := api.rustTransport.ClaimStandby(ctx, *in.Paths.WiFi, in.Code, *in.Policy)
+		if e != nil {
+			writeError(w, 409, "rsh_standby_unknown", "Refresh both devices before trying again", "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
 	case "owner_pair", "policy":
 		var d rustsimbt.DeviceView
 		var e error

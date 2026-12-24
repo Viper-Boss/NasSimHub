@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the NasSimHub isolated restore drill weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
