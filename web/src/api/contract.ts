@@ -1374,19 +1374,21 @@ export function createDTMFPayload(
 
 export function createCallMediaPayload(
   ownerToken: string,
-  offerSDP: string
-): { owner_token: string; offer_sdp: string } {
+  offerSDP: string,
+  ticket?: string
+): { owner_token: string; offer_sdp: string; handoff_ticket?: string } {
   const normalizedOwnerToken = ownerToken.trim()
   if (!normalizedOwnerToken) throw new Error('owner_token 不能为空')
   if (!offerSDP.trim()) throw new Error('offer_sdp 不能为空')
   return {
     owner_token: normalizedOwnerToken,
-    offer_sdp: offerSDP
+    offer_sdp: offerSDP,
+    ...createCallMediaICEPayload(ticket)
   }
 }
 
-export function createCallMediaICEPayload(): Record<string, never> {
-  return {}
+export function createCallMediaICEPayload(ticket?: string): { handoff_ticket?: string } {
+  return ticket ? { handoff_ticket: ticket } : {}
 }
 
 export function createCallMediaReleasePayload(
@@ -2108,6 +2110,7 @@ export function parseCallSession(value: unknown): CallSession {
     ...(displayName ? { display_name: displayName } : {}),
     phase,
     control_state: controlState,
+    ...(source.handoff_available === true ? { handoff_available: true } : {}),
     media_available: requiredBoolean(source, 'call', 'media_available'),
     created_at: requiredTimestamp(source, 'call', 'created_at'),
     ...(activeAt ? { active_at: activeAt } : {}),

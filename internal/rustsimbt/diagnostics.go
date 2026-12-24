@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package rustsimbt
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Per SIM generation, in memory only. Never include contact or message data.
 type HealthPoint struct {
@@ -9,6 +12,7 @@ type HealthPoint struct {
 	Temperature *float64  `json:"temperature"`
 	CPU         *float64  `json:"cpu"`
 	Signal      *int      `json:"signal"`
+	RSRP        *int      `json:"rsrp"`
 	Memory      *int      `json:"memory"`
 	Free        *uint64   `json:"free"`
 	Uptime      uint64    `json:"uptime"`
@@ -25,6 +29,7 @@ type Diagnostics struct {
 	Voice          string        `json:"voice"`
 	PCM            int           `json:"pcm"`
 	Signal         *int          `json:"signal"`
+	RSRP           *int          `json:"rsrp"`
 	Switches       int           `json:"switches"`
 	Restarts       int           `json:"restarts"`
 	Alerts         []string      `json:"alerts"`
@@ -62,6 +67,11 @@ func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
 	if v := s.SignalPercent; v != nil && *v >= 0 && *v <= 100 && s.CellularState == "registered" {
 		d.Signal = v
 	}
+	d.RSRP = nil
+	if v := s.SignalRSRP; v != nil && *v >= -160 && *v <= -40 &&
+		s.CellularState == "registered" && slices.Contains(s.AccessTechnologies, "lte") {
+		d.RSRP = v
+	}
 	d.PCM = 0
 	if s.CallsSupported && (s.PCMRate == 8000 || s.PCMRate == 16000) {
 		d.PCM = s.PCMRate
@@ -98,7 +108,10 @@ func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
 		pct := int(100 * float64(r.Memory-*r.Available) / float64(r.Memory))
 		memory = &pct
 	}
-	d.History = append(d.History, HealthPoint{now, r.Temperature, r.CPU, d.Signal, memory, r.AppFree, r.Uptime})
+	d.History = append(d.History, HealthPoint{
+		At: now, Temperature: r.Temperature, CPU: r.CPU, Signal: d.Signal,
+		RSRP: d.RSRP, Memory: memory, Free: r.AppFree, Uptime: r.Uptime,
+	})
 	if len(d.History) > 120 {
 		d.History = d.History[1:]
 	}
@@ -114,6 +127,7 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 		d.SIMState = ""
 		d.PCM = 0
 		d.Signal = nil
+		d.RSRP = nil
 		return d
 	}
 	if time.Now().Before(d.restartUntil) {

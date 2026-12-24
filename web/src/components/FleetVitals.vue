@@ -26,7 +26,7 @@ const node = computed(() => options.value.find(row => row.id === selected.value)
 const charts = computed(() => {
   const w = words.value
   const names: Record<Metric,string> = {
-    cpu: 'CPU', memory: w.memory, free: w.free, temperature: w.temperature, signal: w.signal
+    cpu: 'CPU', memory: w.memory, free: w.free, temperature: w.temperature, signal: w.signal, rsrp: w.rsrp
   }
   return (Object.keys(names) as Metric[]).map(key => ({
     key, name: names[key], series: vitalSeries(node.value?.history ?? [],key)
@@ -35,6 +35,7 @@ const charts = computed(() => {
 const clock = (at: string | number) => new Date(at).toLocaleString(locale.value, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit'})
 function label(value: number | undefined | null, key: Metric) {
   if (value == null) return '—'
+  if (key === 'rsrp') return value + ' dBm'
   return Number(value.toFixed(1)) + (key === 'free' ? ' MiB' : key === 'temperature' ? ' °C' : '%')
 }
 let request: AbortController | undefined
@@ -132,5 +133,6 @@ watch(account,(id,_,cleanup) => {
 .vital-grid {fill:none;stroke:var(--border);stroke-dasharray:3 3}
 .vital-chart.temperature svg {color:var(--warning)}
 .vital-chart.signal svg {color:var(--success)}
+.vital-chart.rsrp svg {color:var(--accent)}
 .vital-chart.memory svg {color:#a38bed}
 </style>

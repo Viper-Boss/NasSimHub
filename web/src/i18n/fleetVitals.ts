@@ -3,7 +3,7 @@ import type { Vitals } from '../state/moduleContacts'
 
 const zh = {
   title: 'SIM 节点健康趋势', active: '已连接', offline: '已离线', wait: '正在读取设备数据…',
-  online: '连续在线', temperature: '温度', signal: '蜂窝信号', memory: '内存占用', free: '应用可用空间',
+  online: '连续在线', temperature: '温度', signal: '信号质量（%）', rsrp: 'LTE 参考信号功率（RSRP）', memory: '内存占用', free: '应用可用空间',
   danger: '需留意', quiet: '暂无设备告警', noSamples: '暂无样本', hint: '逐卡显示 NAS 最近收到的 120 个样本，通常每 15 秒一次。空白处无有效读数，信号强度不代表网络延迟。',
   ims: '最近 24 小时同一卡的 IMS 检测结果', unknown: '未核验', unregistered: '未注册',
   hours: '小时', days: '天', minutes: '分', seconds: '秒', retry: '重试', swapped: '线路信息更新中',
@@ -14,7 +14,7 @@ const zh = {
 
 const en: typeof zh = {
   title: 'SIM node health trends', active: 'Connected', offline: 'Offline', wait: 'Loading devices…',
-  online: 'Online for', temperature: 'Temperature', signal: 'Cellular signal', memory: 'Memory used', free: 'Free app space',
+  online: 'Online for', temperature: 'Temperature', signal: 'Signal quality (%)', rsrp: 'LTE reference power (RSRP)', memory: 'Memory used', free: 'Free app space',
   danger: 'Check', quiet: 'No device alerts', noSamples: 'No samples', hint: 'Up to 120 recent samples per SIM, usually every 15 seconds. Gaps mean no valid reading. Signal strength is not network latency.',
   ims: 'IMS check on this SIM in the last 24 hours', unknown: 'Not verified', unregistered: 'Not registered',
   hours: 'h', days: 'd', minutes: 'm', seconds: 's', retry: 'Retry', swapped: 'Updating SIM information',

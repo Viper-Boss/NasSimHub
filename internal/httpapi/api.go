@@ -404,6 +404,7 @@ type API struct {
 	settingsSecrets            SecretBox
 	airsim                     *airsimgw.Gateway
 	sipManager                 *siphub.Manager
+	desks                      deskBook
 	rustSimHubBluetooth        *rustSimHubBluetooth
 	repository                 Repository
 	healthProbe                HealthProbe
@@ -909,6 +910,10 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		}
 		if id, ok := contactResourceID(request.URL.Path); ok {
 			api.contactResource(response, request, id)
+			return
+		}
+		if id, ok := handoffResource(request.URL.Path); ok {
+			api.callHandoff(response, request, id)
 			return
 		}
 		if id, ok := callLeaseResourceID(request.URL.Path); ok {

@@ -75,19 +75,20 @@ type messagesResponse struct {
 }
 
 type callSessionResponse struct {
-	ID             string  `json:"id"`
-	LineID         string  `json:"line_id"`
-	Direction      string  `json:"direction"`
-	RemoteNumber   string  `json:"remote_number"`
-	DisplayName    string  `json:"display_name,omitempty"`
-	Phase          string  `json:"phase"`
-	CreatedAt      string  `json:"created_at"`
-	ActiveAt       *string `json:"active_at,omitempty"`
-	EndedAt        string  `json:"ended_at,omitempty"`
-	FailureReason  string  `json:"failure_reason,omitempty"`
-	Bearer         string  `json:"bearer,omitempty"`
-	MediaAvailable bool    `json:"media_available"`
-	ControlState   string  `json:"control_state"`
+	HandoffAvailable bool    `json:"handoff_available,omitempty"`
+	ID               string  `json:"id"`
+	LineID           string  `json:"line_id"`
+	Direction        string  `json:"direction"`
+	RemoteNumber     string  `json:"remote_number"`
+	DisplayName      string  `json:"display_name,omitempty"`
+	Phase            string  `json:"phase"`
+	CreatedAt        string  `json:"created_at"`
+	ActiveAt         *string `json:"active_at,omitempty"`
+	EndedAt          string  `json:"ended_at,omitempty"`
+	FailureReason    string  `json:"failure_reason,omitempty"`
+	Bearer           string  `json:"bearer,omitempty"`
+	MediaAvailable   bool    `json:"media_available"`
+	ControlState     string  `json:"control_state"`
 }
 
 type callSessionEnvelope struct {

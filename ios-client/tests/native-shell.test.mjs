@@ -160,6 +160,27 @@ test('CallKit owns native WebRTC audio and keeps synthetic calls local', async (
   assert.match(builder, /function showIncomingCallNotification[\s\S]*if \(nativeIOSMode\) return/)
 })
 
+test('desk transfer waits for authorization and media before claiming a native call', async () => {
+  const [views, session, api, native, audio] = await Promise.all([
+    source('ios/App/App/ModemDeckCallViews.swift'),
+    source('ios/App/App/ModemDeckSession.swift'),
+    source('ios/App/App/ModemDeckAPI.swift'),
+    source('ios/App/App/ModemDeckNative.swift'),
+    source('ios/App/App/ModemDeckCallAudio.swift')
+  ])
+  assert.match(api, /availableDeskCalls[\s\S]*"active"[\s\S]*"occupied"[\s\S]*handoffAvailable == true/)
+  assert.match(views, /if invited[\s\S]*Accept here[\s\S]*action: "create"[\s\S]*action: "status"[\s\S]*action: "cancel"/)
+  const receive = session.slice(session.indexOf('func receiveHandoff'), session.indexOf('func answer()'))
+  assert.match(receive, /requestMicrophoneAccess[\s\S]*guard granted[\s\S]*handoffTicket: ticket/)
+  assert.doesNotMatch(receive, /api\.startCall|answerCall|hangup|callAction/)
+  assert.match(native, /if pendingHandoffs\.contains\(uuid\) \{ return \}[\s\S]*"occupied"/)
+  assert.match(native, /guard !pendingHandoffs\.contains\(callUUID\)/)
+  assert.match(native, /CXEndCallAction\) \{[\s\S]*pendingHandoffs\.contains\(uuid\)[\s\S]*cleanupCall\(uuid\)[\s\S]*let verb/)
+  assert.match(audio, /callPath\("media\/ice"\)[\s\S]*"handoff_ticket"[\s\S]*payload\["handoff_ticket"\] = handoffTicket/)
+  assert.match(audio, /guard audioActivated, localAudioTrack\?\.isEnabled == true[\s\S]*"ready": true[\s\S]*state == "accepted"[\s\S]*self\.mediaClaimed = true[\s\S]*self\.startLeaseHeartbeat/)
+  assert.match(audio, /if let ticket = handoffTicket \{[\s\S]*"action": "cancel"[\s\S]*else if mediaClaimed[\s\S]*"DELETE"/)
+})
+
 test('native call control preserves server defaults and serializes completed DTMF actions', async () => {
   const [delegate, app, api, session, calls, native] = await Promise.all([
     source('ios/App/App/AppDelegate.swift'),

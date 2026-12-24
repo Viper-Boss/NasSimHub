@@ -401,11 +401,26 @@ struct ModemDeckCallSession: Decodable, Identifiable, Hashable {
     let phase: String
     let controlState: String
     let mediaAvailable: Bool
+    let handoffAvailable: Bool?
     let createdAt: String
     let activeAt: String?
     let endedAt: String?
     let bearer: String?
     let failureReason: String?
+}
+
+struct ModemDeckHandoffReceipt: Decodable {
+    let ticket: String?
+    let code: String?
+    let state: String
+    let expiresAt: String?
+
+    var deadline: Date? {
+        guard let expiresAt else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: expiresAt) ?? ISO8601DateFormatter().date(from: expiresAt)
+    }
 }
 
 struct ModemDeckRecordingSegment: Codable, Hashable {
@@ -1086,6 +1101,28 @@ final class ModemDeckAPIClient {
         _ = try await data(
             path: "/api/v1/calls/\(encodedCallID)/recordings/\(encodedRecordingID)",
             method: "DELETE"
+        )
+    }
+
+    func availableDeskCalls() async throws -> [ModemDeckCallSession] {
+        struct Response: Decodable { let calls: [ModemDeckCallSession] }
+        let snapshot = try await decode(Response.self, path: "/api/v1/calls/active")
+        return snapshot.calls.filter {
+            $0.phase == "active" && $0.controlState == "occupied" && $0.handoffAvailable == true
+        }
+    }
+
+    func handoff(callID: String, action: String, ticket: String? = nil) async throws -> ModemDeckHandoffReceipt {
+        struct Payload: Encodable { let action: String; let ticket: String? }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard let id = callID.addingPercentEncoding(withAllowedCharacters: allowed), !id.isEmpty else {
+            throw ModemDeckAPIError.invalidResponse
+        }
+        return try await decode(
+            ModemDeckHandoffReceipt.self,
+            path: "/api/v1/calls/\(id)/handoff",
+            method: "POST",
+            body: try encoder.encode(Payload(action: action, ticket: ticket))
         )
     }
 

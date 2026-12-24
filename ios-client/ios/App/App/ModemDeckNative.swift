@@ -349,6 +349,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         let lineID: String
         let remoteNumber: String
         let displayName: String
+        let handoffTicket: String?
         let completion: (Result<UUID, Error>) -> Void
     }
 
@@ -391,6 +392,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     private var runtimeCallTargetID: String?
     private var runtimeCallRevision: Int64 = -1
     private var callIDsByUUID: [UUID: String] = [:]
+    private var pendingHandoffs: Set<UUID> = []
     private var answeredCallUUIDs: Set<UUID> = []
     private var answerRequestedCallUUIDs: Set<UUID> = []
     private var testCallUUIDs: Set<UUID> = []
@@ -617,6 +619,8 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             cleanupCall(uuid)
             return
         }
+        // Occupied is expected while the desk phone still owns this call.
+        if pendingHandoffs.contains(uuid) { return }
         if runtimeCall.controlState?.lowercased() == "occupied" {
             callProvider.reportCall(
                 with: uuid,
@@ -694,6 +698,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         lineID: String,
         remoteNumber: String,
         displayName: String,
+        handoffTicket: String? = nil,
         completion: @escaping (Result<UUID, Error>) -> Void
     ) {
         DispatchQueue.main.async { [weak self] in
@@ -701,6 +706,10 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             if let existing = self.callIDsByUUID.first(where: {
                 $0.value == callID
             })?.key {
+                if handoffTicket != nil {
+                    completion(.failure(ModemDeckCallAudioError.callNotActive))
+                    return
+                }
                 completion(.success(existing))
                 return
             }
@@ -722,6 +731,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                 lineID: lineID,
                 remoteNumber: remoteNumber,
                 displayName: displayName,
+                handoffTicket: handoffTicket,
                 completion: completion
             )
             let handle = CXHandle(type: .phoneNumber, value: remoteNumber)
@@ -1320,7 +1330,9 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         operationID: String? = nil,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
-        guard let callID = callIDsByUUID[callUUID] else {
+        // No answer, reject, hangup or DTMF before the server commits a handoff.
+        guard !pendingHandoffs.contains(callUUID),
+              let callID = callIDsByUUID[callUUID] else {
             completion(.failure(ModemDeckNativeError.noActiveCall))
             return
         }
@@ -1504,7 +1516,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             finishProviderCallAction(action, result: .success(()))
             return
         }
-        if testCallUUIDs.contains(uuid) {
+        if testCallUUIDs.contains(uuid) || pendingHandoffs.contains(uuid) {
             finishProviderCallAction(action, result: .success(()))
             cleanupCall(uuid)
             return
@@ -1539,13 +1551,14 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             pending.completion(.failure(ModemDeckNativeError.notConfigured))
             return
         }
+        if pending.handoffTicket != nil { pendingHandoffs.insert(uuid) }
         callIDsByUUID[uuid] = pending.callID
         presentedCalls[uuid] = PresentedCall(
             callID: pending.callID,
             lineID: pending.lineID,
             remoteNumber: pending.remoteNumber,
             displayName: pending.displayName,
-            direction: "outgoing",
+            direction: pending.handoffTicket == nil ? "outgoing" : "handoff",
             testCall: false,
             createdAt: Date(),
             activeAt: nil
@@ -1569,7 +1582,8 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         let audioSession = installAudioSession(
             uuid: uuid,
             callID: pending.callID,
-            credential: credential
+            credential: credential,
+            handoffTicket: pending.handoffTicket
         )
         audioSession.onBecameActive = { [weak self, weak audioSession] in
             guard let self,
@@ -1585,6 +1599,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                 }
                 switch result {
                 case .success:
+                    self.pendingHandoffs.remove(uuid)
                     self.answeredCallUUIDs.insert(uuid)
                     self.callProvider.reportOutgoingCall(with: uuid, connectedAt: Date())
                     self.markCallActive(uuid)
@@ -1593,7 +1608,9 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
                         "ModemDeck outgoing CallKit audio failed: %@",
                         error.localizedDescription
                     )
-                    self.sendCallAction(verb: "hangup", callUUID: uuid) { _ in }
+                    if !self.pendingHandoffs.contains(uuid) {
+                        self.sendCallAction(verb: "hangup", callUUID: uuid) { _ in }
+                    }
                     self.callProvider.reportCall(
                         with: uuid,
                         endedAt: Date(),
@@ -1607,6 +1624,10 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         callProvider.reportOutgoingCall(with: uuid, startedConnectingAt: Date())
         action.fulfill()
         publishCallState()
+        if pending.handoffTicket != nil {
+            // The physical call is already active. No dial or answer request.
+            audioSession.applyRuntimeState(phase: "active")
+        }
         pending.completion(.success(uuid))
     }
 
@@ -1702,7 +1723,9 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             pending.completion(.failure(timeoutError))
         }
         if callIDsByUUID[uuid] != nil {
-            sendCallAction(verb: "hangup", callUUID: uuid) { _ in }
+            if !pendingHandoffs.contains(uuid) {
+                sendCallAction(verb: "hangup", callUUID: uuid) { _ in }
+            }
             cleanupCall(uuid)
         }
     }
@@ -1862,14 +1885,16 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
     private func installAudioSession(
         uuid: UUID,
         callID: String,
-        credential: ModemDeckCredential
+        credential: ModemDeckCredential,
+        handoffTicket: String? = nil
     ) -> ModemDeckCallAudioSession {
         if let existing = callAudioSessions[uuid] {
             return existing
         }
         let audioSession = ModemDeckCallAudioSession(
             callID: callID,
-            credential: credential
+            credential: credential,
+            handoffTicket: handoffTicket
         )
         audioSession.onRemoteEnded = { [weak self, weak audioSession] in
             guard let self,
@@ -1917,6 +1942,7 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
         settleProviderCallActions(for: uuid)
         failRequestedCallActions(ModemDeckCallAudioError.callEnded, for: uuid)
         rememberEndedCall(uuid)
+        pendingHandoffs.remove(uuid)
         callAudioSessions.removeValue(forKey: uuid)?.stop()
         testCallTimeouts.removeValue(forKey: uuid)?.cancel()
         callIDsByUUID.removeValue(forKey: uuid)

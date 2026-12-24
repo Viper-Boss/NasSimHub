@@ -1,3 +1,4 @@
+import { handoff, handoffRuntime } from './handoffState'
 import { allowAlert } from './hubLayout'
 import { reactive } from 'vue'
 import { redialGeneration, redialNumbers, rememberDialedNumber, resetRedial } from './redial'
@@ -94,6 +95,7 @@ export function isLiveCallSession(session: CallSession): boolean {
 
 function foregroundPriority(session: CallSession): number {
   if (session.control_state === 'owned') return 0
+  if (session.id === handoff.id && ['connecting','accepted'].includes(handoff.stage)) return 0.5
   if (
     session.control_state === 'available' &&
     session.direction === 'incoming' &&
@@ -206,6 +208,7 @@ function ownedSession(): CallSession | null {
 }
 
 function clearForegroundSession(ended = false): void {
+  handoffRuntime.reconcile?.(null)
   const hadLive = callState.session !== null
   callState.selectedCallID = ''
   callState.session = null
@@ -249,7 +252,7 @@ function applyForegroundSession(session: CallSession): void {
   syncCallSounds(
     owned && !claimedIncomingRinging ? session : incomingAvailable ? audible : null
   )
-  syncCallMedia(owned ? session : null)
+  if (!handoffRuntime.reconcile?.(session)) syncCallMedia(owned ? session : null)
   syncCallRecording(owned || incomingAvailable ? session : null)
   if (owned) void renewActiveCallLease()
 }
@@ -525,6 +528,7 @@ export function requestActiveCallRefresh(): Promise<void> {
 }
 
 export function shutdownCallRuntime(): void {
+  handoffRuntime.reconcile?.(null)
   pendingActionObservation = null
   resetRedial()
   runtimeStarted = false
@@ -582,7 +586,7 @@ export async function dial(
     callState.errorStatus = 0
     return false
   }
-  if (ownedSession()) {
+  if (ownedSession() || handoff.stage === 'connecting' || handoff.stage === 'accepted') {
     callState.error = translate('runtime.callInProgress')
     callState.errorStatus = 409
     return false

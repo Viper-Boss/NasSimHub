@@ -68,7 +68,7 @@ import {
 import { acquireNodeFleet, nodeFleetState, releaseNodeFleet } from '../state/nodeFleet'
 import { fixtureMode, writeJSON } from '../api/client'
 import { elapsed, imsText, vitalsWords, warnings as nodeWarnings } from '../i18n/fleetVitals'
-import { moduleRows, readModuleRoutes } from '../state/moduleContacts'
+import { moduleRows, nodeSignal, readModuleRoutes } from '../state/moduleContacts'
 import { sessionState } from '../state/session'
 import {
   acquireSystemMetrics,
@@ -774,7 +774,8 @@ const moduleCards = computed(() =>
     return {
       ...row,
       label: changed ? vitalsText.value.swapped : lineDisplayLabel({ ...line, phone_number: number }),
-      strength: changed || unavailable ? null : vitals ? vitals.signal : line.signal_quality,
+      strength: changed || unavailable ? null : vitals ? nodeSignal(vitals) :
+        line.signal_quality != null ? line.signal_quality + '%' : null,
       registered: !changed && !unavailable && (vitals?.registered ?? isRegisteredNetwork(line)),
       alert: unavailable ? (routesChecked.value ? vitalsText.value.failed : vitalsText.value.wait) :
         vitals ? nodeWarnings(vitals, locale.value) : ''
@@ -941,7 +942,7 @@ onBeforeUnmount(() => {
               </span>
               <span class="signal">
                 <b v-if="registered">{{ accessTechnologyLabel(line.serving_radio?.access_technology) }}</b>
-                <small v-if="strength != null">{{ strength }}%</small>
+                <small v-if="strength != null" :title="vitals?.signal == null && vitals?.rsrp != null ? vitalsText.rsrp : undefined" dir="ltr">{{ strength }}</small>
                 <small v-else>{{ t('signal.unknown') }}</small>
               </span>
             </RouterLink>

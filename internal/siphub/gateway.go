@@ -226,14 +226,19 @@ func (g *Gateway) outbound(parent context.Context, line, number, phoneID string,
 	if err != nil || call.ID == "" {
 		return
 	}
-	defer g.cleanupCell(identity, call.ID)
+	var mediaErr error
+	defer func() {
+		if !errors.Is(mediaErr, errHandedOff) {
+			g.cleanupCell(identity, call.ID)
+		}
+	}()
 	if err = g.waitActive(ctx, identity, call.ID); err != nil {
 		return
 	}
 	if err = g.ari.channelAction(ctx, phoneID, "answer"); err != nil {
 		return
 	}
-	_ = g.connectMedia(parent, identity, call.ID, phoneID, leg, extension)
+	mediaErr = g.connectMedia(parent, identity, call.ID, phoneID, leg, extension)
 }
 
 func (g *Gateway) watchLine(ctx context.Context, route LineRoute) {
@@ -315,7 +320,12 @@ func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw
 	if err := g.backend.CallAction(ctx, identity, call.ID, "answer", "", uuid.NewString()); err != nil {
 		return
 	}
-	defer g.cleanupCell(identity, call.ID)
+	var mediaErr error
+	defer func() {
+		if !errors.Is(mediaErr, errHandedOff) {
+			g.cleanupCell(identity, call.ID)
+		}
+	}()
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -326,7 +336,7 @@ func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw
 	if err := g.waitActive(ctx, identity, call.ID); err != nil {
 		return
 	}
-	_ = g.connectMedia(parent, identity, call.ID, phone.id, phone.leg, phone.extension)
+	mediaErr = g.connectMedia(parent, identity, call.ID, phone.id, phone.leg, phone.extension)
 }
 
 func (g *Gateway) firstAnswer(ctx context.Context, identity airsimgw.Identity, id string, phones []ringPhone) (*ringPhone, bool) {
@@ -460,6 +470,10 @@ func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, 
 	mediaCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	fail := make(chan error, 1)
-	go func() { fail <- bridgeRTP(mediaCtx, socket, &net.UDPAddr{IP: remoteIP, Port: remotePort}, pcm) }()
+	go func() {
+		err := bridgeRTP(mediaCtx, socket, &net.UDPAddr{IP: remoteIP, Port: remotePort}, pcm)
+		cancel() // Reject any pending handoff as soon as the SIP media path fails.
+		fail <- err
+	}()
 	return g.serveBridge(mediaCtx, identity, callID, bridgeID, &ringPhone{id: phoneID, leg: leg, extension: extension}, fail)
 }

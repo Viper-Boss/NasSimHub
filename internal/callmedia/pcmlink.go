@@ -12,6 +12,7 @@ import (
 // slot a browser WebRTC session does, so a call is either on the browser or on
 // a PCM client (the AirSIM app's VoWLAN audio), never both at once.
 type PCMLink struct {
+	uplink    sync.Mutex
 	ctx       context.Context
 	cancel    context.CancelFunc
 	hub       *mediaHub
@@ -107,6 +108,8 @@ func (l *PCMLink) ReadDownlink(ctx context.Context) ([]byte, error) {
 // pace writes at the frame rate; a frame that finds the playback queue full
 // is dropped (reported as false) rather than ending the call's media.
 func (l *PCMLink) WriteUplink(frame []byte) (bool, error) {
+	l.uplink.Lock()
+	defer l.uplink.Unlock()
 	if l.ctx.Err() != nil {
 		return false, ErrCanceled
 	}
