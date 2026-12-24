@@ -34,14 +34,14 @@ func regularFile(path string) bool {
 }
 
 func (api *API) nativeCurrent() string {
-	if v, e := os.ReadFile(nativeDir + "/current/NATIVE_VERSION"); e == nil && nativeTag.MatchString(strings.TrimSpace(string(v))) {
+	if v, e := os.ReadFile(nativeRoot() + "/current/NATIVE_VERSION"); e == nil && nativeTag.MatchString(strings.TrimSpace(string(v))) {
 		return strings.TrimSpace(string(v))
 	}
 	return "v" + strings.TrimPrefix(api.applicationVersion, "v")
 }
 
 func nativeSupported() bool {
-	return runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64") && regularFile(nativeDir+"/current/modemdeck")
+	return runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64") && regularFile(nativeRoot()+"/current/modemdeck")
 }
 
 func readNativeKey() (ed25519.PublicKey, error) {
