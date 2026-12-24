@@ -44,9 +44,13 @@ type Extension struct {
 }
 
 type LineRoute struct {
-	LineID   string   `json:"line_id"`
-	Selector int      `json:"selector"`
-	Ring     []string `json:"ring"`
+	LineID        string   `json:"line_id"`
+	Selector      int      `json:"selector"`
+	Ring          []string `json:"ring"`
+	Sequential    bool     `json:"sequential,omitempty"`
+	RingSeconds   int      `json:"ring_seconds,omitempty"`
+	Fallback      []string `json:"fallback,omitempty"`
+	AllowTransfer bool     `json:"allow_transfer,omitempty"`
 }
 
 func (c Configuration) Validate() error {
@@ -111,7 +115,11 @@ func (c Configuration) Validate() error {
 	}
 	for _, route := range c.Lines {
 		seen := make(map[string]bool, len(route.Ring))
-		for _, extension := range route.Ring {
+		if (route.RingSeconds != 0 && (route.RingSeconds < 4 || route.RingSeconds > 30)) ||
+			(len(route.Ring) == 0 && (len(route.Fallback) != 0 || route.AllowTransfer)) {
+			return bad("invalid ringing policy")
+		}
+		for _, extension := range slices.Concat(route.Ring, route.Fallback) {
 			if !extensions[extension] || seen[extension] {
 				return bad("invalid ring group")
 			}
@@ -182,6 +190,7 @@ func (c Configuration) clone() Configuration {
 	}
 	for i := range c.Lines {
 		c.Lines[i].Ring = slices.Clone(c.Lines[i].Ring)
+		c.Lines[i].Fallback = slices.Clone(c.Lines[i].Fallback)
 	}
 	return c
 }

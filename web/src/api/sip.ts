@@ -12,6 +12,10 @@ export interface SIPLineRoute {
   line_id: string
   selector: number
   ring: string[]
+  sequential?: boolean
+  ring_seconds?: number
+  fallback?: string[]
+  allow_transfer?: boolean
 }
 
 export interface SIPConfiguration {

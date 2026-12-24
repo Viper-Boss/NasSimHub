@@ -13,6 +13,11 @@ def decode(code):
  return -sample if v&128 else sample
 
 def exchange(legs):
+ # Never count queued audio from the previous bridge as post-transfer audio.
+ for ua,_,_ in legs:
+  while True:
+   try:ua.rtp.recvfrom(2048)
+   except BlockingIOError:break
  received=[0]*len(legs)
  for seq in range(50):
   for index,(ua,remote,expected) in enumerate(legs):
@@ -39,11 +44,31 @@ def outbound(phones):
  for ua,_,_ in legs:ua.response(200)
  time.sleep(.5)
 
-def incoming(a,b,c,trigger):
+def transfer(ua,remote):
+ # RFC 4733 telephone events for **203# over the caller's established RTP session.
+ seq=50
+ for idx,digit in enumerate([10,10,2,0,3,11]):
+  for step in range(8):
+   header=struct.pack("!BBHII",128,101|(128 if step==0 else 0),seq,8000+idx*2000,0x123456)
+   payload=struct.pack("!BBH",digit,8|(128 if step>=5 else 0),min(step+1,6)*160)
+   ua.rtp.sendto(header+payload,remote)
+   seq+=1
+   time.sleep(.020)
+  time.sleep(.09)
+
+def incoming(a,b,c,d,trigger):
  pathlib.Path(trigger).touch()
- calls=[(a,a.receive_invite(),1200),(b,b.receive_invite(),2500)]
+ first=d.receive_invite()
+ d.respond(first,180,"Ringing",to_tag=d.tag)
+ calls=[(a,a.receive_invite(),1200)]
  group_invite=c.receive_invite()
  c.respond(group_invite,180,"Ringing",to_tag=c.tag)
+ cancelled=d.receive_method("CANCEL")
+ d.respond(cancelled,200,"OK")
+ d.respond(first,487,"Request Terminated",to_tag=d.tag)
+ d.receive_method("ACK")
+ calls.append((b,b.receive_invite(),2500))
+ print("Unanswered SIM B primary group cancelled before fallback",flush=True)
  for ua,msg,expected in calls:
   expected_caller="100861" if ua==a else "100102"
   assert expected_caller in msg[1]["from"],msg[1]["from"]
@@ -56,6 +81,16 @@ def incoming(a,b,c,trigger):
  c.receive_method("ACK")
  print("Unanswered member of ring group cancelled",flush=True)
  exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
+ transfer(a,a.rtp_target(calls[0][1]))
+ handoff=c.receive_invite()
+ c.respond(handoff,180,"Ringing",to_tag=c.tag)
+ c.respond(handoff,200,"OK",body=c.sdp(),to_tag=c.tag)
+ c.receive_method("ACK")
+ bye=a.receive_method("BYE")
+ a.respond(bye,200,"OK")
+ calls[0]=(c,handoff,1200)
+ exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
+ print("SIM A transferred to 203 with SIM B audio isolated",flush=True)
  # Hang up from the phones using the incoming dialog's reversed parties.
  for ua,msg,expected in calls:
   fields=msg[1]
@@ -67,13 +102,14 @@ def incoming(a,b,c,trigger):
 a=UA("201","FixtureSip201Only2026")
 b=UA("202","FixtureSip202Only2026")
 c=UA("203",os.environ["SIP_FIXTURE_GUEST_PASSWORD"])
+d=UA("204",os.environ["SIP_FIXTURE_FOURTH_PASSWORD"])
 try:
  a.register();b.register()
  outbound([(a,"910086",1200),(b,"910010",2500)])
  print("Concurrent calls used independent default SIM routes",flush=True)
  outbound([(b,"*1*10010",1200)])
  print("Explicit alternate SIM selector used",flush=True)
- c.register()
- incoming(a,b,c,sys.argv[1])
+ c.register();d.register()
+ incoming(a,b,c,d,sys.argv[1])
  print("Two inbound SIMs rang the intended extensions",flush=True)
-finally:a.close();b.close();c.close()
+finally:a.close();b.close();c.close();d.close()
