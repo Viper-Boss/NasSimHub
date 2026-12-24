@@ -1,4 +1,5 @@
 const zh = {
+  zoneFallback: '无法读取运维时区，暂按默认时区显示。请核对日期后再重计。',
   keep: '保号管家', cycle: '保号周期（天）', restart: '今天重新计时', resetAt: '首次计时日期', resets: '重计记录',
   keepSoon: '即将到保号日', keepLate: '已到保号日', left: '剩余天数', keepError: '请设置保号周期和有效的起算日期。',
   keepHelp: '按运营商规则手动确认续期后再重计，保存后生效。到期前 7 天提醒，后台推送需开启运维监控和通知。清空周期可暂停。',
@@ -20,6 +21,7 @@ const zh = {
   limit: '手动账单已达 100 条，请先删除不需要的记录。', options: '阈值留空即关闭对应提醒。到期前 7 天开始提醒。', loading: '正在读取资产…', update: '上次扫描', lastAuto: '通信记录', more: '显示更多', invalidName: '名称不能为空。', now: '截至', disconnectedDescription: '仅隐藏手动补记，原始短信请到消息页管理。'
 }
 const en: typeof zh = {
+  zoneFallback: 'Monitoring time zone unavailable. Check the date before restarting the timer. Using the default zone',
   keep: 'SIM renewal', cycle: 'Renewal interval (days)', restart: 'Restart today', resetAt: 'Initial date', resets: 'Renewal log',
   keepSoon: 'Renewal approaching', keepLate: 'Renewal due', left: 'Days left', keepError: 'Enter a valid renewal date and interval.',
   keepHelp: 'Restart after confirming renewal with your carrier, then save. Alerts start 7 days before the deadline. Enable monitoring and notices for push alerts. Clear the interval to pause.',

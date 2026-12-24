@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { nodeDataInterface } from '../api/nodeFleet'
 import { CardSim, Globe2, History, MapPin, PenLine, Plus, RefreshCw, Search, Server, Trash2, X } from '@lucide/vue'
 import { fixtureMode, gateway } from '../api/client'
+import { defaults } from '../api/hubOps'
 import { getHubData, putHubData } from '../api/hubExtras'
 import type { LineSummary } from '../api/types'
 import { sessionState } from '../state/session'
@@ -14,7 +15,7 @@ import { isNodeLine } from '../state/dashboardDevices'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { assetLabels } from '../i18n/simAssets'
 import {
-  emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
+  assetCalendar, saveCard, emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
   validBook, validStation, warnings, keepUntil, dayDelta, renew, validRenewals,
   type AssetBook, type AssetScan, type CarrierReading, type SimRecord, type Station
 } from '../utils/simAssets'
@@ -36,7 +37,9 @@ const freshScan = (): AssetScan => ({ history: new Map(), lastDay: new Map(), pa
 const book = ref<AssetBook>(freshBook())
 const scan = ref<AssetScan>(freshScan())
 const now = ref(new Date())
-const today = computed(() => localDay(now.value))
+const calendar = ref(assetCalendar(defaults().zone))
+const zoneWarning = ref(false)
+const today = computed(() => localDay(now.value, calendar.value))
 const scanned = ref('')
 const revision = ref(0)
 const loading = ref(false)
@@ -52,7 +55,7 @@ const note = ref('')
 const balance = ref<number | null>(null)
 const gb = ref<number | null>(null)
 const minutes=ref<number|null>(null),sms=ref<number|null>(null),bill=ref<number|null>(null)
-const month=ref(localDay().slice(0,7))
+const month = ref('')
 const confirmRemove = ref(false)
 const saving = ref(false)
 const failure = ref('')
@@ -72,9 +75,20 @@ async function reload(force = true) {
   if (!fixtureMode && force) void refreshNodeFleet()
   const deviceTask = refreshDeviceWorkspace().catch(() => { if (!stale()) gatewayError.value = true })
   try {
-    const data = await getHubData<AssetBook>('sim-assets', freshBook())
+    const [data, ops] = await Promise.all([
+      getHubData<AssetBook>('sim-assets', freshBook()),
+      getHubData('ops', { zone: defaults().zone }).catch(() => null)
+    ])
     if (stale()) return
     if (!validBook(data.value)) throw new Error('Invalid asset data')
+    try {
+      calendar.value = assetCalendar(ops?.value.zone ?? '')
+      zoneWarning.value = false
+    } catch {
+      calendar.value = assetCalendar(defaults().zone)
+      zoneWarning.value = true
+    }
+    if (!month.value) month.value = today.value.slice(0,7)
     book.value = data.value
     revision.value = data.revision
   } catch {
@@ -86,7 +100,7 @@ async function reload(force = true) {
   await deviceTask
   if (stale()) return
   loading.value = false
-  const result = await scanAssets(gateway, stale)
+  const result = await scanAssets(gateway, stale, calendar.value)
   if (stale()) return
   scan.value = result
   scanned.value = new Date().toISOString()
@@ -101,6 +115,9 @@ watch(admin, (user, _, onCleanup) => {
   revision.value = 0
   saving.value = loading.value = scanning.value = false
   close()
+  month.value = ''
+  calendar.value = assetCalendar(defaults().zone)
+  zoneWarning.value = false
   query.value = selected.value = expanded.value = ''
   if (!user) return
   if (!fixtureMode) acquireNodeFleet()
@@ -202,7 +219,7 @@ const rows = computed(() => {
     const carrier = card.carrier || line?.home_operator_name || line?.operator || line?.serving_operator_name || ''
     const suffix = line?.phone_number?.trim() || ''
     const subtitle = [suffix && '•••• ' + suffix.slice(-4), carrier, card.plan, card.tag].filter(Boolean).join(' · ')
-    const monthly=readings.find(r=>r.bill!=null && localDay(new Date(r.at)).slice(0,7)===month.value)
+    const monthly=readings.find(r=>r.bill!=null && localDay(new Date(r.at), calendar.value).slice(0,7)===month.value)
     return { card, name, subtitle, stationID, station, alerts, money, data, last, readings, remaining, online, state,
       minutes:readings.find(r=>r.minutes!=null)?.minutes,sms:readings.find(r=>r.sms!=null)?.sms,monthly }
   }).sort((a, b) => b.alerts.length - a.alerts.length || a.name.localeCompare(b.name, locale.value))
@@ -229,7 +246,7 @@ function isManual(id: string) { return id.startsWith('manual:') }
 function newID() { return 'manual:' + crypto.getRandomValues(new Uint32Array(4)).join('-') }
 function stamp(value: string) {
   const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value, { dateStyle: 'short', timeStyle: 'short' }) : '—'
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(locale.value, { dateStyle: 'short', timeStyle: 'short', timeZone: calendar.value.resolvedOptions().timeZone }) : '—'
 }
 function amountLabel(value?: number) { return value === undefined ? '—' : '¥' + value.toFixed(2) }
 function dataLabel(value?: number) {
@@ -277,7 +294,7 @@ async function save(remove = false) {
   const point = stationDraft.value
   const next = { ...book.value }
   if (card) {
-    next.cards = next.cards.filter(item => item.id !== card.id)
+    if (remove) next.cards = next.cards.filter(item => item.id !== card.id)
     if (!remove) {
       if (isManual(card.id) && !card.name.trim()) { failure.value = t.value.invalidName; return }
       if (card.keepDays != null && !card.renewals?.length && renewalStart.value <= today.value) renew(card, renewalStart.value)
@@ -288,7 +305,7 @@ async function save(remove = false) {
         if (history.length >= 100) { failure.value = t.value.limit; return }
         history.unshift({ at: new Date().toISOString(), balance: balance.value ?? undefined, gb: gb.value ?? undefined, minutes: minutes.value??undefined,sms:sms.value??undefined,bill:bill.value??undefined })
       }
-      next.cards.push({ ...card, name: card.name.trim(), history })
+      next.cards = saveCard(next.cards, { ...card, name: card.name.trim(), history })
     }
   } else if (point) {
     next.stations = next.stations.filter(item => item.id !== point.id)
@@ -331,6 +348,7 @@ async function save(remove = false) {
       </div>
     </header>
     <p v-if="fixtureMode" class="sim-caption">{{ t.fixture }}</p>
+    <p v-if="zoneWarning" role="alert" class="sim-issue">{{ t.zoneFallback }} · {{ calendar.resolvedOptions().timeZone }}</p>
     <p v-if="bookError" role="alert" class="sim-issue">{{ t.bookError }}</p>
     <p v-if="gatewayError || bootstrapResource.error || devicesResource.error || nodeError" role="alert" class="sim-issue">{{ t.networkError }}</p>
     <p v-if="loading" class="sim-caption" role="status">{{ t.loading }}</p>
@@ -481,7 +499,7 @@ async function save(remove = false) {
             <label>{{ t.threshold }}<input type="number" min="0" step="0.01" :value="draft.threshold ?? ''" @input="draft.threshold = numeric($event)" /></label>
             <label>{{ t.idleDays }}<input type="number" min="1" max="36500" :value="draft.idleDays ?? ''" @input="draft.idleDays = numeric($event)" /></label>
             <small class="span-all">{{ t.options }}</small>
-            <strong class="span-all">{{ t.keep }}</strong>
+            <strong class="span-all">{{ t.keep }} · {{ calendar.resolvedOptions().timeZone }}</strong>
             <label>{{ t.cycle }}<input type="number" min="1" max="3650" :value="draft.keepDays ?? ''" @input="draft.keepDays = numeric($event)" /></label>
             <label v-if="!draft.renewals?.length">{{ t.resetAt }}<input v-model="renewalStart" type="date" :max="today" :required="!!draft.keepDays" /></label>
             <button v-else class="sim-link" type="button" :disabled="!draft.keepDays || draft.renewals[0] === today" @click="renew(draft, today)">{{ t.restart }}</button>

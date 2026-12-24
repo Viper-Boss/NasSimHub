@@ -116,13 +116,32 @@ export function readingFor(message: Message, lineID: string, sender: string): Ca
   return fields ? { source, at: message.timestamp, ...fields } : null
 }
 
-export function localDay(date = new Date()): string {
+// Use one formatter for the whole scan, including dates near the DST boundary.
+export function assetCalendar(zone: string) {
+  if (!zone) throw new Error('Missing gateway time zone')
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+}
+
+export function localDay(date = new Date(), calendar?: Intl.DateTimeFormat): string {
+  if (calendar) {
+    const parts = Object.fromEntries(calendar.formatToParts(date).map(p => [p.type, p.value]))
+    return [parts.year, parts.month, parts.day].join('-')
+  }
   return [String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
 }
 export function dayDelta(after: string, before: string): number {
   return (Date.parse(after + 'T00:00:00Z') - Date.parse(before + 'T00:00:00Z')) / 86400000
 }
 export type AssetWarning = 'low' | 'due' | 'expired' | 'idle' | 'keepSoon' | 'keepLate'
+// The NAS identifies an asset by its position in privacy-safe notices.
+export function saveCard(cards: SimRecord[], record: SimRecord) {
+  const index = cards.findIndex(card => card.id === record.id)
+  const next = cards.slice()
+  if (index < 0) next.push(record)
+  else next[index] = record
+  return next
+}
+
 export function validRenewals(card: SimRecord) {
   const days = card.renewals ?? []
   return Array.isArray(days) && days.length <= 24 &&
@@ -171,7 +190,7 @@ interface Source {
 
 // Scan summaries, then read just the carrier threads. Enforce an upper bound
 // on reads even on a gateway with many years of history. Do not mark as read.
-export async function scanAssets(source: Source, cancelled: () => boolean): Promise<AssetScan> {
+export async function scanAssets(source: Source, cancelled: () => boolean, calendar?: Intl.DateTimeFormat): Promise<AssetScan> {
   const history = new Map<string, CarrierReading[]>()
   const lastDay = new Map<string, string>()
   const targets = new Map<string, MessageThread>()
@@ -179,7 +198,7 @@ export async function scanAssets(source: Source, cancelled: () => boolean): Prom
   let partial = false
   function record(id: string, raw: string) {
     if (!Number.isFinite(Date.parse(raw))) { partial = true; return }
-    const day = localDay(new Date(raw))
+    const day = localDay(new Date(raw), calendar)
     if (day > (lastDay.get(id) || '')) lastDay.set(id, day)
   }
   async function pages<T>(fetch: (q: ListQuery) => Promise<Page<T>>, consume: (item: T) => void, cap: number) {
