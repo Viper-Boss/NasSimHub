@@ -1,4 +1,5 @@
 import { parsePhoneNumberFromString, isSupportedCountry, type CountryCode } from 'libphonenumber-js'
+import { isRoamingNetwork, isVoiceServiceReady } from './operatorNetwork'
 import type { LineSummary } from '../api/types'
 
 function home(line:LineSummary) {
@@ -29,8 +30,8 @@ function available(line:LineSummary,occupied:ReadonlySet<string>){
   if(line.capabilities?.dial!==true||line.capabilities?.media!==true)return false
   if(line.radio_desired_enabled_known&&!line.radio_desired_enabled)return false
   if(line.trust_notice?.enforced&&!line.trust_notice.outgoing_allowed)return false
-  return line.registration_state_known?['registered','home','roaming'].includes(line.registration_state):
-    ['registered','connected'].includes(line.state??'')
+  if(['failed','locked','disabled','disabling','searching','offline'].includes(line.state??''))return false
+  return isVoiceServiceReady(line)||(line.registration_state_known&&line.registration_state==='registered')
 }
 
 // Only rank. Never mutate the dial draft, line selection, or call routing.
@@ -46,7 +47,7 @@ export function suggestLine(lines:LineSummary[],occupied:ReadonlySet<string>,tar
     const strength=line.signal_quality
     const signal=typeof strength==='number'&&Number.isFinite(strength)&&strength>=0&&strength<=100?Math.round(strength):null
     const same=home(line)===country
-    const roaming=line.roaming||line.registration_state==='roaming'
+    const roaming=isRoamingNetwork(line)
     // Centre unreported evidence at neutral. Cap the minutes bonus to keep
     // a large allowance from defeating severe reception or roaming penalties.
     const score=(signal==null?0:signal-50)+(minutes==null?0:minutes===0?-35:Math.min(25,minutes))+

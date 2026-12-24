@@ -1,4 +1,5 @@
 import type { CallSession, DeviceHardwareConfiguration, LineSummary } from '../api/types'
+import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { detailedServingTechnologyLabel } from '../utils/radioAccess'
 
 type VoiceEvidence = {
@@ -11,7 +12,7 @@ type VoiceEvidence = {
 
 export function voiceEvidence(
   {line,hardware,ims,session,bearer}: VoiceEvidence,
-  playback: { callID:string; codec:string; active:boolean },
+  playback: { callID:string; lineID?:string; codec:string; active:boolean },
   zh: boolean,
   now=Date.now()
 ):[string,string,number?][] {
@@ -22,7 +23,7 @@ export function voiceEvidence(
   // RustSimHub reports the modem state and radio bitmask even when a
   // separate ModemManager registration code is unavailable.
   const registration=line.registration_state_known?line.registration_state:line.state??''
-  const registered=['home','roaming','registered'].includes(registration)
+  const registered=isRegisteredNetwork(line)||registration==='registered'
   const offline=['idle','searching','denied','unregistered'].includes(registration)
   const access=line.emergency_only?(zh?'仅限紧急呼叫':'Emergency only'):
     registered?[tech,zh?'已驻网':'Registered'].filter(Boolean).join(' · '):
@@ -36,7 +37,7 @@ export function voiceEvidence(
     result==='unregistered'?(zh?'未注册':'Unregistered'):unknown
   const active=session?.phase==='active'&&session.line_id===line.id
   const idle=zh?'无进行中的通话':'No active call'
-  const remote=active&&session.id===playback.callID&&playback.active?playback.codec:''
+  const remote=active&&session.id===playback.callID&&line.id===playback.lineID&&playback.active?playback.codec:''
   return [
     [zh?'蜂窝驻网':'Cellular access',access],
     [zh?'上次 IMS 检测':'Last IMS check',imsStatus,valid?at:undefined],

@@ -20,7 +20,8 @@ it('never treats LTE, enabled policy, or an unrelated browser codec as IMS or a 
 it('keeps the actual bearer separate from a bounded historical sample and WebRTC codec',()=>{
   const now=Date.now()
   const input={line,hardware,session,bearer:'GSM / CS',ims:{checked_at:new Date(now).toISOString(),result:'volte' as const}}
-  const local={...playback,callID:'call'}
+  const local={...playback,callID:'call',lineID:'first'}
+  expect(voiceEvidence(input,{...local,lineID:'other'},false,now)[4][1]).toBe('Not reported')
   expect(voiceEvidence(input,local,false,now).map(row=>row[1])).toEqual(['LTE · Registered','VoLTE','GSM / CS','Not reported','OPUS'])
   expect(voiceEvidence(input,local,false,now+86400001)[1][1]).toBe('Not reported')
   expect(voiceEvidence({...input,session:{...session,line_id:'other'}},local,false,now)[2][1]).toBe('No active call')

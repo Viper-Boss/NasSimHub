@@ -38,3 +38,17 @@ it('skips service numbers, ambiguous ties, busy, restricted, offline and incapab
     expect(suggestLine([{...a,...change} as LineSummary,b],free,target)).toBeUndefined()
   }
 })
+
+it('uses voice-ready registrations but rejects stale or messaging-only lines',()=>{
+  const a=line('a',95), b=line('b',60)
+  a.registration_state='home-csfb-not-preferred'
+  expect(suggestLine([a,b],free,target)?.line).toBe(a)
+  a.registration_state='roaming-csfb-not-preferred'
+  expect(suggestLine([a,b],free,target)?.line).toBe(b)
+  a.registration_state='home-sms-only'
+  expect(suggestLine([a,b],free,target)).toBeUndefined()
+  a.registration_state='home'
+  for(const state of ['failed','locked','disabled','offline','searching']){
+    expect(suggestLine([{...a,state},b],free,target)).toBeUndefined()
+  }
+})

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CallSession, DeviceHardwareConfiguration, LineSummary } from '../api/types'
+import { callState } from '../state/call'
 import { callMediaState } from '../state/callMedia'
 import { quality } from '../state/quality'
 import { diagnostics } from '../i18n/voiceDiagnostics'
@@ -21,7 +22,7 @@ let timer:number|undefined
 onMounted(()=>{ timer=window.setInterval(()=>{now.value=Date.now()},60000) })
 onUnmounted(()=>window.clearInterval(timer))
 const rows=computed(()=>voiceEvidence(props,{
-  callID:callMediaState.callID, codec:quality.codec,
+  callID:callMediaState.callID, lineID:callState.owned ? callState.session?.line_id : undefined, codec:quality.codec,
   active:quality.active&&callMediaState.status==='active'
 },zh.value,now.value))
 </script>
