@@ -17,14 +17,20 @@ const items = computed(() => autoUpdateState.status?.items ?? [])
 const active = computed(() => autoUpdateState.installing || isWorking(items.value))
 const hubReady = computed(() => hubItem.value?.phase === 'ready')
 const ready = computed(() => !active.value && (hubReady.value || stickItems.value.some(item => item.phase === 'ready')))
+const checkHistory = computed(() => autoUpdateState.result === 'uncertain' && hubReady.value)
 const percent = computed(() => Math.floor(progressOf(items.value) * 100))
 const label = computed(() => autoUpdateState.installing ? word('installing')
   : active.value ? word('downloading') + ' ' + percent.value + '%'
+  : checkHistory.value ? word('uncertain')
   : failed.value ? word('installFailed')
   : word('update') + ' · ' + (hubReady.value ? 'NasSimHub ' + hubVersion(hubItem.value?.tag) : word('stick')))
 
 async function open() {
   if (autoUpdateState.installing) return
+  if (checkHistory.value) {
+    await router.push('/center/upgrades')
+    return
+  }
   if (active.value || !hubReady.value) {
     await router.push(ready.value ? '/devices/node-pairing' : '/center/upgrades')
     return
@@ -39,7 +45,7 @@ async function open() {
 <template>
   <button v-if="active || ready" type="button" class="icon-button update-button" :class="{ ready }" :title="label" :aria-label="label" @click="open">
     <UpdateRing :progress="autoUpdateState.installing ? .3 : percent / 100" :active="active" :ready="ready" />
-    <span v-if="ready">{{ word(hubReady ? 'update' : 'select') }}</span>
+    <span v-if="ready">{{ word(checkHistory ? 'checkHistory' : hubReady ? 'update' : 'select') }}</span>
   </button>
 </template>
 

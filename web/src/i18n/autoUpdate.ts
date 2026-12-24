@@ -16,6 +16,7 @@ const labels = {
   updateAll: ['升级所选设备', 'Update selected'],
   installed: ['升级成功，已确认新版本正在运行。', 'Update complete. The new version is running.'],
   rolledBack: ['升级未通过检查，已恢复原版本。', 'Checks failed. The previous version was restored.'],
+  checkHistory: ['查看记录', 'Check history'],
   uncertain: ['未确认升级成功，请查看安装记录。', 'Update not confirmed. Check the installation history.'],
   installing: ['正在更新', 'Updating'],
   installTitle: ['更新并重启到 ', 'Update and restart to '],
