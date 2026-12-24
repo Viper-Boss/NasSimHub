@@ -1,4 +1,5 @@
 import { computed, onUnmounted, reactive, readonly } from 'vue'
+import { ApiError } from '../api/types'
 import { fixtureMode, writeJSON } from '../api/client'
 
 const hubBase = '/api/v1/settings/hub'
@@ -15,7 +16,10 @@ export type UpdateItem = {
   error?: 'download' | 'signature'
   targets?: number
 }
+export type PublishedUpdate = { kind: string; tag: string; epoch?: number; notes?: string }
 export type UpdateStatus = {
+  latest?: PublishedUpdate[]
+  boards?: Record<string, string>
   settings: UpdateSettings
   checking: boolean
   checked: string
@@ -70,7 +74,11 @@ export async function installHub(approvedTag?: string) {
       { action: 'install', channel: state.status?.settings.channel, tag: item.tag }, 200, undefined, 180000)
   } catch (error) {
     state.installing = false
-    throw error
+    // A lost submit response can mean the service already restarted.
+    // Never suggest a retry until an operator checks installation history.
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) throw error
+    state.result = 'uncertain'
+    return
   }
   // The service restarts now. The ring keeps turning until the new version answers.
   void waitForInstall(item.tag)

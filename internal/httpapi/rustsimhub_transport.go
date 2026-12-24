@@ -70,6 +70,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 409, "rsh_update_failed", "Receipt unavailable", "")
 				return
 			}
+			api.hub.upgrades.receipt(in.ID, receipt)
 			writeJSON(w, 200, receipt)
 			return
 		}

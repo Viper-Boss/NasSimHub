@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/human-agent65535/modemdeck/internal/btlite"
 )
@@ -65,11 +66,13 @@ type release struct {
 	SHA256  []byte
 	Sig     []byte
 	Torrent *btlite.Hash
-	Asset   bool // published on GitHub under the standard address
+	Asset   bool   // published on GitHub under the standard address
+	Notes   string `json:"-"` // untrusted display text only; never cached or shared
 }
 
 type githubRelease struct {
 	Tag     string `json:"tag_name"`
+	Body    string `json:"body"`
 	Draft   bool   `json:"draft"`
 	Preview bool   `json:"prerelease"`
 	Assets  []struct {
@@ -82,6 +85,19 @@ type githubRelease struct {
 
 func hubName(arch string) string { return "nassimhub-linux-" + arch + ".tgz" }
 
+// Bound polling responses even for releases with very long Markdown bodies.
+func releaseNotes(body string) string {
+	body = strings.TrimSpace(body)
+	if len(body) <= 4096 {
+		return body
+	}
+	end := 4096 - len("…")
+	for !utf8.RuneStart(body[end]) {
+		end--
+	}
+	return body[:end] + "…"
+}
+
 func (m *Manager) fromGitHub(p product, rows []githubRelease) (out []release, feeds map[string]bool) {
 	feeds = map[string]bool{}
 	for _, row := range rows {
@@ -93,6 +109,7 @@ func (m *Manager) fromGitHub(p product, rows []githubRelease) (out []release, fe
 			names[a.Name] = a.State == "" || a.State == "uploaded"
 		}
 		feeds[row.Tag] = names[p.feedName()]
+		notes := releaseNotes(row.Body)
 		for _, a := range row.Assets {
 			r := release{Tag: row.Tag, Preview: row.Preview || previewTag.MatchString(row.Tag), Name: a.Name, Size: a.Size, Asset: true}
 			if !names[a.Name] {
@@ -108,6 +125,7 @@ func (m *Manager) fromGitHub(p product, rows []githubRelease) (out []release, fe
 				r.Kind = Hub
 			}
 			if m.acceptable(p, &r) {
+				r.Notes = notes
 				out = append(out, r)
 			}
 		}

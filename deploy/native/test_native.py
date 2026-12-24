@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -114,6 +115,77 @@ class NativeTests(unittest.TestCase):
     def test_failed_rollback_is_reported(self):
         with patch.object(native,'restart',native.switch),patch.object(native,'healthy',return_value=False):
             self.assertEqual(native.activate(self.old,self.new,self.tag),'rollback_failed')
+
+    def make_history(self):
+        releases = self.root / 'releases'
+        history = []
+        for i in range(5):
+            tag = f'v1.16.{i}'
+            path = releases / f'native-{tag}-{9000-i}'
+            (path / 'web').mkdir(parents=True)
+            (path / 'web/index.html').write_text('<html>')
+            (path / 'web/modemdeck-build.json').write_text(json.dumps({'version': tag}))
+            for name in native.BINS:
+                (path / name).write_bytes(b'program')
+            for name in ('NATIVE_VERSION', 'BUILD'):
+                (path / name).write_text(tag + '\n')
+            (path / 'PREVIOUS').write_text(str(history[-1] if history else releases / 'original'))
+            history.append(path)
+        (self.root / 'current').symlink_to(history[-1])
+        return history
+
+    def test_reclaim_only_older_native_ancestors(self):
+        history = self.make_history()
+        backups = self.root / 'rollback'
+        backups.mkdir()
+        db = backups / 'modemdeck.db'
+        db.write_bytes(b'untouched')
+        orphan = self.root / 'releases/native-v1.0.0-1'
+        orphan.mkdir()
+        native.reclaim_native()
+        native.reclaim_native()
+        self.assertEqual([p.exists() for p in history], [False, False, True, True, True])
+        self.assertTrue(orphan.exists())
+        self.assertEqual(db.read_bytes(), b'untouched')
+
+    def test_reclaim_stops_on_journal_cycle_unknown_data_or_container_reference(self):
+        history = self.make_history()
+        journal = self.root / 'native-fnos-transaction.json'
+        journal.touch()
+        native.reclaim_native()
+        self.assertTrue(history[0].exists())
+        journal.unlink()
+        with patch.object(native, 'FNOS') as adapter:
+            adapter.retire_web.return_value = False
+            native.reclaim_native()
+            adapter.retire_web.assert_called_once_with(history[0])
+        self.assertTrue(history[0].exists())
+        extra = history[0] / 'personal.db'
+        extra.touch()
+        native.reclaim_native()
+        self.assertTrue(extra.exists())
+        extra.unlink()
+        (history[0] / 'PREVIOUS').write_text(str(history[-1]))
+        native.reclaim_native()
+        self.assertTrue(all(p.exists() for p in history))
+
+    def test_only_expired_owned_staging_is_reaped(self):
+        self.make_history()
+        root = self.root / 'releases'
+        stale, linked, fresh = [root / ('.native-' + name) for name in ('12345678','abcdefgh','1234abcd')]
+        unmarked = root / '.native-deadbeef'
+        for path in (stale, linked, fresh, unmarked):
+            path.mkdir()
+            (path / 'update.tgz').touch()
+            if path != unmarked:
+                (path / native.STAGING_MARKER).write_text(path.name)
+        (linked / 'release').symlink_to(self.old)
+        for path in (stale, linked, unmarked):
+            os.utime(path, (10, 10))
+        native.reclaim_native(staging=True)
+        self.assertFalse(stale.exists())
+        self.assertTrue(unmarked.exists())
+        self.assertTrue(linked.exists() and self.old.exists() and fresh.exists())
 
 if __name__=='__main__':
     unittest.main()

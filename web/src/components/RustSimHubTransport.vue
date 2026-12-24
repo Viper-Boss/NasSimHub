@@ -10,7 +10,7 @@ import { ApiError, type LineSummary } from '../api/types'
 import { fixtureMode, writeJSON, submitStickPackage, fetchStickRelease } from '../api/client'
 import { useI18n } from 'vue-i18n'
 import { updateWord } from '../i18n/autoUpdate'
-import { isWorking, progressOf, refreshUpdates, stickItems, useAutoUpdate } from '../state/autoUpdate'
+import { autoUpdateState, isWorking, progressOf, refreshUpdates, stickItems, useAutoUpdate } from '../state/autoUpdate'
 import UpdateRing from './UpdateRing.vue'
 import { requestConfirmation } from '../state/confirmation'
 import { transportWords } from '../i18n/rustSimHubTransport'
@@ -108,6 +108,8 @@ const ownerPass=ref('')
 const file=ref<File>()
 const upgrading=ref(false)
 const stopAfter=ref(false)
+const processed=ref(0), batchSize=ref(0)
+const noteNames=ref<Record<string,string>>({})
 const notes=ref<Record<string,string>>({})
 const eligible=computed(()=>devices.value.filter(d=>d.online && !d.in_call && networkIP(d)))
 type ReleasePackage={key:string;tag:string;name:string;size:number;digest:string}
@@ -210,7 +212,11 @@ async function grant(){
  if(!error.value){grantID.value='';await run('list')}
 }
 const readyEpoch=computed(()=>Math.max(0,...stickItems.value.filter(i=>i.phase==='ready').map(i=>i.epoch??0)))
-const outdated=computed(()=>eligible.value.filter(d=>installedVersion(d)>0 && installedVersion(d)<readyEpoch.value))
+const outdated=computed(()=>eligible.value.filter(d=>{
+  const board=autoUpdateState.status?.boards?.[d.id]
+  const epoch=board?stickItems.value.find(i=>i.kind===board && i.phase==='ready')?.epoch:readyEpoch.value
+  return installedVersion(d)>0 && installedVersion(d)<(epoch??0)
+}))
 const chosen=computed(()=>outdated.value.filter(d=>cachedSelection.value.includes(d.id)))
 const cacheLogin=computed(()=>chosen.value.some(d=>!d.update_authorized))
 type Preview={epoch:number;manifest_sha256:string;state:string;verified:boolean;request_id?:string;board?:string}
@@ -240,6 +246,9 @@ async function upgrade(cached=false){
   stopAfter.value=false
   error.value=''
   notes.value={}
+  processed.value=0
+  batchSize.value=targets.length
+  noteNames.value=Object.fromEntries(targets.map(d=>[d.id,networkIP(d)||'…'+d.id.slice(-8)]))
   const legacyAuth={username:ownerName.value.normalize('NFC'),password:ownerPass.value.normalize('NFC')}
   ownerPass.value=''
   const version=installedVersion
@@ -276,6 +285,7 @@ async function upgrade(cached=false){
       try{preview=await post()}catch(e){
         if(!cached || !(e instanceof ApiError) || e.code!=='rsh_current')throw e
         notes.value[id]=updateWord(locale.value,'skipped')
+        processed.value++
         continue
       }
       if(preview.state!=='preview'||preview.verified!==true||!Number.isSafeInteger(preview.epoch)||
@@ -285,6 +295,7 @@ async function upgrade(cached=false){
         notes.value[id]=words.value.cancel
         break
       }
+      notes.value[id]=updateWord(locale.value,'transmitting')+' · '+stickVersion(preview.epoch)
       const receipt=await post(preview.manifest_sha256,preview.board)
       if(receipt.state!=='received' || receipt.epoch!==preview.epoch || receipt.manifest_sha256!==preview.manifest_sha256 || !receipt.request_id) throw Error()
       notes.value[id]=words.value.queued
@@ -314,19 +325,23 @@ async function upgrade(cached=false){
               }
             }catch{if(failure===words.value.rollbackDetected)throw Error()}
           }
-          if(!confirmed)continue
+          if(!confirmed){notes.value[id]=updateWord(locale.value,'awaiting');continue}
           const result=observe({...live,version:version(live),registered:!target.registered||live.registered})
         if(result==='rollback'||result==='unhealthy'){
           failure=result==='rollback'?words.value.rollbackDetected:words.value.healthFailed
           throw Error()
         }
-        if(result==='waiting')continue
+        if(result==='waiting'){
+          notes.value[id]=updateWord(locale.value,'verifyingHealth')
+          continue
+        }
         ready=result==='ready'
         notes.value[id]=words.value.running+' · '+stickVersion(receipt.epoch)+' · '+(ready?2:1)+' / 2'
         if(ready)break
       }
       if(!confirmed)failure=words.value.unconfirmedReceipt
       if(!ready) throw Error()
+      processed.value++
     }
   } catch (cause) {
     if(cause instanceof ApiError && cause.code?.startsWith("rsh_update_"))failure+=" · "+cause.code
@@ -549,6 +564,12 @@ onUnmounted(() => {
       <div class="rsh-row"><button type="submit" :disabled="busy || upgrading || fixtureMode">{{ editing ? words.save : words.pair }}</button><button v-if="editing" type="button" @click="editing = ''">{{ words.cancel }}</button><small>{{ words.order }}</small></div>
     </form>
     </details>
+    <div v-if="batchSize" class="batch-progress">
+      <label>{{ updateWord(locale,'completed') }} · {{processed}} / {{batchSize}}
+        <progress :max="batchSize" :value="processed"/>
+      </label>
+      <p v-for="(note,id) in notes" :key="id" role="status">{{noteNames[id]}} · {{note}}</p>
+    </div>
     <form v-if="stickItems.length" class="lan-update" autocomplete="off" @submit.prevent="upgrade(true)">
       <div class="rsh-row">
         <h3><UpdateRing :size="30" :progress="progressOf(stickItems)" :active="upgrading||isWorking(stickItems)" :ready="!!readyEpoch&&!upgrading"/>{{updateWord(locale,'stick')}} {{stickVersion(readyEpoch || stickItems[0]?.epoch)}}</h3>
@@ -568,7 +589,6 @@ onUnmounted(() => {
         <button v-if="upgrading" type="button" :disabled="stopAfter" @click="stopAfter=true">{{words.cancelBatch}}</button>
         <button v-else class="primary" type="submit" :disabled="fixtureMode||busy||catalogBusy||stale||!chosen.length||chosen.length!==cachedSelection.length">{{updateWord(locale,'updateAll')}}</button>
       </div>
-      <p v-for="(note,id) in notes" :key="id" role="status">{{id}} · {{note}}</p>
     </form>
     <details v-if="devices.length || upgrading || Object.keys(notes).length">
       <summary class="ui-disclosure-summary">{{ words.upgrade }}<span v-if="catalog.length"> · {{catalog.length}} {{words.catalogPackages}}</span></summary>
@@ -620,7 +640,6 @@ onUnmounted(() => {
           <button v-if="upgrading" type="button" :disabled="stopAfter" @click="stopAfter=true">{{words.cancelBatch}}</button>
           <button v-else type="submit" :disabled="busy || catalogBusy || stale || !file || !eligible.some(d=>selected.includes(d.id))">{{words.check}}</button>
         </div>
-        <p v-for="(note,id) in notes" :key="id" role="status">{{id}} · {{note}}</p>
       </form>
     </details>
     <p v-if="error" role="alert" class="rsh-error">{{ error }}</p>
@@ -686,6 +705,9 @@ onUnmounted(() => {
   </section>
 </template>
 <style scoped>
+.batch-progress{display:grid;gap:6px;overflow-wrap:anywhere}
+.batch-progress label{display:grid;gap:4px}
+.batch-progress progress{accent-color:var(--accent);width:100%;height:8px}
 .rsh-transport{margin-top:20px;padding:clamp(14px,3vw,20px);border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow-wrap:anywhere}
 .rsh-transport h2,.rsh-transport h3{margin:0;font-size:17px}
 .rsh-transport p,.rsh-transport small,.rsh-transport code{color:var(--muted);line-height:1.6}

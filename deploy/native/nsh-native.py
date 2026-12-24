@@ -191,7 +191,106 @@ def activate(previous, release, tag):
         return 'rollback'
     return 'success'
 
+def managed_directory(path):
+    info = path.lstat()
+    return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and not info.st_mode & 0o022 and path.resolve(strict=True) == path)
+
+def release_metadata(path):
+    """Only follow the installer's own, validated PREVIOUS chain."""
+    require(path.parent == ROOT / 'releases' and managed_directory(path))
+    for name in ('PREVIOUS', 'BUILD', 'NATIVE_VERSION', *BINS):
+        info = (path / name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and not info.st_mode & 0o022 and info.st_size > 0)
+    tag = (path / 'NATIVE_VERSION').read_text().strip()
+    require(TAG.fullmatch(tag) and (path / 'BUILD').read_text().strip() == tag)
+    require(re.fullmatch('native-' + re.escape(tag) + '-[0-9]+', path.name))
+    require(managed_directory(path / 'web'))
+    index = (path / 'web/index.html').lstat()
+    require(stat.S_ISREG(index.st_mode) and index.st_size > 0)
+    build = path / 'web/modemdeck-build.json'
+    require(stat.S_ISREG(build.lstat().st_mode) and json.loads(build.read_bytes())['version'] == tag)
+    return Path((path / 'PREVIOUS').read_text().strip())
+
+STAGING_MARKER = '.nassimhub-staging-v1'
+
+def removable_tree(path, staging=False):
+    # Installer output is regular files and directories only. Never cross
+    # nested mounts (including bind mounts), even within the web subtree.
+    allowed = {'web', *BINS, 'PREVIOUS', 'NATIVE_VERSION', 'BUILD',
+               'nginx.conf', 'nginx-entrypoint.sh', 'nginx-proxy-common.conf'}
+    if staging:
+        for item in path.iterdir():
+            if item.name == 'release' and managed_directory(item):
+                continue
+            if (item.name not in {'update.tgz', 'update.tgz.sig', STAGING_MARKER}
+                    or not stat.S_ISREG(item.lstat().st_mode)):
+                return False
+        marker = path / STAGING_MARKER
+        if not marker.exists() or marker.stat().st_size > 128 or marker.read_text() != path.name:
+            return False
+        contents = path / 'release'
+    else:
+        contents = path
+    if contents.exists():
+        if not managed_directory(contents):
+            return False
+        for item in contents.iterdir():
+            if item.name == 'web' and managed_directory(item):
+                continue
+            if item.name == 'web' or item.name not in allowed or not stat.S_ISREG(item.lstat().st_mode):
+                return False
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        target = Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))
+        if target == path or path in target.parents:
+            return False
+    for count, item in enumerate(path.rglob('*'), 1):
+        info = item.lstat()
+        if (count > 12000 or info.st_uid != os.geteuid() or info.st_mode & 0o022
+                or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
+            return False
+    return True
+
+def reclaim_native(staging=False):
+    """Best effort under native.lock. Never traverse rollback or data."""
+    releases = ROOT / 'releases'
+    journal = ROOT / 'native-fnos-transaction.json'
+    try:
+        if not managed_directory(releases) or journal.exists() or journal.is_symlink():
+            return
+        current = (ROOT / 'current').resolve(strict=True)
+        require(current.parent == releases and managed_directory(current))
+        if staging:
+            cutoff = time.time() - 24 * 3600
+            removed = 0
+            for path in releases.iterdir():
+                if (path != current and re.fullmatch(r'\.native-[a-z0-9_]{8}', path.name)
+                        and managed_directory(path) and path.stat().st_mtime < cutoff
+                        and removable_tree(path, staging=True)):
+                    shutil.rmtree(path)
+                    removed += 1
+                    if removed == 4:
+                        break
+            return
+        # Keep current and two actual predecessors, never order by mtime.
+        chain = []
+        path = current
+        while path.parent == releases and re.fullmatch(r'native-v.+-[0-9]+', path.name) and path.exists():
+            require(path not in chain and len(chain) < 256)
+            chain.append(path)
+            path = release_metadata(path)
+        for retired in list(reversed(chain[3:]))[:2]:
+            if (not removable_tree(retired) or (ROOT / 'current').resolve(strict=True) != current
+                    or (FNOS and not FNOS.retire_web(retired))):
+                break
+            shutil.rmtree(retired)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        # A failed cleanup cannot turn a healthy deployment into a failed one.
+        print(f'native retirement skipped: {type(error).__name__}', file=sys.stderr)
+
 def install(tag):
+    reclaim_native(staging=True)
     require(ARCH and KEY.is_file() and shutil.disk_usage(ROOT).free>880*MIB)
     previous=(ROOT/'current').resolve(strict=True)
     require(previous.parent==ROOT/'releases' and previous.stat().st_uid==0)
@@ -202,6 +301,7 @@ def install(tag):
     require(version(tag)>version(current))
     with tempfile.TemporaryDirectory(prefix='.native-',dir=ROOT/'releases') as directory:
         temp=Path(directory)
+        (temp / STAGING_MARKER).write_text(temp.name)
         archive=temp/'update.tgz'
         if not cached(tag,archive):
             download(tag,archive)
@@ -270,6 +370,8 @@ def main():
             state = 'failed'
         setstatus(tag,state)
         request.unlink(missing_ok=True)
+        if state == 'success':
+            reclaim_native()
         return 0 if state!='rollback_failed' else 1
 
 if __name__=='__main__':
