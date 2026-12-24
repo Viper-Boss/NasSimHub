@@ -32,13 +32,24 @@ export function analyzeSms(value: string): SmsInsight {
 
 // A conversation may contain several kinds of incoming SMS. A preview is
 // used only before that exact message has been loaded with its direction.
-export function threadTopics(thread: MessageThread, messages: readonly Message[] = []) {
+export function threadFacets(thread: MessageThread, messages: readonly Message[] = []) {
   const topics = new Set<SmsCategory>()
+  // A service number may carry messages from different companies. Keep
+  // categories for each signature separate, even within the same thread.
+  const bySignature = new Map<string, Set<SmsCategory>>()
   let loaded = false
-  const include = (text:string) => {
+  const include = (text: string) => {
     const row = analyzeSms(text)
-    topics.add(row.category)
-    if ((row.category === 'bill' || row.category === 'code') && /银行|建行|工行|农行|招行|中行/.test(smsSignature(text))) topics.add('bank')
+    const source = canonicalSignature(row.source.trim())
+    const group = source ? bySignature.get(source) ?? new Set<SmsCategory>() : undefined
+    if (group) bySignature.set(source, group)
+    const add = (category: SmsCategory) => {
+      topics.add(category)
+      group?.add(category)
+    }
+    const bank = /银行/.test(source) && row.category !== 'promo'
+    if (bank) add('bank')
+    if (!bank || row.category !== 'normal') add(row.category)
   }
   for (const m of messages) {
     if (m.line_id !== thread.line_id || m.peer !== thread.peer) continue
@@ -46,7 +57,11 @@ export function threadTopics(thread: MessageThread, messages: readonly Message[]
     if (m.direction === 'incoming') include(m.content)
   }
   if (!loaded && thread.last_content) include(thread.last_content)
-  return topics
+  return { topics, bySignature }
+}
+
+export function threadTopics(thread: MessageThread, messages: readonly Message[] = []) {
+  return threadFacets(thread, messages).topics
 }
 
 export type CodeSuggestion = {
@@ -96,21 +111,29 @@ const signatureAliases: Record<string, string> = {
   '招商银行信用卡': '招商银行', '招商银行': '招商银行'
 }
 
+function canonicalSignature(source: string) {
+  return Object.hasOwn(signatureAliases, source) ? signatureAliases[source]! : source
+}
+
 export function smsSignature(content: string): string {
-  const source = analyzeSms(content).source.trim()
-  return Object.hasOwn(signatureAliases,source) ? signatureAliases[source]! : source
+  return canonicalSignature(analyzeSms(content).source.trim())
 }
 
 // A reversible view filter, not a contact merge or authenticated identity.
-export function signatureGroups(threads: readonly MessageThread[]) {
+export function signatureGroups(
+  threads: readonly MessageThread[],
+  index?: ReadonlyMap<string, ReturnType<typeof threadFacets>>
+) {
   const groups = new Map<string, { source: string; keys: string[]; unread: number }>()
   for (const thread of threads) {
-    const source = smsSignature(thread.last_content || '')
-    if (!source) continue
-    const group = groups.get(source) || { source, keys: [], unread: 0 }
-    group.keys.push(thread.key)
-    group.unread += thread.unread_count || (thread.marked_unread ? 1 : 0)
-    groups.set(source, group)
+    const facets = index ? index.get(thread.key) : threadFacets(thread)
+    if (!facets) continue
+    for (const source of facets.bySignature.keys()) {
+      const group = groups.get(source) || { source, keys: [], unread: 0 }
+      group.keys.push(thread.key)
+      group.unread += thread.unread_count || (thread.marked_unread ? 1 : 0)
+      groups.set(source, group)
+    }
   }
   return [...groups.values()]
 }

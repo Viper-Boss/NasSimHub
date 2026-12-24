@@ -32,7 +32,7 @@ import SmsCodeShelf from '../components/SmsCodeShelf.vue'
 import SelectControl from '../components/SelectControl.vue'
 import SimOverviewButton from '../components/SimOverviewButton.vue'
 import SmsCodeButton from '../components/SmsCodeButton.vue'
-import { analyzeSms, signatureGroups, threadTopics, type SmsCategory } from '../utils/smsInsight'
+import { analyzeSms, signatureGroups, threadFacets, type SmsCategory } from '../utils/smsInsight'
 import { groupedPhone, messageTime } from '../utils/homesimDisplay'
 import SearchField from '../components/SearchField.vue'
 import SelectableListRow from '../components/SelectableListRow.vue'
@@ -156,20 +156,55 @@ const lineFilterKey = ref('all')
 const signatureFilter = ref('')
 const topicFilter = ref('')
 const topics: SmsCategory[] = ['code','bank','bill','courier','carrier','promo']
-const topicMap = computed(() => {
-  const results = new Map<string,Set<SmsCategory>>()
+const facetIndex = computed(() => {
+  const results = new Map<string, ReturnType<typeof threadFacets>>()
   for (const thread of threadsResource.data) {
     if (lineFilterKey.value !== 'all' && thread.line_id !== lineFilterKey.value) continue
-    results.set(thread.key, threadTopics(thread,messageResources[thread.key]?.data))
+    results.set(thread.key, threadFacets(thread, messageResources[thread.key]?.data))
   }
   return results
 })
-const topicOptions = computed(() => [{value:'', label:t('common.all')}, ...topics.map(key=>({
-  value:key, label:t('homesim.category.'+key)+' · '+[...topicMap.value.values()].filter(group=>group.has(key)).length
-}))])
-const senderGroups = computed(() => signatureGroups(
-  threadsResource.data.filter(thread => lineFilterKey.value === 'all' || thread.line_id === lineFilterKey.value)
-))
+const topicMap = computed(() => {
+  const results = new Map<string, Set<SmsCategory>>()
+  for (const [key, facets] of facetIndex.value) {
+    const matches = signatureFilter.value ? facets.bySignature.get(signatureFilter.value) : facets.topics
+    if (matches) results.set(key, matches)
+  }
+  return results
+})
+const topicOptions = computed(() => [
+  { value: '', label: t('homesim.allTopics') },
+  ...topics.map(key => ({
+    value: key,
+    label: t('homesim.category.' + key) + ' · ' + [...topicMap.value.values()].filter(group => group.has(key)).length
+  }))
+])
+const senderGroups = computed(() => signatureGroups(threadsResource.data, facetIndex.value))
+const signatureOptions = computed(() => [
+  { value: '', label: t('homesim.allSignatures') },
+  ...senderGroups.value.map(({ source, keys, unread }) => {
+    const count = topicFilter.value
+      ? keys.filter(key => facetIndex.value.get(key)?.bySignature.get(source)?.has(topicFilter.value as SmsCategory)).length
+      : keys.length
+    return {
+      value: source,
+      label: source,
+      description: count + ' ' + t('homesim.senderNumbers') + (unread && !topicFilter.value ? ' · ●' : ''),
+      disabled: !count
+    }
+  })
+])
+
+// The pane clips its children above the mobile navigation. Make long menus
+// scroll inside the available space, including when the OTP shelf is visible.
+function fitSmsOptions(event: Event) {
+  const row = event.currentTarget as HTMLElement
+  const pane = row.closest('.list-pane')
+  if (pane) {
+    const space = pane.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom
+    row.style.setProperty('--sms-options-height', Math.max(60, space - 8) + 'px')
+  }
+}
 const messageFilter = ref<MessageReadFilter>(
   props.embeddedThreadKey || props.embeddedCompose
     ? 'all'
@@ -312,10 +347,6 @@ const messageFilters = computed<Array<{ value: MessageReadFilter; label: string 
   { value: 'unread', label: t('messages.unread') },
   { value: 'read', label: t('messages.read') }
 ])
-const signatureKeys = computed(() => {
-  const group = senderGroups.value.find(item => item.source === signatureFilter.value)
-  return group ? new Set(group.keys) : undefined
-})
 watch(senderGroups, groups => {
   if (threadsResource.status === 'ready' && !groups.some(item => item.source === signatureFilter.value)) {
     signatureFilter.value = ''
@@ -330,7 +361,7 @@ const filteredThreads = computed(() => {
       : lines.value.find(line => lineKey(line) === lineFilterKey.value)
   return threadsResource.data.filter(thread => {
     if (topicFilter.value && !topicMap.value.get(thread.key)?.has(topicFilter.value as SmsCategory)) return false
-    if (signatureKeys.value && !signatureKeys.value.has(thread.key)) return false
+    if (signatureFilter.value && !topicMap.value.has(thread.key)) return false
     if (filteredLine && !threadUsesLine(thread, filteredLine)) return false
     if (favoriteOnly.value && !thread.favorite) return false
     if (
@@ -1122,7 +1153,7 @@ onBeforeUnmount(() => {
     :batch-selecting="selecting"
   >
     <template #before-list>
-      <div v-show="!selecting" class="message-codes-pane">
+      <div v-show="!selecting && !signatureFilter && !topicFilter" class="message-codes-pane">
         <SmsCodeShelf
           v-if="threadsResource.status === 'ready'"
           :threads="threadsResource.data"
@@ -1209,17 +1240,22 @@ onBeforeUnmount(() => {
           />
         </template>
       </CommunicationListToolbar>
-      <div v-if="!selecting && (threadsResource.data.length || topicFilter)" class="homesim-signature-filter">
-        <label><span>{{ t('homesim.topic') }}</span>
-          <SelectControl v-model="topicFilter" :label="t('homesim.topic')" :options="topicOptions" />
-        </label>
-        <small v-if="topicFilter">{{ t('homesim.topicHelp') }}</small>
-      </div>
-      <div v-if="senderGroups.length && !selecting" class="homesim-signature-filter">
-        <label><span>{{ t('homesim.signatureGroup') }}</span>
-          <SelectControl v-model="signatureFilter" :label="t('homesim.signatureGroup')" :options="[{ value: '', label: t('common.all') }, ...senderGroups.map(group => ({ value: group.source, label: `${group.source} · ${group.keys.length} ${t('homesim.senderNumbers')}${group.unread ? ' · ●' : ''}` }))]" />
-        </label>
-        <small v-if="signatureFilter">{{ t('homesim.signatureHint') }}</small>
+      <div
+        v-if="!selecting && (threadsResource.data.length || topicFilter || signatureFilter)"
+        class="homesim-signature-filter"
+        @pointerdown.capture="fitSmsOptions"
+        @keydown.capture="fitSmsOptions"
+      >
+        <SelectControl v-model="topicFilter" :label="t('homesim.topic')" :options="topicOptions" />
+        <SelectControl
+          v-if="senderGroups.length || signatureFilter"
+          v-model="signatureFilter"
+          :label="t('homesim.signatureGroup')"
+          :options="signatureOptions"
+        />
+        <small v-if="signatureFilter || topicFilter">
+          {{ signatureFilter ? t('homesim.signatureHint') : t('homesim.topicHelp') }}
+        </small>
       </div>
       <p
         v-if="
@@ -1314,6 +1350,7 @@ onBeforeUnmount(() => {
                 :has-draft="Boolean(replies.get(thread.key)?.trim())"
                 :name="displayNameForThread(thread)"
                 :peer="threadDisplayNumber(thread)"
+                :show-sender="Boolean(signatureFilter || topicFilter)"
                 :avatar="avatarForNumber(thread.peer)"
                 :contact-bound="Boolean(thread.contact_id || contactForNumber(thread.peer))"
                 :line="lineTagLine(lineForThread(thread), thread.line_id)"
@@ -1739,11 +1776,22 @@ onBeforeUnmount(() => {
 .message-codes-pane:empty { display: none; }
 .messages-workspace > :deep(.list-pane) { grid-area: 2 / 1; }
 .messages-workspace:not(.is-embedded) > .conversation-pane { grid-area: 1 / 2 / span 2; }
-.homesim-signature-filter { padding: 6px 12px; }
-.homesim-signature-filter label > span { flex-shrink: 0; font-size: .8rem; color: var(--muted); }
+.homesim-signature-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 6px;
+  padding: 6px 12px;
+}
+.homesim-signature-filter > :only-child,
+.homesim-signature-filter > small { grid-column: 1 / -1; margin: 0; }
+.homesim-signature-filter :deep(.select-control__trigger) { gap: 4px; padding-inline: 8px; }
+.homesim-signature-filter :deep(.select-control__options) {
+  max-height: min(320px, var(--sms-options-height, 30dvh));
+  min-width: 180px;
+}
+.homesim-signature-filter > :nth-child(2) :deep(.select-control__options) { left: auto; }
 .message-row--outgoing .message-bubble > span { color: inherit; opacity: .92; }
 
-.homesim-signature-filter label > :deep(.select-control) { min-width: 0; }
 .thread-context { display: none; }
 
 
