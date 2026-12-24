@@ -836,6 +836,17 @@ private struct ModemDeckDeskHandoffView: View {
     @State private var busy = false
     @State private var receiving = false
 
+    private func sourceLine(_ call: ModemDeckCallSession) -> String {
+        guard let line = controller.bootstrap?.lineCatalog.first(where: { $0.id == call.lineId }) else {
+            return text("线路信息暂不可用", "Line unavailable")
+        }
+        let number = line.phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let carrier = line.operatorName.isEmpty ? line.networkName : line.operatorName
+        let label = number.isEmpty ? line.lineLabel : number
+        let detail = [carrier, label].filter { !$0.isEmpty }.joined(separator: " · ")
+        return detail.isEmpty ? text("未上报号码", "Number unavailable") : detail
+    }
+
     private func text(_ zh: String, _ en: String) -> String { controller.text(zh, en) }
 
     var body: some View {
@@ -844,7 +855,7 @@ private struct ModemDeckDeskHandoffView: View {
                 if let target {
                     Section {
                         Text(target.displayName ?? target.remoteNumber).font(.headline)
-                        Text(target.lineId).foregroundStyle(.secondary)
+                        Text(sourceLine(target)).foregroundStyle(.secondary)
                         if !ticket.isEmpty {
                             if invited {
                                 Text(text("座机已授权，可在本机接听。", "Desk phone approved. Accept on this device."))
@@ -865,7 +876,7 @@ private struct ModemDeckDeskHandoffView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(call.displayName ?? call.remoteNumber).font(.headline)
-                                    Text(call.lineId).foregroundStyle(.secondary)
+                                    Text(sourceLine(call)).foregroundStyle(.secondary)
                                 }
                             }
                         }
