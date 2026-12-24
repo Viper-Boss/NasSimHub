@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
 import {
   Circle,
@@ -117,6 +117,7 @@ function dismissFraudGuard(): void {
   callState.fraudGuard = false
 }
 
+const LineSuggestion = defineAsyncComponent(() => import('./LineSuggestion.vue'))
 const lines = computed(() => bootstrapResource.data?.lines || [])
 const voiceCallingAvailable = computed(
   () =>
@@ -724,6 +725,14 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </div>
+
+              <LineSuggestion
+                v-if="!selectedOfflineLine && !activeCallPresent && dialLines.length > 1 && number.trim() && !dialTarget.error"
+                :lines="dialLines"
+                :occupied="occupiedLineIDs"
+                :target="dialTarget.normalized"
+                :selected="selectedLineId"
+              />
 
               <p v-if="dialerRecordingState.error" class="dialer-recording__error" role="alert">
                 {{ dialerRecordingState.error }}
