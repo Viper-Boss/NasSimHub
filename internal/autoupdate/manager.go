@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -311,11 +312,18 @@ func (m *Manager) StickPackage(board string) ([]byte, uint64, error) {
 	m.mu.Lock()
 	c := m.ready[board]
 	allowed := c != nil && (!c.release.Preview || m.settings.Channel == "beta")
-	m.mu.Unlock()
 	if !allowed || board == Hub {
+		m.mu.Unlock()
 		return nil, 0, errRelease
 	}
-	data, err := os.ReadFile(c.path)
+	// Pin this reader before a new round can replace or expire its package.
+	file, err := os.Open(c.path)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, c.release.Size+1))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -332,6 +340,7 @@ func (m *Manager) Run(ctx context.Context) {
 		m.mu.Unlock()
 	}()
 	m.restore()
+	m.pruneCache(time.Now())
 	// Leave the first minute to starting the phone services.
 	next := time.NewTimer(time.Minute)
 	refresh := time.NewTicker(feedEvery)
@@ -349,6 +358,7 @@ func (m *Manager) Run(ctx context.Context) {
 			m.mu.Unlock()
 		case <-next.C:
 		case <-refresh.C:
+			m.pruneCache(time.Now())
 			m.keepFeeds(ctx)
 			continue
 		}
@@ -601,8 +611,16 @@ func (m *Manager) fetch(ctx context.Context, r *release, settings Settings) erro
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if !realDirectory(dir) {
+		return errRelease
+	}
 	part := filepath.Join(dir, "download.part")
-	file, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if info, err := os.Lstat(part); err == nil && info.Mode().IsRegular() {
+		if err := os.Remove(part); err != nil {
+			return err
+		}
+	}
+	file, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -681,10 +699,10 @@ func (m *Manager) accept(r *release, file *os.File, part string) error {
 		return err
 	}
 	dir := m.path(r.Kind, r.Tag)
-	if err := os.RemoveAll(dir); err != nil {
+	if err := m.removeCache(r.Kind, r.Tag, time.Time{}); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, r.Name)
@@ -731,8 +749,8 @@ func (m *Manager) keep(r *release, path string, data []byte) error {
 			m.client.Remove(old.hash)
 		}
 		old.file.Close()
-		if old.path != path {
-			_ = os.RemoveAll(filepath.Dir(old.path))
+		if old.release.Tag != r.Tag {
+			_ = m.removeCache(r.Kind, old.release.Tag, time.Time{})
 		}
 	}
 	m.ready[r.Kind] = next
@@ -753,14 +771,16 @@ func (m *Manager) share(c *cached) {
 // restore verifies packages left by an earlier run before using them.
 func (m *Manager) restore() {
 	for _, kind := range append([]string{Hub}, Boards...) {
+		if !realDirectory(m.path(kind)) {
+			continue
+		}
 		tags, _ := os.ReadDir(m.path(kind))
 		var best *release
 		var path string
 		var content []byte
 		for _, tag := range tags {
 			dir := m.path(kind, tag.Name())
-			if !tag.IsDir() {
-				_ = os.Remove(dir)
+			if !tag.IsDir() || !releaseTag.MatchString(tag.Name()) {
 				continue
 			}
 			r, data := m.load(kind, tag.Name())
@@ -770,17 +790,8 @@ func (m *Manager) restore() {
 			if r != nil && r.Preview && !optedIn {
 				continue
 			}
-			if r == nil && kind != Hub {
-				if _, err := os.Stat(filepath.Join(dir, "channel")); os.IsNotExist(err) {
-					continue
-				}
-			}
 			if r == nil || best != nil && !m.newer(r, best) {
-				_ = os.RemoveAll(dir)
 				continue
-			}
-			if best != nil {
-				_ = os.RemoveAll(filepath.Dir(path))
 			}
 			best, path, content = r, filepath.Join(dir, r.Name), data
 		}

@@ -53,6 +53,45 @@ class FnOS:
                             and not path.stat().st_mode & 0o022)
         return path
 
+    def retire_web(self, release):
+        """Only retire the stopped, labelled predecessor created by activate()."""
+        ids = self.run('docker', 'ps', '-aq', '--no-trunc', timeout=8).decode().split()
+        if not ids or len(ids) > 256 or not all(re.fullmatch('[a-f0-9]{64}', cid) for cid in ids):
+            return False
+        lines = self.run('docker', 'inspect', '--type', 'container', '--format',
+                         '{{json .Mounts}}', *ids, timeout=12).splitlines()
+        if len(lines) != len(ids):
+            return False
+        refs = []
+        for cid, line in zip(ids, lines):
+            for mount in json.loads(line) or []:
+                if not mount.get('Source'):
+                    continue
+                source = Path(mount['Source']).resolve()
+                if source == release or release in source.parents:
+                    if (source != release / 'web' or mount['Destination'] != '/opt/nassimhub-web'
+                            or mount['Type'] != 'bind' or mount['RW']):
+                        return False
+                    refs.append(cid)
+        if not refs:
+            return True
+        if len(refs) != 1:
+            return False
+        cid = refs[0]
+        archive = self.inspect(cid)
+        if not archive or archive['Id'] != cid:
+            return False
+        labels = archive['Config'].get('Labels') or {}
+        if (not re.fullmatch('/' + WEB + '-native-before-[0-9]+', archive['Name'])
+                or not re.fullmatch('[0-9]+', labels.get('nassimhub.native', ''))
+                or archive['State']['Status'] != 'exited'
+                or archive['HostConfig']['RestartPolicy']['Name'] != 'no'
+                or not archive['HostConfig']['ReadonlyRootfs']):
+            return False
+        # Use the immutable ID. No force, volume deletion or image cleanup.
+        self.run('docker', 'rm', cid, timeout=10)
+        return True
+
     def idle_sip(self):
         output = self.run('docker', 'exec', SIP, 'asterisk', '-C', SIP_CONFIG,
                           '-rx', 'core show channels count', timeout=10)

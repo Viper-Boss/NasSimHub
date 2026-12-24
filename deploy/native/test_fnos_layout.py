@@ -97,6 +97,31 @@ class FnOSTest(unittest.TestCase):
             self.assertEqual(db.execute('PRAGMA quick_check').fetchone(), ('ok',))
             self.assertEqual(db.execute('SELECT * FROM call_history').fetchall(), [('finished',)])
 
+    def test_only_installer_owned_archived_web_can_be_retired(self):
+        cid = 'a' * 64
+        container = self.adapter.containers[WEB]
+        container['Id'] = cid
+        container['Name'] = '/nassimhub-web-native-before-1234'
+        container['HostConfig'] = {'ReadonlyRootfs':True, 'RestartPolicy':{'Name':'no'}}
+        container['State'] = {'Status':'exited'}
+        self.adapter.containers[cid] = container
+        with patch.object(self.adapter, 'run') as run:
+            def respond(*args, **kwargs):
+                if args[1] == 'ps':
+                    return cid.encode()
+                if args[1] == 'inspect':
+                    return json.dumps(container['Mounts']).encode()
+                self.assertEqual(args, ('docker', 'rm', cid))
+            run.side_effect = respond
+            self.assertFalse(self.adapter.retire_web(self.old))
+            container['Config']['Labels'] = {'nassimhub.native':'1111'}
+            container['State']['Status'] = 'running'
+            self.assertFalse(self.adapter.retire_web(self.old))
+            container['State']['Status'] = 'exited'
+            self.assertTrue(self.adapter.retire_web(self.old))
+            self.assertEqual([call.args for call in run.call_args_list if call.args[1] == 'rm'],
+                             [('docker', 'rm', cid)])
+
     def assert_rollback(self):
         self.assertEqual((self.root / 'current').resolve(), self.old)
         self.assertEqual(self.adapter.inspect(WEB)['Id'], 'previous')
