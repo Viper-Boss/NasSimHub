@@ -140,6 +140,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/homesim/forwarders/history":  advAdmin,
 	"/api/v1/settings/homesim/forwarders/simulate": advAdmin,
 	"/api/v1/settings/hub/carrier-query":           advAdmin,
+	"/api/v1/settings/hub/activity":                advAdmin,
 	"/api/v1/settings/hub/upgrade-history":         advAdmin,
 	"/api/v1/settings/hub/upgrade":                 advAdmin,
 	"/api/v1/settings/hub/auto-update":             advAdmin,

@@ -9,6 +9,7 @@ import { getHubData, putHubData } from '../api/hubExtras'
 import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
 import { requestConfirmation } from '../state/confirmation'
+import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
 defineProps<{tab:string}>()
 const {locale}=useI18n()
@@ -246,10 +247,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     </template>
     <section v-if="tab!=='voice'" class="box">
       <h3><ShieldAlert :size="18"/>{{t.timeline}}<button class="text-button" type="button" :disabled="fixtureMode||!events.length" @click="action('read')"><CheckCheck :size="15"/>{{t.read}}</button></h3>
-      <div class="scroll">
-        <div v-for="item in events" :key="item.at+item.text" class="event" :class="{fresh:item.at>(status?.journal.readAt??0)}"><i :class="item.level"/><span>{{item.text}}</span><small>{{date(item.at)}}</small></div>
-        <p v-if="!events.length" class="empty">{{t.empty}}</p>
-      </div>
+      <CommunicationTimeline :events="events" :read-at="status?.journal.readAt ?? 0" />
       <button type="button" class="secondary-button" @click="download"><Download :size="15"/>{{ t.download }}</button><p>{{ t.exportHint }}</p>
     </section>
     <footer v-if="dirty||error||working||note"><span v-if="error" role="alert" class="warn">{{error}}</span><span v-else role="status">{{ working?t.saving:dirty?t.pending:note }}</span>

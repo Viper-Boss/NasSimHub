@@ -735,6 +735,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.homeSIMForwarderSimulate)
 	case "/api/v1/settings/hub/carrier-query":
 		api.carrierQuery(response, request)
+	case "/api/v1/settings/hub/activity":
+		api.getOnly(response, request, api.hubActivity)
 	case "/api/v1/settings/hub/upgrade-history":
 		api.getOnly(response, request, api.showUpgradeHistory)
 	case "/api/v1/settings/hub/upgrade":
