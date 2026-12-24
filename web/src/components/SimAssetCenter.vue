@@ -15,7 +15,7 @@ import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { assetLabels } from '../i18n/simAssets'
 import {
   emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
-  validBook, validStation, warnings,
+  validBook, validStation, warnings, keepUntil, dayDelta, renew, validRenewals,
   type AssetBook, type AssetScan, type CarrierReading, type SimRecord, type Station
 } from '../utils/simAssets'
 import { isLand } from './networkGlobeGeometry'
@@ -243,6 +243,7 @@ function numeric(event: Event) {
   return Number.isFinite(value) ? value : null
 }
 function edit(card?: SimRecord) {
+  renewalStart.value = today.value
   isNew.value = !card
   draft.value = card ? { ...card, history: card.history.slice() } : emptyRecord(newID())
 }
@@ -251,6 +252,7 @@ function editStation(profile?: Station, name = '') {
   stationDraft.value = profile ? { ...profile, name: profile.name || name } : emptyStation(newID())
 }
 const title = computed(() => draft.value ? isNew.value ? t.value.add : t.value.edit : isNew.value ? t.value.addStation : t.value.stationEdit)
+const renewalStart = ref('')
 const existing = computed(() => draft.value ? book.value.cards.some(c => c.id === draft.value?.id) : book.value.stations.some(s => s.id === stationDraft.value?.id))
 function close() {
   if (saving.value) return
@@ -278,6 +280,8 @@ async function save(remove = false) {
     next.cards = next.cards.filter(item => item.id !== card.id)
     if (!remove) {
       if (isManual(card.id) && !card.name.trim()) { failure.value = t.value.invalidName; return }
+      if (card.keepDays != null && !card.renewals?.length && renewalStart.value <= today.value) renew(card, renewalStart.value)
+      if (!validRenewals(card)) { failure.value = t.value.keepError; return }
       const history = card.history.slice()
       if(!validBook({cards:[card],stations:[]})){failure.value=hubWord('k180');return}
       if ([balance,gb,minutes,sms,bill].some(v=>v.value!==null)) {
@@ -346,7 +350,7 @@ async function save(remove = false) {
         <button v-for="row in alerted.slice(0, 3)" :key="row.card.id" @click="query = row.name; attention = true; expanded = row.card.id">
           <strong>{{ row.name }}</strong>
           <span v-for="alert in row.alerts" :key="alert">{{ t[alert] }}
-            {{ alert === 'low' ? amountLabel(row.money?.balance) : alert === 'idle' ? row.last : row.card.expires }}
+            {{ alert === 'low' ? amountLabel(row.money?.balance) : alert === 'idle' ? row.last : alert.startsWith('keep') ? keepUntil(row.card) : row.card.expires }}
           </span>
         </button>
         <button v-if="alerted.length > 3" @click="query = ''; attention = true">{{ t.all }} · {{ alerted.length }}</button>
@@ -390,6 +394,7 @@ async function save(remove = false) {
           </div>
         </div>
         <footer class="sim-meta">
+          <small v-if="keepUntil(row.card)">{{ t.keep }} · {{ keepUntil(row.card) }} · {{ t.left }} {{ Math.max(0,dayDelta(keepUntil(row.card),today)) }}</small>
           <small>{{ t.last }} {{ row.last || '—' }}</small>
           <small>{{ t.expires }} {{ row.card.expires || '—' }}</small>
           <span v-for="alert in row.alerts" :key="alert" class="sim-pill caution">{{ t[alert] }}</span>
@@ -476,6 +481,12 @@ async function save(remove = false) {
             <label>{{ t.threshold }}<input type="number" min="0" step="0.01" :value="draft.threshold ?? ''" @input="draft.threshold = numeric($event)" /></label>
             <label>{{ t.idleDays }}<input type="number" min="1" max="36500" :value="draft.idleDays ?? ''" @input="draft.idleDays = numeric($event)" /></label>
             <small class="span-all">{{ t.options }}</small>
+            <strong class="span-all">{{ t.keep }}</strong>
+            <label>{{ t.cycle }}<input type="number" min="1" max="3650" :value="draft.keepDays ?? ''" @input="draft.keepDays = numeric($event)" /></label>
+            <label v-if="!draft.renewals?.length">{{ t.resetAt }}<input v-model="renewalStart" type="date" :max="today" :required="!!draft.keepDays" /></label>
+            <button v-else class="sim-link" type="button" :disabled="!draft.keepDays || draft.renewals[0] === today" @click="renew(draft, today)">{{ t.restart }}</button>
+            <small class="span-all">{{ t.keepHelp }}</small>
+            <small v-if="draft.renewals?.length" class="span-all">{{ t.resets }} · {{ draft.renewals.join(' · ') }}</small>
             <div class="sim-toolbar span-all">
               <strong>{{ t.invoice }}</strong>
               <button class="sim-link" type="button" :disabled="!note" @click="extract">{{ t.capture }}</button>

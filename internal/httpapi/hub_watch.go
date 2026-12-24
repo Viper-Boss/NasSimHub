@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,7 +176,11 @@ func (api *API) hubWatch(ctx context.Context) {
 					h.failures[key] = 0
 				}
 				active := h.journal.Warnings[key]
-				change := (!active && h.failures[key] >= 2) || (active && !fail)
+				limit := 2
+				if strings.HasPrefix(key, "carrier:") || key == "rustsimhub:sim_locked" || key == "rustsimhub:sim_absent" {
+					limit = 1
+				}
+				change := (!active && h.failures[key] >= limit) || (active && !fail)
 				if change {
 					h.journal.Warnings[key] = fail
 				}
@@ -222,6 +227,7 @@ func (api *API) hubWatch(ctx context.Context) {
 				check("storage", "存储空间不足", *sample.Disk >= float64(opt.Disk))
 			}
 			if sample.Agent {
+				api.checkCarrierEvents(ctx, lines, now, check)
 				for _, desc := range h.observeSIM(lines) {
 					h.event("warning", desc)
 					alerts = append(alerts, desc)
@@ -240,7 +246,7 @@ func (api *API) hubWatch(ctx context.Context) {
 					check("fault:"+line.ID, description, reason != "")
 					if reason == "" && line.RegistrationStateKnown {
 						disabled := line.RadioDesiredEnabledKnown && !line.RadioDesiredEnabled
-						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3))
+						check("registration:"+line.ID, fmt.Sprintf("线路 %d 注册异常", i+1), !disabled && (line.EmergencyOnly || line.RegistrationStateCode == 3 || line.RegistrationStateCode == 0))
 					}
 					if repairable && opt.Repair > 0 && h.failures["fault:"+line.ID] >= 5 {
 						api.hubRepair(ctx, line, opt.Repair)

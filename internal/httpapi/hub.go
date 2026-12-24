@@ -154,6 +154,10 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, c := range book.Cards {
+				if !c.validRenewals() {
+					writeError(w, 400, "invalid_argument", "请核对保号周期和重计日期", "value")
+					return
+				}
 				if (c.QuietStart == nil) != (c.QuietEnd == nil) || (c.QuietStart != nil && (*c.QuietStart < 0 || *c.QuietStart > 23 || *c.QuietEnd < 0 || *c.QuietEnd > 23 || *c.QuietStart == *c.QuietEnd)) {
 					writeError(w, 400, "invalid_argument", "请检查静默时段", "value")
 					return

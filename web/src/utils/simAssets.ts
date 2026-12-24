@@ -22,6 +22,8 @@ export interface SimRecord {
   lastUse: string
   threshold: number | null
   idleDays: number | null
+  keepDays?: number | null
+  renewals?: string[]
   monthlyFee?: number | null
   quietStart?: number | null
   quietEnd?: number | null
@@ -60,6 +62,7 @@ export function validBook(value: AssetBook): boolean {
     value.cards.every(card => card && typeof card.id === 'string' && card.id &&
       [card.name, card.carrier, card.tag, card.plan, card.expires, card.lastUse, card.station].every(v => typeof v === 'string') &&
       (card.threshold === null || Number.isFinite(card.threshold)) &&
+      validRenewals(card) &&
       (card.idleDays === null || Number.isInteger(card.idleDays)) &&
       (card.monthlyFee==null || (Number.isFinite(card.monthlyFee) && card.monthlyFee>=0)) &&
       ((card.quietStart==null && card.quietEnd==null) || (card.quietStart!=null && card.quietEnd!=null &&
@@ -119,10 +122,28 @@ export function localDay(date = new Date()): string {
 export function dayDelta(after: string, before: string): number {
   return (Date.parse(after + 'T00:00:00Z') - Date.parse(before + 'T00:00:00Z')) / 86400000
 }
-export type AssetWarning = 'low' | 'due' | 'expired' | 'idle'
+export type AssetWarning = 'low' | 'due' | 'expired' | 'idle' | 'keepSoon' | 'keepLate'
+export function validRenewals(card: SimRecord) {
+  const days = card.renewals ?? []
+  return Array.isArray(days) && days.length <= 24 &&
+    days.every((day,i) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day &&
+      (!i || day < days[i-1]!)) &&
+    (card.keepDays == null || (Number.isInteger(card.keepDays) && card.keepDays >= 1 && card.keepDays <= 3650 && !!days.length))
+}
+export function keepUntil(card: SimRecord) {
+  if (!card.keepDays || !card.renewals?.[0] || !validRenewals(card)) return ''
+  return new Date(Date.parse(card.renewals[0]) + 86400000 * card.keepDays).toISOString().slice(0,10)
+}
+export function renew(card: SimRecord, day: string) {
+  if (!day || (card.renewals?.[0] ?? '') >= day) return
+  card.renewals = [day, ...(card.renewals ?? [])].slice(0,24)
+}
 export function warnings(card: SimRecord, amount: number | undefined, lastDay: string, today: string): AssetWarning[] {
   const result: AssetWarning[] = []
   if (amount !== undefined && card.threshold !== null && amount <= card.threshold) result.push('low')
+  const deadline = keepUntil(card)
+  if (deadline && dayDelta(deadline, today) <= 7) result.push(deadline <= today ? 'keepLate' : 'keepSoon')
   if (card.expires) {
     const remaining = dayDelta(card.expires, today)
     if (remaining < 0) result.push('expired')

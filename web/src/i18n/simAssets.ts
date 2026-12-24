@@ -1,4 +1,7 @@
 const zh = {
+  keep: '保号管家', cycle: '保号周期（天）', restart: '今天重新计时', resetAt: '首次计时日期', resets: '重计记录',
+  keepSoon: '即将到保号日', keepLate: '已到保号日', left: '剩余天数', keepError: '请设置保号周期和有效的起算日期。',
+  keepHelp: '按运营商规则手动确认续期后再重计，保存后生效。到期前 7 天提醒，后台推送需开启运维监控和通知。清空周期可暂停。',
   cards: 'SIM 资产', map: '网关地图', add: '登记 SIM 卡', edit: '编辑资产', history: '账单历史', refresh: '刷新数据',
   total: '登记线路', online: '已注册网络', alerts: '需关注', stations: '网关与节点', all: '全部', search: '搜索名称、运营商、标签',
   nothing: '没有匹配的资产', noCards: '尚未发现 SIM 卡。可以先登记未插入的卡。', admin: '仅管理员可查看 SIM 资产。',
@@ -17,6 +20,9 @@ const zh = {
   limit: '手动账单已达 100 条，请先删除不需要的记录。', options: '阈值留空即关闭对应提醒。到期前 7 天开始提醒。', loading: '正在读取资产…', update: '上次扫描', lastAuto: '通信记录', more: '显示更多', invalidName: '名称不能为空。', now: '截至', disconnectedDescription: '仅隐藏手动补记，原始短信请到消息页管理。'
 }
 const en: typeof zh = {
+  keep: 'SIM renewal', cycle: 'Renewal interval (days)', restart: 'Restart today', resetAt: 'Initial date', resets: 'Renewal log',
+  keepSoon: 'Renewal approaching', keepLate: 'Renewal due', left: 'Days left', keepError: 'Enter a valid renewal date and interval.',
+  keepHelp: 'Restart after confirming renewal with your carrier, then save. Alerts start 7 days before the deadline. Enable monitoring and notices for push alerts. Clear the interval to pause.',
   cards: 'SIM assets', map: 'Gateway map', add: 'Register SIM', edit: 'Edit asset', history: 'Billing history', refresh: 'Refresh',
   total: 'SIM records', online: 'Network registered', alerts: 'Needs attention', stations: 'Gateways & nodes', all: 'All', search: 'Search by name, carrier or tag',
   nothing: 'No matching records', noCards: 'No SIMs detected. Register a card to track it offline.', admin: 'SIM assets are visible to administrators only.',
