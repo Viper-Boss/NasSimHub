@@ -288,7 +288,7 @@ func (s *simStick) serveControl(conn net.Conn) {
 		s.smsSent[reqID]++
 		s.receiptCount[reqID]++
 		s.mu.Unlock()
-		writePipeJSON(conn, http.StatusOK, map[string]any{"ok": true, "operation_id": reqID})
+		writePipeJSON(conn, http.StatusOK, map[string]any{"sent": true, "segments": 1})
 	case req.Method == http.MethodPost && path == "/api/read-sync":
 		var payload struct {
 			ExpectedLineEpoch uint64          `json:"expected_line_epoch"`
@@ -815,5 +815,78 @@ func TestFourStickDirectPCMResumesAndRoutesBytesToSelectedStick(t *testing.T) {
 		if n != 0 {
 			t.Fatal("PCM reached a different simulated stick")
 		}
+	}
+}
+
+func TestReceiptDuringIncomingCallAndSMS(t *testing.T) {
+	ctx := context.Background()
+	f, sticks, _ := buildFourStickFleet(t)
+	st := sticks[0]
+	p := f.peers[st.agentID]
+	route := NetworkRoute{Address: "10.0.0.5", Certificate: fmt.Sprintf("%064x", 1)}
+	p.profile.Paths.WiFi = &route
+	p.profile.UpdatePin = route.Certificate
+	p.resources.Version = 220
+	target := UpdateTarget{Address: route.Address, Certificate: route.Certificate, LineEpoch: st.epoch, Installed: 220}
+	// Simulate an in-flight receipt after validation, without an external connection.
+	r, err := f.reserveUpdate(st.agentID, target, "receipt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reserveUpdate(st.agentID, target, "upload", true); err == nil {
+		t.Fatal("concurrent write admitted")
+	}
+	if err := f.Remove(st.agentID); err != ErrDenied {
+		t.Fatal("removal during observation", err)
+	}
+	st.mu.Lock()
+	st.active = &simStickCall{ID: "in-receipt", Direction: "incoming", State: "incoming"}
+	st.mu.Unlock()
+	if err := p.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.call) != 1 {
+		t.Fatal("receipt suppressed incoming call")
+	}
+	if _, err := f.CallAction(ctx, st.endpointID(), "in-receipt", "answer", agentclient.CallActionRequest{RequestID: "ans-receipt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SendMessage(ctx, agentclient.SendMessageRequest{LineID: st.endpointID(), Number: "+15550003333", Text: "fixture", RequestID: "sms-receipt"}); err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	sent, answered := st.smsSent["sms-receipt"], st.answerCalls
+	st.mu.Unlock()
+	if sent != 1 || answered != 1 {
+		t.Fatalf("sent=%d answered=%d", sent, answered)
+	}
+	r.release()
+	if p.updating || p.readingReceipt {
+		t.Fatal("receipt reservation leaked")
+	}
+}
+
+func TestUploadStillBlocksCallAndSMS(t *testing.T) {
+	ctx := context.Background()
+	f, sticks, _ := buildFourStickFleet(t)
+	st := sticks[0]
+	p := f.peers[st.agentID]
+	route := NetworkRoute{Address: "10.0.0.5", Certificate: fmt.Sprintf("%064x", 1)}
+	p.profile.Paths.WiFi = &route
+	p.resources.Version = 219
+	target := UpdateTarget{Address: route.Address, Certificate: route.Certificate, LineEpoch: st.epoch, Installed: 219}
+	if _, err := f.reserveUpdate(st.agentID, target, "receipt", true); err == nil {
+		t.Fatal("ungranted receipt")
+	}
+	r, err := f.reserveUpdate(st.agentID, target, "upload", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.release()
+	if _, err := f.CallAction(ctx, st.endpointID(), "fixture", "answer", agentclient.CallActionRequest{}); err != ErrDenied {
+		t.Fatal("call during upload", err)
+	}
+	if _, err := f.SendMessage(ctx, agentclient.SendMessageRequest{LineID: st.endpointID()}); err != ErrDenied {
+		t.Fatal("SMS during upload", err)
 	}
 }

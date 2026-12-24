@@ -63,7 +63,7 @@ type managedPeer struct {
 	readSync                          bool
 	afterSMS, afterCall, missedBefore int64
 	diagnostics                       Diagnostics
-	updating                          bool
+	updating, readingReceipt          bool
 	resources                         Resources
 	device                            Device
 	deviceTime                        time.Time
@@ -284,7 +284,7 @@ func (f *Fleet) Remove(id string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.updating || len(p.call) > 0 || p.client.OwnedCall() != "" {
+	if p.updating || p.readingReceipt || len(p.call) > 0 || p.client.OwnedCall() != "" {
 		return ErrDenied
 	}
 	if err := f.save(f.profiles(id)); err != nil {
@@ -317,7 +317,7 @@ func (f *Fleet) replacePaths(ctx context.Context, id string, paths Paths, revisi
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.updating || p.client.OwnedCall() != "" || len(p.call) > 0 {
+	if p.updating || p.readingReceipt || p.client.OwnedCall() != "" || len(p.call) > 0 {
 		return DeviceView{}, ErrDenied
 	}
 	if revision != 0 {

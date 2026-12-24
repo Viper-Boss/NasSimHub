@@ -451,8 +451,8 @@ func (api *API) refreshUpgrades(ctx context.Context, periodic bool) {
 			log.managed(op, "")
 		}
 	}
-	// Explicit receipt queries use the exclusive update path. Background
-	// observation must never reserve a stick while a call or SMS arrives.
+	// Background observation only consumes existing fleet snapshots. It must
+	// not open extra device sessions or contend with an installation.
 	if len(pending) > 0 && api.rustTransport != nil {
 		views := make(map[string]rustsimbt.DeviceView)
 		for _, d := range api.rustTransport.List() {
