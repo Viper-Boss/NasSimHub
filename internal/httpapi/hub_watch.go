@@ -177,7 +177,7 @@ func (api *API) hubWatch(ctx context.Context) {
 				}
 				active := h.journal.Warnings[key]
 				limit := 2
-				if strings.HasPrefix(key, "carrier:") || key == "rustsimhub:sim_locked" || key == "rustsimhub:sim_absent" {
+				if strings.HasPrefix(key, "carrier:") || strings.HasPrefix(key, "stick-sim:") {
 					limit = 1
 				}
 				change := (!active && h.failures[key] >= limit) || (active && !fail)
@@ -186,6 +186,9 @@ func (api *API) hubWatch(ctx context.Context) {
 				}
 				h.mu.Unlock()
 				if change {
+					if !fail && strings.HasPrefix(key, "keep") {
+						return
+					}
 					level := "warning"
 					if !fail {
 						level = "ok"
@@ -198,10 +201,11 @@ func (api *API) hubWatch(ctx context.Context) {
 			// Reuse the NAS notification queue, quiet hours and recovery
 			// debounce even when no browser is open. No subscriber data in notices.
 			if api.rustTransport != nil {
+				checkStickSIMs(api.rustTransport.List(), check)
 				counts := api.rustTransport.AlertCounts()
 				for _, item := range []struct{ code, label string }{
 					{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
-					{"sim_locked", "SIM 节点卡已锁定，请检查解锁状态"}, {"sim_absent", "SIM 节点未检测到卡"},
+
 					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
 					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
 					{"storage_error", "SIM 节点存储写入异常"},
