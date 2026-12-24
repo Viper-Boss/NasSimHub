@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion, stickVersion } from '../firmwareVersion'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fixtureMode } from '../api/client'
@@ -34,7 +35,7 @@ function change(part: Partial<UpdateSettings>) {
 }
 async function install(item: UpdateItem) {
   const approved = item.tag
-  if (await requestConfirmation({ title: word('installTitle') + approved, message: word('installText') })) await guard(() => installHub(approved), 'installFailed')
+  if (await requestConfirmation({ title: word('installTitle') + hubVersion(approved), message: word('installText') })) await guard(() => installHub(approved), 'installFailed')
 }
 const checked = (event: Event) => (event.target as HTMLInputElement).checked
 </script>
@@ -49,7 +50,7 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
       <li v-for="item in status.items" :key="item.kind">
         <UpdateRing :size="38" :progress="item.total ? item.done / item.total : 0" :active="working(item)" :ready="item.phase === 'ready' && !working(item)" />
         <div>
-          <strong>{{ word(item.kind === 'hub' ? 'hub' : 'stick') }} {{ item.kind === 'hub' ? item.tag : item.epoch + ' · ' + item.kind }}</strong>
+          <strong>{{ word(item.kind === 'hub' ? 'hub' : 'stick') }} {{ item.kind === 'hub' ? hubVersion(item.tag) : stickVersion(item.epoch) + ' · ' + item.kind }}</strong>
           <small role="status">{{ describe(item) }}<template v-if="item.targets"> · {{ item.targets }} {{ word('sticks') }}</template></small>
         </div>
         <button v-if="item.phase === 'available' || item.phase === 'error'" type="button" class="hub-btn" :disabled="saving" @click="guard(() => checkUpdates(true), 'unreachable')">{{ word('download') }}</button>

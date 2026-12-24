@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stickVersion, packageLabel } from '../firmwareVersion'
 import { automaticCatalogEnabled, setAutomaticCatalog, reserveCatalogCheck, probeMicrophone, type MicResult } from '../state/fleetCheck'
 import {fleetWord} from '../i18n/fleetHealth'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -64,7 +65,7 @@ const visible=computed(()=>devices.value.filter(d=>{
   const term = query.value.toLowerCase().trim()
   const digits = /^[+\d\s()-]+$/.test(term) ? term.replace(/\D/g, '') : ''
   const line = lineForDevice(d)
-  const match = [deviceLabel(d), networkIP(d), d.id, d.operator, d.transport, d.resources?.firmware_epoch]
+  const match = [deviceLabel(d), networkIP(d), d.id, d.operator, d.transport, installedVersion(d), stickVersion(installedVersion(d))]
     .join(' ').toLowerCase().includes(term) ||
     (digits !== '' && lineDisplayNumber(line).replace(/\D/g, '').includes(digits))
   return match && (filter.value==='all'||(filter.value==='online'?d.online:filter.value==='calls'?d.in_call:alerts(d).length>0))
@@ -196,7 +197,7 @@ async function upgrade(cached=false){
   const approvedPackages=stickItems.value.filter(item=>item.phase==='ready').map(item=>({board:item.kind,epoch:item.epoch,tag:item.tag}))
   if(cached){
     if(!targets.length || targets.length!==cachedSelection.value.length || !await requestConfirmation({title:updateWord(locale.value,'updateAll')+' · '+targets.length,
-      message:updateWord(locale.value,'sticksConfirm')+' '+targets.map(d=>networkIP(d)).join(' · ')+' / '+approvedPackages.map(p=>p.board+' '+p.epoch).join(' · ')}))return
+      message:updateWord(locale.value,'sticksConfirm')+' '+targets.map(d=>networkIP(d)).join(' · ')+' / '+approvedPackages.map(p=>p.board+' '+stickVersion(p.epoch)).join(' · ')}))return
     if(disposed || stale.value || busy.value || upgrading.value || catalogBusy.value)return
   }else{
     if(!pkg)return
@@ -254,7 +255,7 @@ async function upgrade(cached=false){
       if(preview.state!=='preview'||preview.verified!==true||!Number.isSafeInteger(preview.epoch)||
         preview.epoch<=installed||!/^[a-f0-9]{64}$/i.test(preview.manifest_sha256)) throw Error()
       if(cached && !approvedPackages.some(p=>p.board===preview.board && p.epoch===preview.epoch))throw Error()
-      if(disposed || stopAfter.value || !cached && !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+installed+' → '+preview.epoch}) || disposed || stopAfter.value){
+      if(disposed || stopAfter.value || !cached && !await requestConfirmation({title:words.value.submit+' · '+networkIP(target)+' · '+stickVersion(installed)+' → '+stickVersion(preview.epoch)}) || disposed || stopAfter.value){
         notes.value[id]=words.value.cancel
         break
       }
@@ -295,7 +296,7 @@ async function upgrade(cached=false){
         }
         if(result==='waiting')continue
         ready=result==='ready'
-        notes.value[id]=words.value.running+' · '+receipt.epoch+' · '+(ready?2:1)+' / 2'
+        notes.value[id]=words.value.running+' · '+stickVersion(receipt.epoch)+' · '+(ready?2:1)+' / 2'
         if(ready)break
       }
       if(!ready) throw Error()
@@ -523,14 +524,14 @@ onUnmounted(() => {
     </details>
     <form v-if="stickItems.length" class="lan-update" autocomplete="off" @submit.prevent="upgrade(true)">
       <div class="rsh-row">
-        <h3><UpdateRing :size="30" :progress="progressOf(stickItems)" :active="upgrading||isWorking(stickItems)" :ready="!!readyEpoch&&!upgrading"/>{{updateWord(locale,'stick')}} {{readyEpoch || stickItems[0]?.epoch}}</h3>
+        <h3><UpdateRing :size="30" :progress="progressOf(stickItems)" :active="upgrading||isWorking(stickItems)" :ready="!!readyEpoch&&!upgrading"/>{{updateWord(locale,'stick')}} {{stickVersion(readyEpoch || stickItems[0]?.epoch)}}</h3>
         <small role="status">{{isWorking(stickItems)?updateWord(locale,'downloading')+' '+Math.floor(progressOf(stickItems)*100)+'%':readyEpoch?outdated.length+' '+updateWord(locale,'sticks'):updateWord(locale,'available')}}</small>
       </div>
       <p>{{updateWord(locale,'sticksHint')}} {{updateWord(locale,'busySticks')}}</p>
       <div v-if="readyEpoch" class="rsh-row">
         <label v-for="d in outdated" :key="d.id" class="rsh-check">
           <input v-model="cachedSelection" type="checkbox" class="ui-check" :disabled="upgrading" :value="d.id" />
-          {{ networkIP(d) }} · {{ installedVersion(d) }}
+          {{ networkIP(d) }} · {{ stickVersion(installedVersion(d)) }}
         </label>
         <button type="button" v-if="cachedSelection.length" :disabled="upgrading" @click="cachedSelection=[]">{{words.clearSelection}}</button>
       </div>
@@ -568,7 +569,7 @@ onUnmounted(() => {
         <small role="status">{{catalogStatus}}</small>
       </div>
       <div v-if="catalog.length" class="found">
-        <button v-for="entry in catalog" :key="entry.key" class="get-release" type="button" :disabled="busy||catalogBusy||upgrading" @click="chooseRelease(entry)">{{entry.tag}} · {{entry.name}} · {{mib(entry.size)}}</button>
+        <button v-for="entry in catalog" :key="entry.key" class="get-release" :title="entry.name" type="button" :disabled="busy||catalogBusy||upgrading" @click="chooseRelease(entry)">{{packageLabel(entry.name,entry.tag)}} · {{mib(entry.size)}}</button>
       </div>
       <p v-if="file">{{words.selectedPackage}} · {{file.name}} · {{mib(file.size)}}</p>
       <p>{{fleetWord(locale,'eachDeviceVerifiesTheSignature')}}</p>
@@ -577,7 +578,7 @@ onUnmounted(() => {
         <button v-if="selected.length && !upgrading" type="button" @click="selected=[]">{{words.clearSelection}}</button>
         <div class="found">
           <label v-for="d in eligible" :key="d.id" class="rsh-check">
-            <input v-model="selected" class="ui-check" type="checkbox" :value="d.id" :disabled="upgrading"/> {{ networkIP(d) }} · {{ d.resources.firmware_epoch || d.resources.build_epoch || '—' }}
+            <input v-model="selected" class="ui-check" type="checkbox" :value="d.id" :disabled="upgrading"/> {{ networkIP(d) }} · {{ stickVersion(installedVersion(d)) }}
           </label>
           <small v-if="!eligible.length">{{ words.unable }}</small>
         </div>
@@ -610,7 +611,7 @@ onUnmounted(() => {
     <ul class="rsh-list" :class="{compact}">
       <li v-for="device in visible" :key="device.id">
         <div class="rsh-row"><h3><Activity :size="17"/>{{ deviceLabel(device) }}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
-        <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ device.resources?.firmware_epoch || device.resources?.build_epoch || '—' }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
+        <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ stickVersion(installedVersion(device)) }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
         <p v-if="alerts(device).length" role="status" class="fleet-warn">{{issueText(device)}}</p>
         <div v-if="device.online && device.resources" class="stats">
           <span>{{ words.temperature }} <b>{{ device.resources.temperature_c == null ? '—' : +device.resources.temperature_c.toFixed(1)+' °C' }}</b></span>

@@ -94,6 +94,9 @@ it('updates every outdated stick from the cached package after one confirmation'
   try {
     await flushPromises()
     expect(view.get('.lan-update').text()).toContain('2 台棒子可更新')
+    expect(view.get('.lan-update').text()).toContain('1.210')
+    expect(view.get('.lan-update').text()).toContain('1.200')
+    expect(view.get('.lan-update').text()).toContain('1.205')
     expect(view.get('.lan-update button[type="submit"]').attributes('disabled')).toBeDefined()
     for(const box of view.findAll('.lan-update input[type="checkbox"]')) await box.setValue(true)
     const [name, pass] = view.findAll('.update-login input')
@@ -134,6 +137,22 @@ it('stops the LAN batch after an unconfirmed submission', async () => {
     await vi.advanceTimersByTimeAsync(20000)
     expect(cached).toEqual(['a', 'a'])
     expect(view.text()).toContain('提交结果尚未确认')
+  } finally { view.unmount() }
+})
+
+it('shows the two-part NAS number but confirms the exact compatible signed tag', async () => {
+  const tag = 'v1.219.0'
+  request.mockImplementation(async () => ({ ...base, items:[{ ...hub('ready'), tag }] }))
+  confirm.mockResolvedValueOnce(true)
+  const view = mount((await import('../src/components/UpdateButton.vue')).default, plugins())
+  try {
+    await flushPromises()
+    expect(view.get('button').attributes('title')).toContain('NasSimHub 1.219')
+    expect(view.get('button').attributes('title')).not.toContain('1.219.0')
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(confirm.mock.calls[0]?.[0].title).toMatch(/1\.219$/)
+    expect(request.mock.calls.filter(c=>c[2].action==='install').map(c=>c[2].tag)).toEqual([tag])
   } finally { view.unmount() }
 })
 

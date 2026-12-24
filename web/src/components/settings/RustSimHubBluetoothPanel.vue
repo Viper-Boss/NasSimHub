@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stickVersion } from '../../firmwareVersion'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bluetooth, LoaderCircle } from '@lucide/vue'
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
               <div><dt>{{ copy.capacity }}</dt><dd>{{ selection.capacity_mib ? selection.capacity_mib + ' MiB' : '—' }}</dd></div>
               <div><dt>{{ copy.slot }}</dt><dd>{{ selection.boot_slot || '—' }}</dd></div>
               <div><dt>MAC</dt><dd>{{ selection.mac }}</dd></div>
-              <div><dt>{{ copy.firmware }}</dt><dd>{{ selection.firmware_version || '—' }}</dd></div>
+              <div><dt>{{ copy.firmware }}</dt><dd>{{ stickVersion(selection.firmware_version) }}</dd></div>
             </dl>
             <p v-if="existing">{{ copy.rebindHint }}</p>
             <template v-else>

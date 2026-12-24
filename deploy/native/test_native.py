@@ -81,6 +81,11 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 native.cached('../../x',out)
 
+    def test_iteration_order_after_transition(self):
+        order = ['v1.16.0-rc.9', 'v1.219.0-rc.1', 'v1.219.0', 'v1.220.0', 'v1.999.0', 'v1.1000.0']
+        for previous, current in zip(order, order[1:]):
+            self.assertGreater(native.version(current), native.version(previous))
+
     def test_version_and_architecture(self):
         self.create()
         native.unpack(self.file,self.new,self.tag,'arm64')

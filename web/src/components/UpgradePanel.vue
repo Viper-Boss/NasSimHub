@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { hubWord } from '../i18n/hubTools'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {PackageCheck,RefreshCw,ShieldCheck,ExternalLink} from '@lucide/vue'
@@ -22,7 +23,7 @@ async function run(action:'check'|'status'|'install'){
  const tag=status.value?.release?.tag??''
  const approvedChannel=channel.value
  if(action==='install'){
-   if(!ready.value||autoUpdateState.installing||!await requestConfirmation({title:hubWord('k140')+tag+hubWord('k141')}))return
+   if(!ready.value||autoUpdateState.installing||!await requestConfirmation({title:hubWord('k140')+hubVersion(tag)+hubWord('k141')}))return
    if(closed||loading.value||!ready.value||autoUpdateState.installing||tag!==status.value?.release?.tag||approvedChannel!==channel.value)return
  }
  error.value='';loading.value=action
@@ -48,13 +49,13 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
  <section class="hub-card hub-banner">
   <div class="hub-row hub-between"><h2 class="hub-row"><PackageCheck :size="22"/> {{hubWord('k162')}}</h2><button class="hub-btn" :disabled="!!loading" @click="run('status')"><RefreshCw :size="15"/>{{hubWord('k7')}}</button></div>
   <div v-if="status" class="hub-grid">
-   <div class="hub-stat"><small>{{hubWord('k163')}}</small><strong>{{status.current}}</strong></div>
+   <div class="hub-stat"><small>{{hubWord('k163')}}</small><strong>{{hubVersion(status.current)}}</strong></div>
    <div class="hub-stat"><small>{{hubWord('k164')}}</small><strong>{{status.arch.toUpperCase()}}</strong></div>
    <div class="hub-stat"><small>{{hubWord('k165')}}</small><strong>{{status.native?hubWord('k146'):status.managed?hubWord('k147'):hubWord('k148')}}</strong></div>
    <div v-if="status.native" class="hub-stat"><small>{{hubWord('k166')}}</small><strong>{{status.worker?hubWord('k149'):hubWord('k150')}}</strong></div>
   </div>
   <p v-if="error" role="alert" class="hub-warn">{{error}}</p>
-  <p v-if="status?.pending||status?.job.status" class="hub-tip">{{status.pending?hubWord('k151'):names[status.job.status??'']||hubWord('k152')}} {{status.job.tag}}</p>
+  <p v-if="status?.pending||status?.job.status" class="hub-tip">{{status.pending?hubWord('k151'):names[status.job.status??'']||hubWord('k152')}} {{hubVersion(status.job.tag)}}</p>
  </section>
  <AutoUpdateCard/>
  <SoftwareUpdateCard v-if="status?.managed"/>
@@ -66,7 +67,7 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
    <p v-if="fixtureMode">{{hubWord('k169')}}</p>
    <template v-if="checked">
     <div class="hub-tip" v-if="status?.release">
-     <b>{{status.release.tag}} · {{status.newer?hubWord('k156'):hubWord('k157')}}</b>
+     <b>{{hubVersion(status.release.tag)}} · {{status.newer?hubWord('k156'):hubWord('k157')}}</b>
      <p>{{status.release.packaged?status.release.artifact:hubWord('k158')}}</p>
      <a :href="status.release.url" target="_blank" rel="noopener noreferrer" class="hub-btn">{{hubWord('k170')}}</a>
     </div>

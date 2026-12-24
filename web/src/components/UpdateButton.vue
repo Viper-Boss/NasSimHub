@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -20,7 +21,7 @@ const percent = computed(() => Math.floor(progressOf(items.value) * 100))
 const label = computed(() => autoUpdateState.installing ? word('installing')
   : active.value ? word('downloading') + ' ' + percent.value + '%'
   : failed.value ? word('installFailed')
-  : word('update') + ' · ' + (hubReady.value ? 'NasSimHub ' + hubItem.value?.tag : word('stick')))
+  : word('update') + ' · ' + (hubReady.value ? 'NasSimHub ' + hubVersion(hubItem.value?.tag) : word('stick')))
 
 async function open() {
   if (autoUpdateState.installing) return
@@ -30,7 +31,7 @@ async function open() {
   }
   failed.value = false
   const approved = hubItem.value?.tag
-  if (!await requestConfirmation({ title: word('installTitle') + approved, message: word('installText') })) return
+  if (!await requestConfirmation({ title: word('installTitle') + hubVersion(approved), message: word('installText') })) return
   try { await installHub(approved) } catch { failed.value = true }
 }
 </script>

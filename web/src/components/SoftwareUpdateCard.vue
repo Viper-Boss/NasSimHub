@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -135,9 +136,9 @@ const visible = computed(() => sessionState.role === 'admin')
 
 const status = computed(() => updateCheck.value?.status)
 const currentVersion = computed(
-  () => updateCheck.value?.current_version || label('notAvailable')
+  () => hubVersion(updateCheck.value?.current_version) || label('notAvailable')
 )
-const latestVersion = computed(() => updateCheck.value?.latest_version || '')
+const latestVersion = computed(() => hubVersion(updateCheck.value?.latest_version) || '')
 const hasUpdate = computed(() => status.value === 'update_available')
 
 /**
@@ -302,7 +303,7 @@ const sources = computed(() =>
       wired: entry.state === 'verified',
       tone: entry.state === 'verified' ? 'is-good' : entry.state === 'unreachable' ? 'is-idle' : 'is-bad',
       detail: entry.state === 'verified' ? label('sourceVerified') : label(`sourceState_${entry.state}`),
-      version: entry.version || ''
+      version: hubVersion(entry.version)
     }))
 )
 
@@ -331,7 +332,7 @@ function peerSource(kind: 'dht' | 'nkn') {
       ...base,
       tone: 'is-good',
       detail: entry.peers ? label('sourcePeerVerified', { count: entry.peers }) : label('sourceVerified'),
-      title: entry.version || ''
+      title: hubVersion(entry.version)
     }
   }
   if (entry.state === 'unreachable') {
@@ -697,7 +698,7 @@ onBeforeUnmount(() => {
             <li v-if="lastUpdate" class="pc-row">
               <span class="pc-row__name">{{ label('lastUpdateTitle') }}</span>
               <span class="pc-row__value">
-                {{ lastUpdate.version }}
+                {{ hubVersion(lastUpdate.version) }}
                 <span class="pc-chip" :class="lastUpdate.succeeded ? 'is-good' : 'is-bad'">
                   {{ lastUpdate.succeeded ? label('lastUpdateSucceeded') : label('lastUpdateFailed') }}
                 </span>
@@ -721,7 +722,7 @@ onBeforeUnmount(() => {
                   applying && componentState(component.name)
                     ? stageLabel(componentState(component.name))
                     : component.target_version
-                      ? label('componentTo', { version: component.target_version })
+                      ? label('componentTo', { version: hubVersion(component.target_version) })
                       : label('componentUnchanged')
                 "
               >

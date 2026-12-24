@@ -21,6 +21,17 @@ while (($#)); do
   esac
 done
 [[ -n "$VERSION" && -n "$MIN_COMPAT" && -n "$OUT_DIR" ]] || exit 2
+# Accept the human-facing major.iteration, retaining the native wire tag
+# needed by already-installed workers, version ordering, and release feeds.
+native_tag() {
+  if [[ "$1" =~ ^v?([1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})(-(rc|beta)\.[1-9][0-9]{0,5})?$ ]]; then
+    printf 'v%s.%s.0%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]:-}"
+  else
+    printf '%s' "$1"
+  fi
+}
+VERSION="$(native_tag "$VERSION")"
+MIN_COMPAT="$(native_tag "$MIN_COMPAT")"
 if [[ "$USE_TEST_KEY" == 1 ]]; then
   [[ -z "$SIGNING_KEY" ]] || exit 2
 else

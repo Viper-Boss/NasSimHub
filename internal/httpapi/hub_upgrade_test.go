@@ -14,6 +14,14 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
+func TestIterationOrderAcrossNativeTransition(t *testing.T) {
+	for _, pair := range [][2]string{{"v1.219.0", "v1.16.0-rc.9"}, {"v1.220.0", "v1.219.0"}, {"v1.1000.0", "v1.999.0"}, {"v1.219.0", "v1.219.0-rc.2"}} {
+		if !isForward(pair[0], pair[1]) || isForward(pair[1], pair[0]) || isForward(pair[0], pair[0]) {
+			t.Fatal(pair)
+		}
+	}
+}
+
 func TestHubReleaseSelection(t *testing.T) {
 	var rows []githubNative
 	err := json.Unmarshal([]byte(`[{"tag_name":"v1.16.0-rc.3","prerelease":true},{"tag_name":"v1.15.10","assets":[{"name":"nassimhub-linux-arm64.tgz"},{"name":"nassimhub-linux-arm64.tgz.sig"}]},{"tag_name":"v1.15.2"},{"tag_name":"v10.0.1","draft":true},{"tag_name":"v1.16.3/extra"}]`), &rows)

@@ -5,11 +5,13 @@ import { ArrowUpRight, Cpu, HardDrive, MemoryStick, RefreshCw, RadioTower, Serve
 import { getNKNNetworkPeers, type NKNNetworkPeers, type NKNNetworkStatus } from '../api/client'
 import { systemMetricsState, modemInterface } from '../state/systemMetrics'
 import { sessionState } from '../state/session'
+import { hubVersion } from '../firmwareVersion'
 import OrbitalEarth from './OrbitalEarth.vue'
 
 const {t} = useI18n()
 const status = inject<Ref<NKNNetworkStatus | null>>('hubNetwork',ref(null))
 const admin = computed(() => sessionState.role === 'admin')
+const version = hubVersion(import.meta.env.VITE_MODEMDECK_BUILD_ID)
 const state = computed(() => status.value?.settings.enabled === false ? 'disabled' : status.value?.runtime.state || 'offline')
 const peers = ref<NKNNetworkPeers | null>(null)
 const pending = ref(false)
@@ -121,6 +123,7 @@ const uptime = computed(() => {
     <section class="host-card">
       <header>
         <Server :size="17"/><h2>{{ t('runtimeStatus.title') }}</h2>
+        <span v-if="version" class="host-version" :title="'NasSimHub ' + version">{{ version }}</span>
         <small v-if="host?.cpu_temp_celsius != null"><Thermometer :size="15"/>{{ +host.cpu_temp_celsius.toFixed(1) }} °C</small>
         <RouterLink to="/?item=overview" :title="t('dashboard.overview')" :aria-label="t('dashboard.overview')"><ArrowUpRight :size="18"/></RouterLink>
       </header>
@@ -147,6 +150,8 @@ section {display:flex;flex-direction:column;justify-content:space-between;gap:17
 header,footer,small,article span,a {display:flex;align-items:center;gap:8px}
 header>svg {color:var(--accent)}
 h2 {font-size:16px;font-weight:650}
+.host-version {font-size:12px;font-weight:550;color:var(--muted-strong);font-variant-numeric:tabular-nums;white-space:nowrap}
+.host-card header {flex-wrap:wrap;row-gap:4px}
 header small {margin-left:auto;gap:3px}
 header a,button {width:28px;height:28px;display:grid;place-items:center;color:inherit;background:transparent;border-radius:8px}
 header a {margin-left:auto;color:var(--muted);margin-right:-5px}

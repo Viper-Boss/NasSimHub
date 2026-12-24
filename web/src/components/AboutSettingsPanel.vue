@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hubVersion } from '../firmwareVersion'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -66,7 +67,7 @@ const {
 } = useSoftwareUpdate()
 
 const displayedVersion = computed(
-  () => update.value?.current_version || about.value?.version || t('about.notAvailable')
+  () => hubVersion(update.value?.current_version || about.value?.version) || t('about.notAvailable')
 )
 const releaseSummary = computed(() =>
   update.value?.status === 'update_available'
@@ -116,8 +117,8 @@ const statusTitle = computed(() => {
 const statusDescription = computed(() => {
   if (checking.value && !update.value) return t('about.checkingDescription')
   return t(`about.updateStatus.${update.value?.status || 'unavailable'}.description`, {
-    current: update.value?.current_version || about.value?.version || '—',
-    latest: update.value?.latest_version || '—'
+    current: hubVersion(update.value?.current_version || about.value?.version) || '—',
+    latest: hubVersion(update.value?.latest_version) || '—'
   })
 })
 
