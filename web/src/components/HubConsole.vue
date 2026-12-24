@@ -56,6 +56,9 @@ async function refresh(){
   const data=await hubStatus()
   if(n===seq)status.value=data
 }
+function refreshJournal(){
+  if(!working.value && !fixtureMode) void refresh().catch(()=>{error.value=t.value.error})
+}
 async function load(){
   if(working.value||(dirty.value&&!await confirmStep(t.value.confirmDiscard)))return
   error.value='';note.value='';working.value=true
@@ -247,7 +250,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     </template>
     <section v-if="tab!=='voice'" class="box">
       <h3><ShieldAlert :size="18"/>{{t.timeline}}<button class="text-button" type="button" :disabled="fixtureMode||!events.length" @click="action('read')"><CheckCheck :size="15"/>{{t.read}}</button></h3>
-      <CommunicationTimeline :events="events" :read-at="status?.journal.readAt ?? 0" />
+      <CommunicationTimeline @refresh="refreshJournal" :events="events" :read-at="status?.journal.readAt ?? 0" />
       <button type="button" class="secondary-button" @click="download"><Download :size="15"/>{{ t.download }}</button><p>{{ t.exportHint }}</p>
     </section>
     <footer v-if="dirty||error||working||note"><span v-if="error" role="alert" class="warn">{{error}}</span><span v-else role="status">{{ working?t.saving:dirty?t.pending:note }}</span>

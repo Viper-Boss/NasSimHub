@@ -764,17 +764,20 @@ function retryActivities(): void {
   if (threadsResource.status === 'error') void loadThreads(true)
 }
 
+const routesChecked = ref(false)
 const moduleRoutes = ref(readModuleRoutes(null))
 const vitalsText = computed(() => vitalsWords(locale.value))
 const moduleCards = computed(() =>
   moduleRows(presentModules.value, devicesResource.data, moduleRoutes.value, isAdmin.value).map(row => {
     const { changed, line, number, vitals } = row
+    const unavailable = !!routeScope.value && line.iccid.startsWith('rsh:') && !vitals && !changed
     return {
       ...row,
       label: changed ? vitalsText.value.swapped : lineDisplayLabel({ ...line, phone_number: number }),
-      strength: changed ? null : vitals ? vitals.signal : line.signal_quality,
-      registered: !changed && (vitals?.registered ?? isRegisteredNetwork(line)),
-      alert: vitals ? nodeWarnings(vitals, locale.value) : ''
+      strength: changed || unavailable ? null : vitals ? vitals.signal : line.signal_quality,
+      registered: !changed && !unavailable && (vitals?.registered ?? isRegisteredNetwork(line)),
+      alert: unavailable ? (routesChecked.value ? vitalsText.value.failed : vitalsText.value.wait) :
+        vitals ? nodeWarnings(vitals, locale.value) : ''
     }
   })
 )
@@ -796,13 +799,17 @@ async function refreshModuleRoutes() {
   } catch {
     if (!request.signal.aborted) moduleRoutes.value = readModuleRoutes(null)
   } finally {
-    if (routesRequest === request) routesRequest = undefined
+    if (routesRequest === request) {
+      routesChecked.value = true
+      routesRequest = undefined
+    }
   }
 }
 
 watch(routeScope, (scope, _previous, onCleanup) => {
   if (!scope) return
   onCleanup(() => {
+    routesChecked.value = false
     routesRequest?.abort()
     routesRequest = undefined
     moduleRoutes.value = readModuleRoutes(null)

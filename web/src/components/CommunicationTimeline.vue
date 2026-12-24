@@ -53,14 +53,27 @@ async function load(){
   data.value=next
   busy.value=false
 }
-onMounted(()=>{void load();timer=window.setInterval(load,60000)})
-onUnmounted(()=>window.clearInterval(timer))
+const emit = defineEmits<{ refresh: [] }>()
+function refresh(){
+  if (document.hidden || fixtureMode) return
+  emit('refresh')
+  void load()
+}
+onMounted(()=>{
+  void load()
+  timer=window.setInterval(load,60000)
+  document.addEventListener('visibilitychange',refresh)
+})
+onUnmounted(()=>{
+  window.clearInterval(timer)
+  document.removeEventListener('visibilitychange',refresh)
+})
 </script>
 <template>
   <div class="timeline">
     <div class="types">
       <button v-for="kind in tabs" :key="kind" type="button" :aria-pressed="filter===kind" @click="filter=kind;limit=15">{{t[kind]}}</button>
-      <button type="button" :aria-label="t.refresh" :disabled="busy || fixtureMode" @click="load"><RefreshCw :size="15"/></button>
+      <button type="button" :aria-label="t.refresh" :disabled="busy || fixtureMode" @click="refresh"><RefreshCw :size="15"/></button>
     </div>
     <p v-if="partial" role="status">{{t.partial}}</p>
     <ol :aria-busy="busy">

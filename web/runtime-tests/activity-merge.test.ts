@@ -28,5 +28,11 @@ it('combines seconds and milliseconds, filters and tolerates an unavailable sour
     await flushPromises()
     expect(wrapper.get('[role=status]').text()).toContain('unavailable')
     expect(wrapper.get('li').text()).toContain('SMS received')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    history.mockResolvedValueOnce({rows:[]})
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(wrapper.emitted('refresh')).toHaveLength(2)
+    expect(wrapper.find('[role=status]').exists()).toBe(false)
   } finally {wrapper.unmount()}
 })
