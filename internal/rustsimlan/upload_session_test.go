@@ -28,7 +28,7 @@ func TestUploadSessionSingleUse(t *testing.T) {
 		func(b *previewBinding) { b.Target.Origin = "other" }, func(b *previewBinding) { b.Target.DeviceKey = "other" },
 	} {
 		var s UploadSession
-		s.remember(base, "token")
+		s.remember(base, "token", nil)
 		other := base
 		change(&other)
 		if _, ok := s.take(other); ok {
@@ -39,14 +39,14 @@ func TestUploadSessionSingleUse(t *testing.T) {
 		}
 	}
 	var s UploadSession
-	s.remember(base, "token")
+	s.remember(base, "token", nil)
 	s.mu.Lock()
 	s.pending.expires = time.Now().Add(-time.Second)
 	s.mu.Unlock()
 	if _, ok := s.take(base); ok {
 		t.Fatal("accepted expired session")
 	}
-	s.remember(base, "token")
+	s.remember(base, "token", nil)
 	var used atomic.Int32
 	done := make(chan bool, 12)
 	for range 12 {
@@ -71,7 +71,7 @@ func TestUploadSessionOneLogin(t *testing.T) {
 		scope int
 		fail  string
 	}{
-		{"owner", 0, ""}, {"paired", updateScope, ""}, {"permission revoked", 0, "status"}, {"receipt lost", updateScope, "receipt"},
+		{"lost reading", updateScope, "missing"}, {"lost space", updateScope, "space"}, {"owner", 0, ""}, {"paired", updateScope, ""}, {"permission revoked", 0, "status"}, {"receipt lost", updateScope, "receipt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			device, signer, _ := ed25519.GenerateKey(nil)
@@ -116,7 +116,21 @@ func TestUploadSessionOneLogin(t *testing.T) {
 							t.Error("wrong session")
 						}
 						allowed := checks.Add(1) == 1 || tc.fail != "status"
-						result = map[string]any{"available": true, "can_submit": allowed}
+						response := map[string]any{"available": true, "can_submit": allowed}
+						if tc.fail == "space" || tc.fail == "missing" {
+							free := 64 << 20
+							if checks.Load() > 1 {
+								if tc.fail == "space" {
+									free--
+								}
+							}
+							response["upload_space"] = map[string]any{"available_bytes": free, "reserve_bytes": 16 << 20}
+							response["trial_space"] = map[string]any{"format": 1, "same_volume": true, "available_bytes": free, "database_bytes": 4 << 20, "reserve_bytes": 16 << 20}
+							if tc.fail == "missing" && checks.Load() > 1 {
+								delete(response, "trial_space")
+							}
+						}
+						result = response
 					default:
 						t.Error("unexpected command")
 					}
@@ -161,7 +175,15 @@ func TestUploadSessionOneLogin(t *testing.T) {
 				c.transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 					return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 				}
-				_, err = s.run(t.Context(), c, UploadBinding{"session", 5, 213}, key, tc.scope, []byte("application"), hash)
+				pkg := []byte("application")
+				if tc.fail == "space" || tc.fail == "missing" {
+					pkg = make([]byte, 22<<20)
+				}
+				reply, err := s.run(t.Context(), c, UploadBinding{"session", 5, 213}, key, tc.scope, pkg, hash)
+				if (tc.fail == "space" || tc.fail == "missing") && hash == "" && (reply.Space == nil || reply.Space.Trial == nil || *reply.Space.Trial != 64<<20) {
+					t.Fatal("missing estimate")
+				}
+
 				return err
 			}
 			if err := run(""); err != nil {
@@ -174,7 +196,7 @@ func TestUploadSessionOneLogin(t *testing.T) {
 				t.Fatal("replay", err)
 			}
 			want := int32(1)
-			if tc.fail == "status" {
+			if tc.fail == "status" || (tc.fail == "space" || tc.fail == "missing") {
 				want = 0
 			}
 			if challenges.Load() != 1 || logins.Load() != 1 || checks.Load() != 2 || previews.Load() != 1 || submits.Load() != want {

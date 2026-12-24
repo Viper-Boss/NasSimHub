@@ -58,3 +58,47 @@ it('shows the host volume separately and drops offline or superseded readings', 
     expect(list.mock.calls.every(c => c[2].action === 'list')).toBe(true)
   } finally { view.unmount() }
 })
+
+it('checks a pinned device only on demand, expires readings and discards late results', async () => {
+  vi.useFakeTimers()
+  const pkg = {...stick, total: 22 * MiB, done: 22 * MiB}
+  Object.assign(status, {...catalog, items: [pkg], latest: [pkg], native: false, boards: {demo: pkg.kind}})
+  const route = {address: '192.0.2.2', certificate: 'ab'.repeat(32)}
+  const device = {...board, id: 'demo', paths: {wifi: route}, line_epoch: 4, update_authorized: true}
+  const result = {package_bytes: pkg.total, available_bytes: 58 * MiB, upload_required: 38 * MiB, trial_required: 64 * MiB,
+    protected_epochs: [220, 219], reclaimable_bytes: 7 * MiB}
+  list.mockReset().mockResolvedValueOnce({devices: [device]}).mockResolvedValueOnce(result)
+  const view = mount(FleetVersions, {global:{plugins:[createI18n({legacy:false,locale:'en'})]}})
+  try {
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(1)
+    await view.get('details.space button').trigger('click')
+    await flushPromises()
+    expect(list.mock.calls[1]?.[2]).toEqual({action:'update_space', id: 'demo', package_bytes: pkg.total, target: {...route, line_epoch: 4, installed: 220}})
+    expect(view.text()).toContain('Trial short by 6.0 MiB')
+    expect(view.text()).toContain('Requires cleanup and recheck')
+    expect(view.text()).toContain('1.219')
+    await vi.advanceTimersByTimeAsync(60001)
+    expect(view.text()).not.toContain('Trial short')
+    let finish!: (v: unknown) => void
+    list.mockImplementationOnce(() => new Promise(resolve => {finish = resolve})).mockResolvedValueOnce({devices: [{...device, online: false}]})
+    await view.get('details.space button').trigger('click')
+    await view.vm.refresh()
+    finish(result)
+    await flushPromises()
+    expect(view.text()).not.toContain('Trial short')
+    expect(view.find('details.space button').exists()).toBe(false)
+  } finally { view.unmount(); vi.useRealTimers() }
+})
+
+it('keeps upload independent of cleanup and distinguishes incomplete trial checks', async () => {
+  const {checkSpace, spaceSummary} = await import('../src/components/updateSpace')
+  const p = {package_bytes: 1024, available_bytes: 2047, upload_required: 2048, reclaimable_bytes: 5000}
+  expect(checkSpace(p, 1234)).toBeNull()
+  expect(checkSpace({...p, trial_required: 1}, 1024)).toBeNull()
+  const plan = checkSpace(p, 1024)!
+  expect(plan.blocked).toBe(true)
+  expect(spaceSummary('en', plan)).toContain('Upload short by 1 B')
+  expect(spaceSummary('en', plan)).toContain('Trial space unknown')
+  expect(checkSpace({...p, available_bytes: 2048, trial_required: 2048}, 1024)?.blocked).toBe(false)
+})

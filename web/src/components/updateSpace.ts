@@ -1,3 +1,4 @@
+import { usageWord } from '../i18n/usageAndSpace'
 import type { PublishedUpdate, UpdateStatus } from '../state/autoUpdate'
 
 type Bytes = number | undefined | null
@@ -40,8 +41,38 @@ export function stickSpace(device: Device, size: number | null) {
 
 export function formatSpace(value: number | null, unknown: string) {
   if (value === null) return unknown
-  if (value === 0) return '0 B'
+  if (Math.abs(value) < 1024) return value + ' B'
   const unit = Math.abs(value) >= 1024 ** 3 ? 'GiB' : 'MiB'
   const amount = Math.abs(value) / (unit === 'GiB' ? 1024 ** 3 : 1024 ** 2)
   return (value < 0 ? '−' : '') + (amount < 0.1 ? '<0.1' : amount.toFixed(1)) + ' ' + unit
+}
+
+export type SpaceProbe = {
+  id: string
+  tag?: string
+  target: { address: string; certificate: string; line_epoch: number; installed: number }
+}
+
+export function checkSpace(value: unknown, size: number | null) {
+  if (!value || typeof value !== 'object') return null
+  const { package_bytes: pkg, available_bytes: free, upload_required: upload, trial_required: trial,
+    reclaimable_bytes: reclaim, protected_epochs: kept } = value as Record<string, unknown>
+  const valid = (v: unknown): v is number => typeof v === 'number' && bytes(v)
+  if (!valid(pkg) || !pkg || (size !== null && pkg !== size) || !valid(free) || !valid(upload) || upload < pkg ||
+      (trial != null && (!valid(trial) || trial < 2 * pkg)) || (reclaim != null && !valid(reclaim)) ||
+      (kept != null && (!Array.isArray(kept) || kept.length > 3 || !kept.every(k => valid(k) && k > 0)))) return null
+  const uploadGap = Math.max(0, upload - free)
+  const trialGap = trial == null ? null : Math.max(0, trial - free)
+  const blocked = uploadGap > 0 || (trialGap ?? 0) > (reclaim ?? 0)
+  return { free, upload, trial: trial ?? null, reclaim: reclaim ?? null, kept: kept as number[] | undefined, uploadGap, trialGap, blocked }
+}
+
+export function spaceSummary(locale: string, plan: NonNullable<ReturnType<typeof checkSpace>>) {
+  const word = (k: Parameters<typeof usageWord>[1]) => usageWord(locale, k)
+  const parts: string[] = []
+  if (plan.uploadGap) parts.push(word('uploadGap') + ' ' + formatSpace(plan.uploadGap, ''))
+  if (plan.trialGap === null) parts.push(word('incomplete'))
+  else if (plan.trialGap) parts.push(word('trialGap') + ' ' + formatSpace(plan.trialGap, ''))
+  if (!plan.blocked && plan.trialGap) parts.push(word('conditional'))
+  return parts.join(' · ') || word('sufficient')
 }

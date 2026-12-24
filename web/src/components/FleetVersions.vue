@@ -15,7 +15,9 @@ type Device = {
   id: string; online: boolean; registered: boolean; in_call: boolean
   resources?: { firmware_epoch?: number; build_epoch?: number; app_storage_free_bytes?: number | null; app_storage_total_bytes?: number | null }
   diagnostics?: { alerts?: string[] }
-  paths?: { wifi?: { address: string }; usb?: { address: string } }
+  update_authorized?: boolean
+  line_epoch?: number
+  paths?: { wifi?: { address: string; certificate?: string }; usb?: { address: string; certificate?: string } }
   transport?: string
 }
 const { locale } = useI18n()
@@ -34,7 +36,7 @@ const versions = computed(() => {
   const hub = latest.value.find(item => item.kind === 'hub')
   const current = status.value?.current || ''
   return [{
-    id: 'hub', name: 'NasSimHub', info: '',
+    id: 'hub', probe: undefined, name: 'NasSimHub', info: '',
     installed: hubVersion(current) || '—', published: hubVersion(hub?.tag) || '—',
     result: compareVersions(current, hub),
     space: status.value?.native ? {
@@ -47,7 +49,8 @@ const versions = computed(() => {
     const release = publishedStick(latest.value, board)
     const local = d.resources?.firmware_epoch || d.resources?.build_epoch || 0
     const line = d.online && d.registered && bootstrapResource.data?.lines.find(l => !l.module_only && l.device_imei === d.id)
-    const address = d.transport === 'usb' && d.paths?.usb ? d.paths.usb.address : d.paths?.wifi?.address || d.paths?.usb?.address
+    const route = d.transport === 'usb' && d.paths?.usb ? d.paths.usb : d.paths?.wifi || d.paths?.usb
+    const address = route?.address
     const state = !d.online ? 'offline' : d.in_call ? 'inCall' : !d.registered ? 'unregistered' : 'online'
     const result = compareVersions(local, release)
     return {
@@ -55,6 +58,9 @@ const versions = computed(() => {
       info: [line && address, word(state), board || word('checkBoard')].filter(Boolean).join(' · '),
       installed: stickVersion(local), published: stickVersion(release?.epoch),
       result,
+      probe: d.online && !d.in_call && d.update_authorized && address && route?.certificate && d.line_epoch && local && result === 'available'
+        ? { id: d.id, tag: release?.tag, target: { address, certificate: route.certificate, line_epoch: d.line_epoch, installed: local } }
+        : undefined,
       space: stickSpace(d, result === 'available'
         ? packageSize(status.value, board, release) : null)
     }
@@ -129,7 +135,7 @@ watch(() => status.value?.checked, (_, previous) => { if (previous) void refresh
       <small :class="{'hub-good':row.result==='current', newer:row.result==='available'}">
         {{row.id==='hub' && autoUpdateState.installing ? word('waitingRestart') : word(row.result)}}
       </small>
-      <UpdateSpacePreview v-if="row.space" :space="row.space" :hub="row.id === 'hub'"
+      <UpdateSpacePreview v-if="row.space" :space="row.space" :probe="row.probe" :hub="row.id === 'hub'"
         :installed="row.installed" :candidate="row.result === 'available'" />
     </div>
     <p v-if="failed" class="hub-warn" role="alert">{{word('readFailed')}}</p>

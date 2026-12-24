@@ -28,12 +28,13 @@ var ErrWrongPackage = errors.New("signed package rejected by device")
 const MaxUpdateBytes = 24*1024*1024 + 8192 + 76
 
 type UpdateReceipt struct {
-	Epoch    uint64 `json:"epoch"`
-	Manifest string `json:"manifest_sha256"`
-	Request  string `json:"request_id,omitempty"`
-	State    string `json:"state"`
-	Phase    string `json:"phase,omitempty"`
-	Verified bool   `json:"verified"`
+	Space    *SpacePlan `json:"space,omitempty"`
+	Epoch    uint64     `json:"epoch"`
+	Manifest string     `json:"manifest_sha256"`
+	Request  string     `json:"request_id,omitempty"`
+	State    string     `json:"state"`
+	Phase    string     `json:"phase,omitempty"`
+	Verified bool       `json:"verified"`
 }
 
 func OwnerKey(device []byte, username, password string) (ed25519.PrivateKey, error) {
@@ -74,16 +75,17 @@ func (c *client) updateLogin(ctx context.Context, key ed25519.PrivateKey, scope 
 }
 
 type uploadStatus struct {
-	Available  bool
-	Submit     bool `json:"can_submit"`
-	Delegation bool `json:"nas_update"`
-	Receipt    *UpdateReceipt
-	Retention  struct {
+	Available   bool
+	Submit      bool `json:"can_submit"`
+	Delegation  bool `json:"nas_update"`
+	Receipt     *UpdateReceipt
+	UploadSpace *spaceReading `json:"upload_space"`
+	TrialSpace  *trialReading `json:"trial_space"`
+	Cleanup     *cleanupInventory
+	Retention   struct {
 		Format  int
-		Current struct {
-			Epoch    uint64
-			Manifest string `json:"manifest_sha256"`
-		}
+		Current slotVersion
+		Backups []slotVersion
 	}
 }
 
@@ -155,8 +157,8 @@ func GrantUpdate(ctx context.Context, target Target, user, pass string, key ed25
 	return nil
 }
 
-func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKey, names []string, liveEpoch uint64) (UpdateReceipt, error) {
-	var empty UpdateReceipt
+func readStatus(ctx context.Context, target Target, key ed25519.PrivateKey, names []string) (uploadStatus, error) {
+	var empty uploadStatus
 	if !validHex(target.Certificate, 32) || len(key) != ed25519.PrivateKeySize {
 		return empty, ErrInvalid
 	}
@@ -174,7 +176,29 @@ func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKe
 	if e != nil {
 		return empty, UpdateError("status")
 	}
+	return status, nil
+}
+
+func ReadUpdateReceipt(ctx context.Context, target Target, key ed25519.PrivateKey, names []string, liveEpoch uint64) (UpdateReceipt, error) {
+	status, err := readStatus(ctx, target, key, names)
+	if err != nil {
+		return UpdateReceipt{}, err
+	}
 	return status.observation(liveEpoch)
+}
+
+// ReadSpace uses the already delegated principal. This never previews,
+// uploads, consumes an approval, or records an installation in history.
+func ReadSpace(ctx context.Context, target Target, key ed25519.PrivateKey, names []string, liveEpoch, size uint64) (*SpacePlan, error) {
+	status, err := readStatus(ctx, target, key, names)
+	if err != nil {
+		return nil, err
+	}
+	plan := status.spacePlan(size, liveEpoch)
+	if !status.Delegation || plan == nil {
+		return nil, UpdateError("status")
+	}
+	return plan, nil
 }
 
 // A completed upload belongs only to the identity that submitted it. If the
@@ -187,6 +211,7 @@ func (s uploadStatus) observation(liveEpoch uint64) (UpdateReceipt, error) {
 	}
 	if s.Receipt != nil {
 		r := *s.Receipt
+		r.Space = nil
 		if r.State != "received" || r.Request == "" || r.Epoch == 0 || !validHex(r.Manifest, 32) {
 			return UpdateReceipt{}, ErrProtocol
 		}
@@ -269,5 +294,6 @@ func (c *client) transfer(ctx context.Context, token string, pkg []byte, manifes
 	} else if resp.StatusCode != 202 || reply.Request != id || reply.Manifest != manifest || reply.State != "received" {
 		return empty, ErrProtocol
 	}
+	reply.Space = nil // Only locally calculated estimates may cross the NAS boundary.
 	return reply, nil
 }

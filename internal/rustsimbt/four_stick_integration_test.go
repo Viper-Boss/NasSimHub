@@ -819,6 +819,12 @@ func TestFourStickDirectPCMResumesAndRoutesBytesToSelectedStick(t *testing.T) {
 }
 
 func TestReceiptDuringIncomingCallAndSMS(t *testing.T) {
+	for _, action := range []string{"receipt", "space"} {
+		t.Run(action, func(t *testing.T) { passiveUpdateDuringTraffic(t, action) })
+	}
+}
+
+func passiveUpdateDuringTraffic(t *testing.T, action string) {
 	ctx := context.Background()
 	f, sticks, _ := buildFourStickFleet(t)
 	st := sticks[0]
@@ -829,7 +835,7 @@ func TestReceiptDuringIncomingCallAndSMS(t *testing.T) {
 	p.resources.Version = 220
 	target := UpdateTarget{Address: route.Address, Certificate: route.Certificate, LineEpoch: st.epoch, Installed: 220}
 	// Simulate an in-flight receipt after validation, without an external connection.
-	r, err := f.reserveUpdate(st.agentID, target, "receipt", true)
+	r, err := f.reserveUpdate(st.agentID, target, action, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -877,6 +883,9 @@ func TestUploadStillBlocksCallAndSMS(t *testing.T) {
 	target := UpdateTarget{Address: route.Address, Certificate: route.Certificate, LineEpoch: st.epoch, Installed: 219}
 	if _, err := f.reserveUpdate(st.agentID, target, "receipt", true); err == nil {
 		t.Fatal("ungranted receipt")
+	}
+	if _, err := f.reserveUpdate(st.agentID, target, "space", true); err == nil {
+		t.Fatal("ungranted space read")
 	}
 	r, err := f.reserveUpdate(st.agentID, target, "upload", false)
 	if err != nil {

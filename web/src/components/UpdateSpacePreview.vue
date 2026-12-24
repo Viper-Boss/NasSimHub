@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { writeJSON } from '../api/client'
+import { stickVersion } from '../firmwareVersion'
 import { ChevronRight } from '@lucide/vue'
 import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
-import { formatSpace, type stickSpace } from './updateSpace'
+import { checkSpace, spaceSummary, type SpaceProbe, formatSpace, type stickSpace } from './updateSpace'
 
 const props = defineProps<{
   space: ReturnType<typeof stickSpace>
+  probe?: SpaceProbe
   hub: boolean
   installed: string
   candidate: boolean
@@ -14,7 +17,41 @@ const props = defineProps<{
 const { locale } = useI18n()
 const unknown = computed(() => usageWord(locale.value, 'unknown'))
 const display = (bytes: number | null) => formatSpace(bytes, unknown.value)
-const low = computed(() => props.space.low)
+const plan = ref<ReturnType<typeof checkSpace>>(null)
+const busy = ref(false)
+const failed = ref(false)
+let active: AbortController | undefined
+let expiry: ReturnType<typeof setTimeout> | undefined
+const low = computed(() => plan.value ? !!(plan.value.uploadGap || plan.value.trialGap) : props.space.low)
+function reset() {
+  active?.abort()
+  active = undefined
+  clearTimeout(expiry)
+  plan.value = null
+  failed.value = busy.value = false
+}
+watch(() => [props.probe, props.space.size], reset, { flush: 'sync' })
+onUnmounted(reset)
+async function probeSpace() {
+  if (!props.probe || !props.space.size || busy.value) return
+  reset()
+  const { id, target } = props.probe
+  const size = props.space.size
+  const request = active = new AbortController()
+  busy.value = true
+  try {
+    const result = await writeJSON('/api/v1/nodes/rustsimhub-transport', 'POST',
+      { action: 'update_space', id, target, package_bytes: size }, 200, request.signal, 35000)
+    if (request.signal.aborted) return
+    plan.value = checkSpace(result, size)
+    failed.value = !plan.value
+    expiry = setTimeout(reset, 60000)
+  } catch {
+    if (!request.signal.aborted) failed.value = true
+  } finally {
+    if (request === active) busy.value = false
+  }
+}
 </script>
 
 <template>
@@ -22,7 +59,7 @@ const low = computed(() => props.space.low)
     <summary class="ui-disclosure-summary"><ChevronRight class="ui-disclosure-summary__chevron" :size="15" aria-hidden="true" />
       {{ usageWord(locale, 'title') }} ·
       {{ hub ? (usageWord(locale, 'dataFree')) : (usageWord(locale, 'appFree')) }}
-      <strong>{{ display(space.free) }}</strong>
+      <strong>{{ display(plan?.free ?? space.free) }}</strong>
       <span v-if="low" role="status">{{ usageWord(locale, 'low') }}</span>
     </summary>
     <dl>
@@ -30,22 +67,36 @@ const low = computed(() => props.space.low)
         <dt>{{ usageWord(locale, 'size') }}</dt>
         <dd>{{ display(space.size) }}</dd>
       </div>
-      <div v-if="!hub && candidate">
+      <div v-if="!hub && candidate && !plan">
         <dt>{{ usageWord(locale, 'after') }}</dt>
         <dd>{{ display(space.margin) }}</dd>
       </div>
-      <div>
+      <template v-if="plan">
+        <div><dt>{{ usageWord(locale, 'upload') }}</dt><dd>{{ display(plan.upload) }}</dd></div>
+        <div><dt>{{ usageWord(locale, 'trial') }}</dt><dd>{{ display(plan.trial) }}</dd></div>
+      </template>
+      <div v-if="plan?.kept?.length">
+        <dt>{{ usageWord(locale, 'protected') }}</dt>
+        <dd>{{ plan.kept.map(stickVersion).join(' · ') }}</dd>
+      </div>
+      <div v-else>
         <dt>{{ usageWord(locale, 'keep') }}</dt>
         <dd>{{ installed && installed !== '—' ? installed : unknown }}</dd>
       </div>
       <div>
         <dt>{{ usageWord(locale, 'reclaim') }}</dt>
-        <dd>{{ unknown }}</dd>
+        <dd>{{ display(plan?.reclaim ?? null) }}</dd>
       </div>
     </dl>
-    <p v-if="hub">{{ usageWord(locale, 'hubNote') }}</p>
-    <p v-else>{{ usageWord(locale, 'appNote') }}</p>
-    <p>{{ usageWord(locale, 'retained') }}</p>
+    <button v-if="probe && space.size" type="button" :disabled="busy" @click="probeSpace">
+      {{ usageWord(locale, busy ? 'pending' : 'probe') }}
+    </button>
+    <p v-if="failed" role="alert">{{ usageWord(locale, 'unavailable') }}</p>
+    <p v-if="plan" role="status"><strong>{{ spaceSummary(locale, plan) }}</strong></p>
+    <p v-if="plan?.trial != null">{{ usageWord(locale, 'basis') }}</p>
+    <p v-else-if="hub">{{ usageWord(locale, 'hubNote') }}</p>
+    <p v-else-if="!plan">{{ usageWord(locale, 'appNote') }}</p>
+    <p v-if="!plan?.kept?.length">{{ usageWord(locale, 'retained') }}</p>
   </details>
 </template>
 
@@ -56,6 +107,7 @@ const low = computed(() => props.space.low)
 .low summary, .low strong { color: light-dark(#a64613,#ffc281) }
 .space span { margin-inline-start: 8px; font-weight: 650 }
 .space dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,128px),1fr)); gap: 12px; margin-block: 12px }
+.space button { padding: 8px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; cursor: pointer }
 .space dt { color: var(--muted); font-size: 12px }
 .space dd { margin: 0; font-weight: 650 }
 </style>
