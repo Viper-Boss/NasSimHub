@@ -375,9 +375,9 @@ func (api *API) downloadRecording(
 	request *http.Request,
 	callID, segmentID string,
 ) {
-	if request.Method != http.MethodGet {
-		response.Header().Set("Allow", http.MethodGet)
-		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET is supported", "")
+	if request.Method != http.MethodGet && request.Method != http.MethodHead {
+		response.Header().Set("Allow", "GET, HEAD")
+		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET and HEAD are supported", "")
 		return
 	}
 	download, err := api.recordings.Download(request.Context(), callID, segmentID)
@@ -392,8 +392,24 @@ func (api *API) downloadRecording(
 	}
 	response.Header().Set("Content-Type", "audio/ogg")
 	response.Header().Set("Content-Disposition", `attachment; filename="`+download.Segment.ID+`.ogg"`)
-	response.Header().Set("Cache-Control", "private, no-store")
-	http.ServeContent(response, request, download.Segment.ID+".ogg", modified, download.File)
+	if request.Method == http.MethodHead && request.Header.Get("Range") != "" {
+		// Range applies to GET. A metadata probe must describe the entire file.
+		request = request.Clone(request.Context())
+		request.Header.Del("Range")
+	}
+	http.ServeContent(recordingResponse{response}, request, download.Segment.ID+".ogg", modified, download.File)
+}
+
+// ServeContent removes Cache-Control on range errors. Keep even a 416
+// private and never offer an error message as an Ogg attachment.
+type recordingResponse struct{ http.ResponseWriter }
+
+func (w recordingResponse) WriteHeader(status int) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if status >= 400 {
+		w.Header().Del("Content-Disposition")
+	}
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func parseRecordingResource(path string) (recordingResourcePath, bool) {
