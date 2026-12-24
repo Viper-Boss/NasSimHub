@@ -800,10 +800,12 @@ func (api *API) projectActiveCallSnapshot(
 		if !canAccessLine(request.Context(), projected.Call.LineID) {
 			continue
 		}
-		sessions = append(
-			sessions,
-			callSession(projected.Call, projected.ControlState),
-		)
+		session := callSession(projected.Call, projected.ControlState)
+		if projected.ControlState == calllease.ControlOccupied && session.Phase == "active" && session.MediaAvailable {
+			source := api.deskFor(session.ID)
+			session.HandoffAvailable = source != nil && source.source.LineID == session.LineID
+		}
+		sessions = append(sessions, session)
 	}
 	reservationResponses := make(
 		[]outgoingCallReservationResponse,

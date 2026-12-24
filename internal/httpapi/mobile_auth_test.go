@@ -49,6 +49,7 @@ func TestMobileAPIAllowsAuthenticatedApplicationSurface(t *testing.T) {
 		{http.MethodPost, "/api/v1/calls/call-1/reject"},
 		{http.MethodPost, "/api/v1/calls/call-1/hangup"},
 		{http.MethodPost, "/api/v1/calls/call-1/dtmf"},
+		{http.MethodPost, "/api/v1/calls/call-1/handoff"},
 		{http.MethodPost, "/api/v1/calls/call-1/media/ice"},
 		{http.MethodPost, "/api/v1/calls/call-1/media"},
 		{http.MethodDelete, "/api/v1/calls/call-1/media"},

@@ -146,6 +146,10 @@ func New(options Options) (*Core, error) {
 }
 
 func (c *Core) Exchange(ctx context.Context, offer Offer) (ExchangeResult, error) {
+	return c.exchange(ctx, offer, nil)
+}
+
+func (c *Core) exchange(ctx context.Context, offer Offer, pending *PendingHandoff) (ExchangeResult, error) {
 	if c == nil {
 		return ExchangeResult{}, ErrCoreClosed
 	}
@@ -161,7 +165,13 @@ func (c *Core) Exchange(ctx context.Context, offer Offer) (ExchangeResult, error
 	if err := validateOfferSDP(offer.SDP); err != nil {
 		return ExchangeResult{}, fmt.Errorf("exchange WebRTC offer: %w", err)
 	}
-	lifetime, owner, err := c.reserve(call.ID, ownerToken)
+	var lifetime *callLifetime
+	var owner *mediaOwner
+	if pending == nil {
+		lifetime, owner, err = c.reserve(call.ID, ownerToken)
+	} else {
+		lifetime, owner, err = pending.stage(call.ID, ownerToken)
+	}
 	if err != nil {
 		return ExchangeResult{}, fmt.Errorf("exchange WebRTC offer: %w", err)
 	}
@@ -169,7 +179,11 @@ func (c *Core) Exchange(ctx context.Context, offer Offer) (ExchangeResult, error
 	committed := false
 	defer func() {
 		if !committed {
-			c.releaseReservation(call.ID, owner)
+			if pending == nil {
+				c.releaseReservation(call.ID, owner)
+			} else {
+				owner.cancel()
+			}
 		}
 	}()
 
@@ -228,13 +242,16 @@ func (c *Core) Exchange(ctx context.Context, offer Offer) (ExchangeResult, error
 	if codec.Format() != format {
 		return ExchangeResult{}, fmt.Errorf("exchange WebRTC offer: codec PCM format: %w", ErrCodec)
 	}
-	subscription, err := hub.Subscribe(defaultBrowserQueueCapacity)
+	var subscription *DuplexSubscription
+	if pending == nil {
+		subscription, err = hub.Subscribe(defaultBrowserQueueCapacity)
+	}
 	if err != nil {
 		return ExchangeResult{}, fmt.Errorf("exchange WebRTC offer: subscribe PCM hub: %w", err)
 	}
 	keepSubscription := false
 	defer func() {
-		if !keepSubscription {
+		if subscription != nil && !keepSubscription {
 			_ = subscription.Close()
 		}
 	}()
@@ -289,6 +306,11 @@ func (c *Core) Exchange(ctx context.Context, offer Offer) (ExchangeResult, error
 		c.jitter,
 		c.recoveryTime,
 	)
+	if pending != nil {
+		pending.session = session
+		committed, keepPeer, keepCodec = true, true, true
+		return ExchangeResult{AnswerSDP: browserAnswer.SDP}, nil
+	}
 	if err := c.commit(call.ID, lifetime, owner, session); err != nil {
 		return ExchangeResult{}, fmt.Errorf("exchange WebRTC offer: %w", err)
 	}

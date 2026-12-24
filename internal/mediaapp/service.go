@@ -77,6 +77,16 @@ func (s *Service) Exchange(
 	callID, ownerToken, offerSDP string,
 	relayOnly bool,
 ) (string, error) {
+	return s.exchange(ctx, callID, ownerToken, offerSDP, relayOnly, "", nil)
+}
+
+func (s *Service) PrepareHandoff(ctx context.Context, callID, source, ownerToken, offerSDP string, relayOnly bool) (string, *callmedia.PendingHandoff, error) {
+	var stage *callmedia.PendingHandoff
+	answer, err := s.exchange(ctx, callID, ownerToken, offerSDP, relayOnly, source, &stage)
+	return answer, stage, err
+}
+
+func (s *Service) exchange(ctx context.Context, callID, ownerToken, offerSDP string, relayOnly bool, source string, pending **callmedia.PendingHandoff) (string, error) {
 	callID = strings.TrimSpace(callID)
 	ownerToken = strings.TrimSpace(ownerToken)
 	if callID == "" || ownerToken == "" || strings.TrimSpace(offerSDP) == "" {
@@ -118,7 +128,7 @@ func (s *Service) Exchange(
 		}
 		rtcConfiguration.RelayOnly = true
 	}
-	result, err := s.core.Exchange(ctx, callmedia.Offer{
+	offer := callmedia.Offer{
 		Call: callmedia.ActiveCall{
 			ID:    call.ID,
 			State: callmedia.CallStateActive,
@@ -126,7 +136,20 @@ func (s *Service) Exchange(
 		OwnerToken:       ownerToken,
 		SDP:              offerSDP,
 		RTCConfiguration: rtcConfiguration,
-	})
+	}
+	if pending != nil {
+		core, ok := s.core.(*callmedia.Core)
+		if !ok || source == "" {
+			return "", ErrUnavailable
+		}
+		answer, stage, err := core.PrepareHandoff(ctx, offer, source)
+		if err != nil {
+			return "", classifyCoreError(err)
+		}
+		*pending = stage
+		return answer, nil
+	}
+	result, err := s.core.Exchange(ctx, offer)
 	if err != nil {
 		return "", classifyCoreError(err)
 	}

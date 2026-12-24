@@ -44,10 +44,10 @@ def outbound(phones):
  for ua,_,_ in legs:ua.response(200)
  time.sleep(.5)
 
-def transfer(ua,remote):
- # RFC 4733 telephone events for **203# over the caller's established RTP session.
+def transfer(ua,remote,target):
+ # RFC 4733 telephone events over the caller's established RTP session.
  seq=50
- for idx,digit in enumerate([10,10,2,0,3,11]):
+ for idx,digit in enumerate([10,10]+list(map(int,target))+[11]):
   for step in range(8):
    header=struct.pack("!BBHII",128,101|(128 if step==0 else 0),seq,8000+idx*2000,0x123456)
    payload=struct.pack("!BBH",digit,8|(128 if step>=5 else 0),min(step+1,6)*160)
@@ -81,7 +81,7 @@ def incoming(a,b,c,d,trigger):
  c.receive_method("ACK")
  print("Unanswered member of ring group cancelled",flush=True)
  exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
- transfer(a,a.rtp_target(calls[0][1]))
+ transfer(a,a.rtp_target(calls[0][1]),"203")
  handoff=c.receive_invite()
  c.respond(handoff,180,"Ringing",to_tag=c.tag)
  c.respond(handoff,200,"OK",body=c.sdp(),to_tag=c.tag)
@@ -91,6 +91,14 @@ def incoming(a,b,c,d,trigger):
  calls[0]=(c,handoff,1200)
  exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
  print("SIM A transferred to 203 with SIM B audio isolated",flush=True)
+ transfer(c,c.rtp_target(handoff),"042619")
+ exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
+ pathlib.Path(trigger+".accept").touch()
+ bye=c.receive_method("BYE")
+ c.respond(bye,200,"OK")
+ calls=calls[1:]
+ exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
+ print("SIM A phone retained audio until client commit, then SIM B continued",flush=True)
  # Hang up from the phones using the incoming dialog's reversed parties.
  for ua,msg,expected in calls:
   fields=msg[1]

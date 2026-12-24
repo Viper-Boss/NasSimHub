@@ -83,7 +83,7 @@ const (
 )
 
 // Owner identifies both the authenticated credential that owns one call and
-// the signed-in user that credential belongs to. HolderID is the immutable
+// the signed-in user that credential belongs to. HolderID is the exclusive
 // call-control boundary. SubjectID is used only for explicit account-wide
 // revocation such as an administrator disabling a user or replacing their
 // password; it never permits another credential for that user to take over.
@@ -93,7 +93,7 @@ type Owner struct {
 }
 
 // record is the single object used from outgoing reservation through terminal
-// call reconciliation. holderID is immutable once set. orphanAt is only a
+// call reconciliation. Only Transfer can replace an owner. orphanAt is only a
 // deadline for ending the call; it never makes the call available to another
 // holder.
 type record struct {
@@ -431,7 +431,7 @@ func (m *Manager) MediaConnected(callID string) {
 	record.mediaAlive = true
 }
 
-// MediaDisconnected starts a fresh orphan window for the existing immutable
+// MediaDisconnected starts a fresh orphan window for the existing
 // holder. A later media connection or control heartbeat from that same holder
 // may recover it until ending begins.
 func (m *Manager) MediaDisconnected(callID string) {
@@ -447,6 +447,60 @@ func (m *Manager) MediaDisconnected(callID string) {
 	}
 	record.mediaAlive = false
 	record.orphanAt = m.now().UTC().Add(m.duration)
+}
+
+// Transfer is an explicit, owner-authorized handoff of a connected call.
+// commit swaps the live media owner under its existing media lock. It must
+// not call back into Manager or leave changed media on error. The old lease
+// stays exclusive until both changes succeed, including during revocation.
+func (m *Manager) Transfer(ctx context.Context, callID, fromHolder string, to Owner, commit func() error) error {
+	callID, fromHolder, err := normalizeIDs(callID, fromHolder)
+	if err != nil {
+		return err
+	}
+	to, err = normalizeOwner(to)
+	if err != nil || to.HolderID == fromHolder || fromHolder == restartOrphanHolderID ||
+		to.HolderID == restartOrphanHolderID || commit == nil {
+		return ErrInvalidArgument
+	}
+	ctx = normalizeContext(ctx)
+	call, err := m.leaseableCall(ctx, callID)
+	if err != nil {
+		return err
+	}
+	if call.ID != callID || call.Phase != "active" || !call.MediaAvailable {
+		return ErrCallNotActive
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.findCallLocked(callID)
+	if rec == nil || rec.holderID != fromHolder {
+		return ErrNotOwner
+	}
+	if !m.initialized || rec.ending || rec.lineID == "" || rec.lineID != strings.TrimSpace(call.LineID) ||
+		(!rec.mediaAlive && !m.now().Before(rec.orphanAt)) {
+		return ErrCallNotActive
+	}
+	for _, other := range m.records {
+		if other == rec {
+			continue
+		}
+		if other.holderID == to.HolderID {
+			return ErrHolderBusy
+		}
+		if other.lineID == rec.lineID && recordBlocksLine(other) {
+			return ErrCallOwned
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := commit(); err != nil {
+		return err
+	}
+	rec.holderID, rec.subjectID = to.HolderID, to.SubjectID
+	rec.orphanAt = m.now().UTC().Add(m.duration)
+	return nil
 }
 
 func (m *Manager) Claim(ctx context.Context, callID string, holderID string) (Status, error) {
