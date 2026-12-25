@@ -64,6 +64,8 @@ services:
       # and carry every call over the single UDP port mapped below.
       # Empty disables the override (call audio then relies on relay/TURN only).
       MODEMDECK_CALL_MEDIA_PUBLIC_IPS: ${MODEMDECK_CALL_MEDIA_PUBLIC_IPS:-}
+      # Optional proxy for browser background notifications only.
+      MODEMDECK_WEB_PUSH_PROXY: ${MODEMDECK_WEB_PUSH_PROXY:-}
       MODEMDECK_CALL_MEDIA_UDP_PORT: "7881"
     # One shared UDP port for all call media (Pion ICE UDP mux). Without this
     # mapping ICE never completes and calls connect with no audio.

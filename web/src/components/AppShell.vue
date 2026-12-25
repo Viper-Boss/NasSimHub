@@ -61,6 +61,7 @@ import {
   browserNotificationState,
   initializeBrowserNotifications,
   shutdownBrowserNotifications,
+  resumeWebPush,
   toggleBrowserNotifications
 } from '../state/browserNotifications'
 import {
@@ -541,6 +542,7 @@ onMounted(() => {
   initializeCallRuntime(router)
   initializeMessageRuntime(router)
   stopForegroundCommunicationRefresh = initializeForegroundCommunicationRefresh()
+  void resumeWebPush(router)
   void initializeWorkspaceRuntime(currentGeneration)
   void loadContacts()
   dialerMediaQuery = window.matchMedia('(min-width: 1480px)')

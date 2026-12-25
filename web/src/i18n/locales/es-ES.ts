@@ -1,4 +1,3 @@
-import { nasPreflightEN } from '../nasPreflight'
 import fallback from './en-US'
 
 import { homesimEN } from '../homesimData'
@@ -35,7 +34,6 @@ export default {
     localResetHint: "Lea .reset-confirmation-token en el directorio de datos del NAS. El código no se muestra aquí.",
   },
   homesim: homesimEN,
-  nasPreflight: nasPreflightEN,
   "common": {
     "cancel": "Cancelar",
     "close": "Cerrar",

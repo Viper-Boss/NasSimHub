@@ -46,6 +46,9 @@ func prepareMigration(ctx context.Context, root string) error {
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `
+ DELETE FROM modemdeck_web_push_deliveries;
+ DELETE FROM modemdeck_web_push_subscriptions;
+ DELETE FROM modemdeck_web_push_identity;
  DELETE FROM modemdeck_auth_sessions;
  DELETE FROM modemdeck_apple_push_deliveries;
  DELETE FROM modemdeck_ios_pairing_credentials;

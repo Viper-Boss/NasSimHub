@@ -37,12 +37,19 @@ func InitializeSchema(ctx context.Context, database *sql.DB) (bool, error) {
 		if err := ValidateSchema(ctx, database); err != nil {
 			return false, err
 		}
-		return false, ensurePeerReads(ctx, database)
+		return false, ensureAdditiveTables(ctx, database)
 	}
 	if err := createSchema(ctx, database); err != nil {
 		return false, err
 	}
-	return true, ensurePeerReads(ctx, database)
+	return true, ensureAdditiveTables(ctx, database)
+}
+
+func ensureAdditiveTables(ctx context.Context, db *sql.DB) error {
+	if err := ensurePeerReads(ctx, db); err != nil {
+		return err
+	}
+	return ensureWebPush(ctx, db)
 }
 
 // Keep the additive receipt tables out of legacy base-schema comparisons.

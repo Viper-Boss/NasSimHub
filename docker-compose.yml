@@ -109,6 +109,11 @@ services:
       # whichever is first. Override with e.g. 30d or 720h (minimum 1h).
       MODEMDECK_SESSION_MAX_AGE: ${MODEMDECK_SESSION_MAX_AGE:-}
       MODEMDECK_SESSION_IDLE_TIMEOUT: ${MODEMDECK_SESSION_IDLE_TIMEOUT:-}
+      # Browser background notifications go out through the browser vendor's
+      # push service. Where Google's is blocked, name an HTTP or SOCKS5 proxy
+      # for these requests only, e.g. socks5h://192.0.2.10:1080. They stay
+      # end-to-end encrypted through it.
+      MODEMDECK_WEB_PUSH_PROXY: ${MODEMDECK_WEB_PUSH_PROXY:-}
       # There is deliberately NO MODEMDECK_LICENSE_ISSUER_PUBLIC_KEY here. The
       # licence issuer's public key is compiled into the binary, because it is
       # the trust root of the licensing scheme: anything that can set it can

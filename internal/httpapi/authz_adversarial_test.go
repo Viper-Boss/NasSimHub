@@ -60,6 +60,8 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/account/password":                     advMember,
 	"/api/v1/account/contact":                      advMember,
 	"/api/v1/account/preferences":                  advMember,
+	"/api/v1/account/web-push":                     advMember,
+	"/api/v1/account/web-push/test":                advMember,
 	"/api/v1/account/sessions":                     advMember,
 	"/api/v1/account/sessions/others":              advMember,
 	"/api/v1/mobile/pairing":                       advMember,

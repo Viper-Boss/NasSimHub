@@ -228,6 +228,12 @@ func (s *Service) SessionExpiresAt(createdAt, lastSeenAt time.Time) time.Time {
 	return expiresAt
 }
 
+// DigestSessionToken returns the stored identity of a browser session, for
+// records that must live exactly as long as that session does.
+func DigestSessionToken(token SessionToken) (SessionTokenDigest, error) {
+	return sessionTokenDigest(token)
+}
+
 func (s *Service) sessionExpired(createdAt, lastSeenAt time.Time) bool {
 	return !s.now().UTC().Before(s.SessionExpiresAt(createdAt, lastSeenAt))
 }

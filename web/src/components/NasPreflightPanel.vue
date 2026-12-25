@@ -2,10 +2,15 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, FileCheck2, Upload, X } from '@lucide/vue'
+import { nasPreflightEN, nasPreflightZH } from '../i18n/nasPreflight'
 import { MAX_PREFLIGHT_BYTES, NasPreflightError, parseNasPreflight, preflightSummary } from '../utils/nasPreflight'
 import type { PreflightReport } from '../utils/nasPreflight'
 
-const { t } = useI18n()
+// Kept with the panel: these long texts were part of every page's startup.
+const { t } = useI18n({
+  useScope: 'local',
+  messages: { 'en-US': { nasPreflight: nasPreflightEN }, 'zh-CN': { nasPreflight: nasPreflightZH } }
+})
 const report = ref<PreflightReport | null>(null)
 const error = ref('')
 const reading = ref(false)

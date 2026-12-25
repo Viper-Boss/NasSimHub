@@ -338,6 +338,7 @@ type Options struct {
 	RustSimHubTransport   *rustsimbt.Fleet
 	RustSimHubUSB         *rustsimusb.Service
 	IOSCallTests          IOSCallTestService
+	WebPush               WebPushService
 	RTCConfiguration      rtcconfig.Provider
 	Authenticator         Authenticator
 	SecureCookies         bool
@@ -431,6 +432,7 @@ type API struct {
 	cloudflareOriginTLSService CloudflareOriginTLSService
 	mobilePairingAvailability  mobilepairing.Availability
 	iosCallTests               IOSCallTestService
+	webPush                    WebPushService
 	rtcConfiguration           rtcconfig.Provider
 	turnAvailability           turnAvailabilityCache
 	authenticator              Authenticator
@@ -500,6 +502,7 @@ func New(repository Repository, options Options) (*API, error) {
 		rustTransport:              options.RustSimHubTransport,
 		rustSimHubUSB:              options.RustSimHubUSB,
 		iosCallTests:               options.IOSCallTests,
+		webPush:                    options.WebPush,
 		rtcConfiguration:           options.RTCConfiguration,
 		authenticator:              options.Authenticator,
 		secureCookies:              options.SecureCookies,
@@ -682,6 +685,10 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.accountContact(response, request)
 	case "/api/v1/account/preferences":
 		api.accountPreferences(response, request)
+	case "/api/v1/account/web-push":
+		api.accountWebPush(response, request)
+	case "/api/v1/account/web-push/test":
+		api.postOnly(response, request, api.testAccountWebPush)
 	case "/api/v1/account/sessions":
 		api.accountSessions(response, request)
 	case "/api/v1/account/sessions/others":

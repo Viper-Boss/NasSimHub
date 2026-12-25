@@ -98,6 +98,13 @@ VITE_MODEMDECK_FIXTURE=1 npm run dev -- --host 127.0.0.1 --port 5174 --strictPor
 </details>
 
 <details>
+<summary><strong>关掉网页后还能收到短信通知吗？</strong></summary>
+
+可以。在 **控制中心 → 手机与成员 → 后台通知** 开启，新短信和未接来电会以系统通知显示。需要证书受信任的 HTTPS 地址，并且浏览器和 NAS 都能连上浏览器厂商的推送服务；国内网络通常连不上 Chrome 使用的谷歌服务。[后台通知说明](docs/web-push.md)
+
+</details>
+
+<details>
 <summary><strong>电话接通但没有声音，先查什么？</strong></summary>
 
 先确认浏览器已信任 HTTPS 证书，允许麦克风，输出设备选择正确。再检查模组音频通道、该线路的通话权限与媒体连接。4G 注册或信号格不能证明 VoLTE、VoWiFi 或双向音频已经可用。[通话控制说明](docs/call-ownership-and-convergence.md)

@@ -21,6 +21,10 @@ vi.mock('../src/state/session', async () => ({
 vi.mock('../src/state/confirmation', () => ({ requestConfirmation: vi.fn(async () => true) }))
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,AA==') } }))
 vi.mock('../src/components/CloudflareOriginTLSSettings.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../src/state/webPush', () => ({
+  webPushState: { enabled: false, content: true, busy: '', problem: '', result: '' }, loadWebPush: vi.fn(),
+  enableWebPush: vi.fn(), disableWebPush: vi.fn(), setWebPushContent: vi.fn(), testWebPush: vi.fn()
+}))
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 beforeEach(() => {
