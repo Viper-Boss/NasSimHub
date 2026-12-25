@@ -19,6 +19,7 @@ export type SettingsSection =
   | 'nkn-node'
   | 'wireguard'
   | 'dht'
+  | 'direct'
   | 'connectivity'
   | 'diagnostics'
   | 'about'
@@ -54,6 +55,7 @@ export const SETTINGS_SECTION_ORDER: readonly SettingsSection[] = [
   'nkn-node',
   'wireguard',
   'dht',
+  'direct',
   'connectivity',
   'diagnostics',
   'about'
@@ -70,6 +72,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
   'nkn-network',
   'wireguard',
   'dht',
+  'direct',
   'f50',
   // Pairs a phone that then acts for the administrator who paired it.
   'airsim',
@@ -83,7 +86,7 @@ const ADMIN_ONLY_SECTIONS = new Set<SettingsSection>([
 ])
 
 export const deviceSections = ['devices', 'f50', 'pairing', 'airsim', 'sip', 'node-pairing', 'rustsimhub-bluetooth', 'diagnostics'] as const
-export const networkSections = ['net-switches', 'connectivity', 'wireguard', 'nkn-node', 'nkn-network', 'dht'] as const
+export const networkSections = ['net-switches', 'connectivity', 'direct', 'wireguard', 'nkn-node', 'nkn-network', 'dht'] as const
 
 export const communicationParents = {
   forwarding: 'messages', contacts: 'contacts', audio: 'calls',

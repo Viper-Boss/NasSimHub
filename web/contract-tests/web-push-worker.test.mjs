@@ -50,6 +50,13 @@ test('a message shows who wrote, on which line, and opens its conversation', asy
   assert.deepEqual(sw.opened, ['/messages?push=a198f82f29685e53'])
 })
 
+test('a message from another NAS opens the page that holds it', async () => {
+  const push = worker()
+  await push.push({ ...sms, remote: true, thread: undefined })
+  await push.push({ ...sms, kind: 'missed', remote: true })
+  assert.deepEqual(push.shown.map(item => item.data.path), ['/network/direct', '/network/direct'])
+})
+
 test('hidden content says only what happened, in the account language', async () => {
   const sw = worker([], 'zh-CN')
   await sw.push({ kind: 'missed', tag: 'modemdeck-missed-1', language: 'en' })

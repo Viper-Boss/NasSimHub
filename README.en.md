@@ -105,6 +105,13 @@ Yes. Turn on **Control center → Mobile & members → Background notifications*
 </details>
 
 <details>
+<summary><strong>Can two NAS pass messages to each other?</strong></summary>
+
+Yes. Pair them once under **Network → NAS direct link**. They find each other on the public BitTorrent network and exchange new messages and missed calls directly and encrypted, with no public IP or server in between. Whether a direct link works depends on both routers and carriers. It is verified in simulated networks, not yet on real carrier networks. [Details (Chinese)](docs/nas-direct.md)
+
+</details>
+
+<details>
 <summary><strong>Why did the call connect without audio?</strong></summary>
 
 Check browser trust for the HTTPS certificate, microphone permission and audio output. Then check modem audio routing, line permissions and media connectivity. LTE registration and signal bars alone cannot verify VoLTE, Wi-Fi calling or two-way audio. [Call control](docs/call-ownership-and-convergence.md)

@@ -519,3 +519,42 @@ func TestQuietHoursFollowTheBrowserClock(t *testing.T) {
 		t.Fatal("equal hours must mean no quiet time")
 	}
 }
+
+func TestMessagesFromAnotherNASReachAdministratorsOnly(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.subscribe(nil)
+	message := store.DirectMessage{
+		MessageID: "m1", PeerName: "Office", Kind: store.NotificationIncomingSMS, LineLabel: "Main",
+		Sender: "+12025550106", Body: "remote text", OccurredAt: h.now,
+	}
+	h.runtime.AnnounceRemote(t.Context(), message)
+	if h.service.count() != 0 {
+		t.Fatal("a member was told about another NAS")
+	}
+	if created, err := h.repository.CreateAdminIfAbsent(t.Context(), auth.AdminCredentials{
+		Username: "web-push-admin", PasswordHash: "fixture-hash",
+	}); err != nil || !created {
+		t.Fatalf("administrator = %t, %v", created, err)
+	}
+	h.member = "user_admin"
+	h.session = h.signIn(2)
+	h.subscribe(nil)
+	h.runtime.AnnounceRemote(t.Context(), message)
+	if h.service.count() != 1 {
+		t.Fatalf("requests = %d", h.service.count())
+	}
+	if got := h.shown(0); !got.Remote || got.From != message.Sender || got.Line != "Office Main" || got.Body != "remote text" {
+		t.Fatalf("notification = %+v", got)
+	}
+	h.subscribe(func(s *store.WebPushSubscription) { s.ShowContent = false })
+	h.runtime.AnnounceRemote(t.Context(), message)
+	if got := h.shown(1); got.From != "" || got.Line != "" || got.Body != "" {
+		t.Fatalf("hidden content was sent: %+v", got)
+	}
+	h.now = h.now.Add(h.signInLife + time.Hour)
+	h.runtime.AnnounceRemote(t.Context(), message)
+	if h.service.count() != 2 {
+		t.Fatal("an expired sign-in was notified")
+	}
+}

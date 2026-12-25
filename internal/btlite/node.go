@@ -58,3 +58,11 @@ func (n *Node) Observed() []netip.AddrPort {
 	}
 	return out
 }
+
+// Forget drops what other nodes said about this socket, for a caller about to
+// ask again after the network may have changed.
+func (n *Node) Forget() {
+	n.dht.mu.Lock()
+	defer n.dht.mu.Unlock()
+	clear(n.dht.observed)
+}

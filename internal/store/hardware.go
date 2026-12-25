@@ -1892,29 +1892,26 @@ func allocateSnapshotSequence(
 	return sequence, false, nil
 }
 
+// The write comes first: a transaction that read before writing fails at once,
+// without waiting, when another writer commits in between.
 func nextHardwareSequence(ctx context.Context, transaction *sql.Tx) (int64, error) {
 	var sequence int64
 	err := transaction.QueryRowContext(
 		ctx,
-		"SELECT sequence FROM modemdeck_hardware_sync WHERE singleton = 1",
-	).Scan(&sequence)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("read hardware command sequence: %w", err)
-	}
-	if sequence == int64(^uint64(0)>>1) {
-		return 0, fmt.Errorf("hardware command sequence exhausted")
-	}
-	sequence++
-	if _, err := transaction.ExecContext(
-		ctx,
 		`INSERT INTO modemdeck_hardware_sync (
 			singleton, sequence, updated_at
-		 ) VALUES (1, ?, CURRENT_TIMESTAMP)
+		 ) VALUES (1, 1, CURRENT_TIMESTAMP)
 		 ON CONFLICT(singleton) DO UPDATE SET
-			sequence = excluded.sequence,
-			updated_at = excluded.updated_at`,
-		sequence,
-	); err != nil {
+			sequence = sequence + 1,
+			updated_at = excluded.updated_at
+		 WHERE sequence < ?
+		 RETURNING sequence`,
+		int64(^uint64(0)>>1),
+	).Scan(&sequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("hardware command sequence exhausted")
+	}
+	if err != nil {
 		return 0, fmt.Errorf("advance hardware command sequence: %w", err)
 	}
 	return sequence, nil

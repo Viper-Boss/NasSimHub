@@ -29,7 +29,8 @@ const (
 	LAN Kind = "lan"
 )
 
-func kindOf(address netip.Addr) Kind {
+// KindOf tells which network a path to address crosses.
+func KindOf(address netip.Addr) Kind {
 	v4shared := address.Is4() && address.As4()[0] == 100 && address.As4()[1]&0xc0 == 64
 	switch {
 	case address.IsPrivate(), address.IsLoopback(), address.IsLinkLocalUnicast(), v4shared:
@@ -201,8 +202,8 @@ func (l *link) working() map[Kind]netip.AddrPort {
 	defer l.mu.Unlock()
 	out := map[Kind]netip.AddrPort{}
 	for _, p := range l.paths {
-		if _, have := out[kindOf(p.address.Addr())]; p.works && !have {
-			out[kindOf(p.address.Addr())] = p.address
+		if _, have := out[KindOf(p.address.Addr())]; p.works && !have {
+			out[KindOf(p.address.Addr())] = p.address
 		}
 	}
 	return out
@@ -212,7 +213,7 @@ func (l *link) result(address netip.AddrPort) Path {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p := l.find(address)
-	out := Path{Kind: kindOf(address.Addr()), Sent: p.sent, Received: p.back}
+	out := Path{Kind: KindOf(address.Addr()), Sent: p.sent, Received: p.back}
 	if len(p.rtts) > 0 {
 		sorted := slices.Sorted(slices.Values(p.rtts))
 		out.Median, out.Slow = sorted[len(sorted)/2], sorted[len(sorted)*95/100]

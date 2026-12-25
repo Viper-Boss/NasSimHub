@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { sipText } from '../i18n/sipMessages'
+import { directTitle } from '../i18n/directEntry'
 import { useFleetAlerts } from '../state/fleetAlerts'
 import {fleetWord} from '../i18n/fleetHealth'
 import { hubLayout,loadHubLayout,setPrivacy } from '../state/hubLayout'
-import { EyeOff } from '@lucide/vue'
+import { Cable, EyeOff } from '@lucide/vue'
 import { centerLabel,privateText } from '../i18n/hubEntry'
 import { listenForHiddenCommands } from '../state/hiddenCommands'
 import { computed, provide, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -269,7 +270,7 @@ const inSettings = computed(() => route.name === 'settings' && !inDevices.value 
 const sectionIcons: Record<string, typeof Cpu> = {
   devices: Cpu, f50: Wifi, pairing: KeyRound, airsim: Smartphone, sip: Smartphone, 'node-pairing': RadioTower,
   'rustsimhub-bluetooth': Bluetooth, diagnostics: Activity, 'net-switches': Waypoints,
-  connectivity: Link2, wireguard: Shield, 'nkn-node': Server, 'nkn-network': Globe, dht: Network
+  connectivity: Link2, wireguard: Shield, 'nkn-node': Server, 'nkn-network': Globe, dht: Network, direct: Cable
 }
 const sectionNav = computed(() => {
   if (inCommunication.value) {
@@ -324,6 +325,7 @@ const sectionLabels = computed<Record<string, string>>(() => ({
     'nkn-network': t('settings.nknNetwork'),
     wireguard: 'WireGuard',
     dht: 'DHT',
+    direct: directTitle(locale.value),
     f50: t('settings.f50'),
     connectivity: t('settings.tls'),
     diagnostics: t('settings.diagnostics'),

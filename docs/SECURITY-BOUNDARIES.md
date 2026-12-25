@@ -21,6 +21,9 @@ Docker socket proxy 的写 API 依旧可能创建特权容器，单纯加一层�
 
 宿主 agent 的 Unix socket 以文件权限作为授权边界：socket 所属组的成员等同于
 拥有 SIM 控制权限。只给 API 和管理员进程访问，不将第三方服务加入该组。
+“NAS 直连”开启后，API 可经该 socket 借用宿主机的一个 UDP 端口（1024 以上，同一时间一个）。
+agent 只搬运数据包，拒绝发往回环、组播和链路本地地址；局域网地址允许，因此 API 容器
+可以向局域网发送 UDP。鉴权和加密由 API 负责，见 [nas-direct.md](nas-direct.md)。
 共享 token 方案需要同时升级 agent/API；不能只在一侧强制启用造成电话离线。
 
 ## 克隆安装的本地确认

@@ -64,6 +64,9 @@ corresponding license and notice material.
 
 ## Runtime and hardware image
 
+Direct connections between NAS use
+[quic-go](https://github.com/quic-go/quic-go), MIT License.
+
 The Linux migration command uses filippo.io/age and filippo.io/hpke.
 The BSD-3-Clause notices are included in
 [LICENSE-age](deploy/restore-drill/LICENSE-age) and

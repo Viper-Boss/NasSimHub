@@ -2,78 +2,15 @@
 package p2pprobe
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha1"
-	"encoding/binary"
 	"errors"
-	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/human-agent65535/modemdeck/internal/btlite"
+	"github.com/human-agent65535/modemdeck/internal/btlite/dhttest"
 )
-
-// fakeDHT runs enough small nodes for the address check to have witnesses.
-// They listen on 127.0.0.2 and up, because one address counts as one witness.
-type fakeDHT struct {
-	mu     sync.Mutex
-	items  map[string]map[string]any
-	values []string
-}
-
-func newFakeDHT(t *testing.T) (*fakeDHT, []string) {
-	t.Helper()
-	f := &fakeDHT{items: map[string]map[string]any{}}
-	var addresses []string
-	for i := range 6 {
-		conn, err := net.ListenPacket("udp4", netip.AddrFrom4([4]byte{127, 0, 0, byte(i + 2)}).String()+":0")
-		if err != nil {
-			t.Skip("needs the whole 127.0.0.0/8 range:", err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		addresses = append(addresses, conn.LocalAddr().String())
-		go f.serve(conn, byte(i+1))
-	}
-	return f, addresses
-}
-
-func (f *fakeDHT) serve(conn net.PacketConn, id byte) {
-	buffer := make([]byte, 4096)
-	for {
-		n, from, err := conn.ReadFrom(buffer)
-		if err != nil {
-			return
-		}
-		value, err := btlite.Decode(buffer[:n])
-		if err != nil {
-			continue
-		}
-		query := value.(map[string]any)
-		args := query["a"].(map[string]any)
-		body := map[string]any{"id": bytes.Repeat([]byte{id}, 20), "token": "secret"}
-		f.mu.Lock()
-		switch query["q"] {
-		case "get":
-			for k, v := range f.items[args["target"].(string)] {
-				body[k] = v
-			}
-		case "put":
-			target := sha1.Sum([]byte(args["k"].(string) + args["salt"].(string)))
-			f.items[string(target[:])] = map[string]any{"k": args["k"], "seq": args["seq"], "sig": args["sig"], "v": args["v"]}
-			f.values = append(f.values, args["v"].(string))
-		}
-		f.mu.Unlock()
-		seen := from.(*net.UDPAddr).AddrPort()
-		ip := seen.Addr().Unmap().As4()
-		_, _ = conn.WriteTo(btlite.Encode(map[string]any{
-			"t": query["t"], "y": "r", "r": body, "ip": binary.BigEndian.AppendUint16(ip[:], seen.Port()),
-		}), from)
-	}
-}
 
 func options(bootstrap []string) Options {
 	return Options{
@@ -84,7 +21,7 @@ func options(bootstrap []string) Options {
 }
 
 func TestTwoMachinesFindAndReachEachOther(t *testing.T) {
-	f, bootstrap := newFakeDHT(t)
+	f, bootstrap := dhttest.Start(t)
 	code := make(chan string, 1)
 	type outcome struct {
 		report Report
@@ -120,9 +57,7 @@ func TestTwoMachinesFindAndReachEachOther(t *testing.T) {
 			t.Fatal("summary shows an address")
 		}
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, value := range f.values {
+	for _, value := range f.Values() {
 		if strings.Contains(value, "127.0.0") || strings.Contains(value, "\"c\":") {
 			t.Fatal("published record is readable")
 		}
@@ -130,7 +65,7 @@ func TestTwoMachinesFindAndReachEachOther(t *testing.T) {
 }
 
 func TestSaysWhichStepFailed(t *testing.T) {
-	_, bootstrap := newFakeDHT(t)
+	_, bootstrap := dhttest.Start(t)
 	o := options(bootstrap)
 	o.Wait = 100 * time.Millisecond
 	if _, err := Run(t.Context(), o); !errors.Is(err, ErrNoPeer) {
@@ -197,7 +132,7 @@ func TestClassifyRouter(t *testing.T) {
 		"open":     {at("203.0.113.1:5", "203.0.113.1:5", "203.0.113.1:5", "203.0.113.1:5"), netip.MustParseAddr("203.0.113.1"), NATOpen},
 		"changing": {at("203.0.113.1:5", "203.0.113.1:6", "203.0.113.1:7", "203.0.113.1:8"), private, NATChanging},
 	} {
-		got, address := classify(c.seen, c.local)
+		got, address := Classify(c.seen, c.local)
 		if got != c.want || address.Addr() != netip.MustParseAddr("203.0.113.1") {
 			t.Errorf("%s: %s %s", name, got, address)
 		}

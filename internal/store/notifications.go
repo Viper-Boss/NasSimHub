@@ -572,5 +572,8 @@ func enqueueNotification(
 			return fmt.Errorf("allocate Apple push deliveries: %w", err)
 		}
 	}
+	if err := enqueueDirect(ctx, transaction, eventKey, eventType, lineID, occurredAt); err != nil {
+		return err
+	}
 	return enqueueWebPush(ctx, transaction, eventKey, eventType, lineID, occurredAt)
 }

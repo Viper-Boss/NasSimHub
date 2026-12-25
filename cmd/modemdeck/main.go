@@ -25,6 +25,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/callmedia"
 	"github.com/human-agent65535/modemdeck/internal/communication"
 	"github.com/human-agent65535/modemdeck/internal/diagnostics"
+	"github.com/human-agent65535/modemdeck/internal/direct"
 	"github.com/human-agent65535/modemdeck/internal/httpapi"
 	"github.com/human-agent65535/modemdeck/internal/hubbackup"
 	"github.com/human-agent65535/modemdeck/internal/license"
@@ -303,6 +304,24 @@ func run(
 		_ = db.Close()
 		return fmt.Errorf("create Web Push runtime: %w", err)
 	}
+	directRuntime, err := direct.NewRuntime(
+		ctx, repository, settingsSecrets, messageEvents, callEvents,
+		direct.Options{
+			Logger:    logger.With("component", "direct"),
+			Open:      openHostSocket(agent),
+			MayNotify: communications.MayNotifyOutside,
+			Name:      "NasSimHub",
+			Received: func(message store.DirectMessage) {
+				notify, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				webPushRuntime.AnnounceRemote(notify, message)
+			},
+		},
+	)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("create direct connection runtime: %w", err)
+	}
 	callLeases, err := calllease.New(
 		repository,
 		communications,
@@ -532,6 +551,7 @@ func run(
 		RustSimHubUSB:               rustsimusb.New(dataDirectory),
 		IOSCallTests:                applePushRuntime,
 		WebPush:                     webPushRuntime,
+		Direct:                      directRuntime,
 		RTCConfiguration:            turnProvider,
 		Authenticator:               authenticator,
 		SecureCookies:               secureCookies,
@@ -592,6 +612,11 @@ func run(
 		}()
 		<-applePushReady
 	}
+	directDone := make(chan struct{})
+	go func() {
+		defer close(directDone)
+		directRuntime.Run(signals)
+	}()
 	webPushDone := make(chan struct{})
 	go func() {
 		defer close(webPushDone)
@@ -726,6 +751,7 @@ func run(
 		<-applePushDone
 	}
 	<-webPushDone
+	<-directDone
 	<-agentLogsDone
 	<-callLeaseDone
 	<-airsimDone

@@ -68,7 +68,8 @@ type Report struct {
 	Paths                 []Path
 }
 
-func classify(observed []netip.AddrPort, local netip.Addr) (NAT, netip.AddrPort) {
+// Classify judges the router from what different nodes saw.
+func Classify(observed []netip.AddrPort, local netip.Addr) (NAT, netip.AddrPort) {
 	count := map[netip.AddrPort]int{}
 	hosts := map[netip.Addr]int{}
 	var best netip.AddrPort
@@ -143,7 +144,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	l := &link{keys: k, v4: v4, pending: map[uint64]sent{}}
 	local4 := source("udp4", "192.0.2.1:9")
 	local6 := source("udp6", "[2001:db8::1]:9")
-	if local6.IsValid() && kindOf(local6) == IPv6 {
+	if local6.IsValid() && KindOf(local6) == IPv6 {
 		if v6, err := net.ListenPacket("udp6", "[::]:0"); err == nil {
 			defer v6.Close()
 			l.v6 = v6
@@ -173,7 +174,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	var sequence int64
 	var published record
 	publish := func() error {
-		nat, public := classify(node.Observed(), local4)
+		nat, public := Classify(node.Observed(), local4)
 		report.NAT, report.Observers = nat, len(node.Observed())
 		next := record{Issued: time.Now().Unix(), NAT: nat}
 		if public.IsValid() {
@@ -226,9 +227,9 @@ func Run(ctx context.Context, o Options) (Report, error) {
 				break
 			}
 		}
-		_, public := classify(node.Observed(), local4)
+		_, public := Classify(node.Observed(), local4)
 		if time.Since(last) > 3*time.Minute || len(published.Candidates) > 0 && public.IsValid() &&
-			kindOf(published.Candidates[0].Addr()) == IPv4 && public.Addr() != published.Candidates[0].Addr() {
+			KindOf(published.Candidates[0].Addr()) == IPv4 && public.Addr() != published.Candidates[0].Addr() {
 			_ = publish()
 			last = time.Now()
 		}
@@ -249,7 +250,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 			report.SameIPv6Network = report.SameIPv6Network || l.v6 != nil && prefix64(address.Addr()) == prefix64(local6)
 		}
 		for _, mine := range published.Candidates {
-			if address.Addr() == mine.Addr() && kindOf(address.Addr()) == IPv4 {
+			if address.Addr() == mine.Addr() && KindOf(address.Addr()) == IPv4 {
 				report.SamePublicAddress = true
 			}
 		}
@@ -272,7 +273,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		preparing := time.Since(start) < o.Prepare && !l.bothReady()
 		for _, address := range l.addresses() {
-			if preparing && kindOf(address.Addr()) == IPv4 {
+			if preparing && KindOf(address.Addr()) == IPv4 {
 				l.prepare(address)
 			} else {
 				l.ping(address, false)

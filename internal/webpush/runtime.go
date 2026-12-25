@@ -20,6 +20,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/callevents"
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
+	"github.com/human-agent65535/modemdeck/internal/outbox"
 	"github.com/human-agent65535/modemdeck/internal/secretbox"
 	"github.com/human-agent65535/modemdeck/internal/store"
 )
@@ -47,6 +48,7 @@ var (
 )
 
 type Repository interface {
+	WebPushAudience(context.Context) ([]store.WebPushDelivery, error)
 	WebPushIdentity(context.Context) (store.WebPushIdentity, bool, error)
 	ReplaceWebPushIdentity(context.Context, store.WebPushIdentity) error
 	WebPushSubscription(context.Context, auth.SessionTokenDigest) (store.WebPushSubscription, bool, error)
@@ -275,8 +277,8 @@ func (runtime *Runtime) Run(ctx context.Context) {
 	}
 	wake := make(chan struct{}, 1)
 	var workers sync.WaitGroup
-	workers.Go(func() { follow(ctx, wake, runtime.messages.Subscribe) })
-	workers.Go(func() { follow(ctx, wake, runtime.calls.Subscribe) })
+	workers.Go(func() { outbox.Follow(ctx, wake, runtime.messages.Subscribe) })
+	workers.Go(func() { outbox.Follow(ctx, wake, runtime.calls.Subscribe) })
 	for ctx.Err() == nil {
 		runtime.drain(ctx)
 		timer := time.NewTimer(runtime.nextSweep(ctx))
@@ -288,35 +290,6 @@ func (runtime *Runtime) Run(ctx context.Context) {
 		timer.Stop()
 	}
 	workers.Wait()
-}
-
-// follow turns events into wake-ups. The outbox is the source of truth, so a
-// dropped event costs at most one sweep interval.
-func follow[Event any](
-	ctx context.Context,
-	wake chan<- struct{},
-	subscribe func() (<-chan Event, func()),
-) {
-	for ctx.Err() == nil {
-		events, cancel := subscribe()
-		for open := true; open; {
-			select {
-			case <-ctx.Done():
-				cancel()
-				return
-			case _, open = <-events:
-				select {
-				case wake <- struct{}{}:
-				default:
-				}
-			}
-		}
-		cancel()
-		select {
-		case <-ctx.Done():
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 }
 
 func (runtime *Runtime) nextSweep(ctx context.Context) time.Duration {
@@ -443,6 +416,48 @@ type notification struct {
 	Body     string `json:"body,omitempty"`
 	Silent   bool   `json:"silent,omitempty"`
 	At       int64  `json:"at,omitempty"`
+	// Remote: the message belongs to another NAS and is not in this one's
+	// conversations.
+	Remote bool `json:"remote,omitempty"`
+}
+
+// AnnounceRemote tells the administrators' browsers about a message that a
+// paired NAS passed on. It is tried once: the message itself is already stored,
+// and its page shows it as unread.
+func (runtime *Runtime) AnnounceRemote(ctx context.Context, message store.DirectMessage) {
+	audience, err := runtime.repository.WebPushAudience(ctx)
+	if err != nil {
+		runtime.logger.Warn("Web Push audience unavailable", "error", err)
+		return
+	}
+	now := runtime.now()
+	for _, member := range audience {
+		if !runtime.sessionExpiresAt(member.SessionCreatedAt, member.SessionLastSeenAt).After(now) {
+			continue
+		}
+		subscription := member.Subscription
+		result := notification{
+			Kind: "sms", Tag: "nassimhub-remote-" + message.MessageID, Language: subscription.Language,
+			Silent: quiet(subscription, now), At: message.OccurredAt.UnixMilli(), Remote: true,
+		}
+		if message.Kind == store.NotificationMissedCall {
+			result.Kind = "missed"
+		}
+		if subscription.ShowContent {
+			result.From = truncate(message.Sender, maximumTitleRunes)
+			result.Line = truncate(strings.Trim(message.PeerName+" "+message.LineLabel, " "), maximumTitleRunes)
+			result.Body = truncate(message.Body, maximumBodyRunes)
+		}
+		payload, err := json.Marshal(result)
+		if err != nil {
+			continue
+		}
+		if err := runtime.send(ctx, subscription, payload, time.Hour); err != nil {
+			if !runtime.forgetIfGone(ctx, subscription, err) {
+				runtime.logger.Warn("remote message notification not delivered", "error", err)
+			}
+		}
+	}
 }
 
 func notificationFor(delivery store.WebPushDelivery, now time.Time) notification {
