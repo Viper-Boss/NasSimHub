@@ -58,7 +58,7 @@ const versions = computed(() => {
       info: [line && address, word(state), board || word('checkBoard')].filter(Boolean).join(' · '),
       installed: stickVersion(local), published: stickVersion(release?.epoch),
       result,
-      probe: d.online && !d.in_call && d.update_authorized && address && route?.certificate && d.line_epoch && local && result === 'available'
+      probe: d.online && !d.in_call && d.update_authorized && address && route?.certificate && d.line_epoch && local
         ? { id: d.id, tag: release?.tag, target: { address, certificate: route.certificate, line_epoch: d.line_epoch, installed: local } }
         : undefined,
       space: stickSpace(d, result === 'available'

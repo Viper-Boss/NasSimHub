@@ -53,6 +53,15 @@ export type SpaceProbe = {
   target: { address: string; certificate: string; line_epoch: number; installed: number }
 }
 
+export function checkRetention(value: unknown, installed: number) {
+  if (!value || typeof value !== 'object') return null
+  const { available_bytes: free, protected_epochs: kept, reclaimable_bytes: reclaim } = value as Record<string, unknown>
+  if (typeof free !== 'number' || !bytes(free) || !Array.isArray(kept) || kept.length > 3 || kept[0] !== installed ||
+      !kept.every((v, i) => typeof v === 'number' && bytes(v) && v > 0 && (!i || v < kept[i - 1])) ||
+      (reclaim != null && (typeof reclaim !== 'number' || !bytes(reclaim)))) return null
+  return { free, kept: kept as number[], reclaim: reclaim ?? null }
+}
+
 export function checkSpace(value: unknown, size: number | null) {
   if (!value || typeof value !== 'object') return null
   const { package_bytes: pkg, available_bytes: free, upload_required: upload, trial_required: trial,

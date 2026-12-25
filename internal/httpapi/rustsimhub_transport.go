@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/rustsimbt"
+	"github.com/human-agent65535/modemdeck/internal/rustsimlan"
 )
 
 func secureManagementRequest(r *http.Request) bool {
@@ -59,12 +60,25 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	switch in.Action {
 	case "configure_pilot":
 		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
-	case "grant_update", "revoke_update", "update_receipt", "update_space":
+	case "grant_update", "revoke_update", "update_receipt", "update_space", "update_retention":
 		if !secureManagementRequest(r) || !api.updateBusy.TryLock() {
 			writeError(w, 409, "rsh_busy", "HTTPS required or update busy", "")
 			return
 		}
 		defer api.updateBusy.Unlock()
+		if in.Action == "update_retention" {
+			// Read the same pinned, delegated status even without a release.
+			// Size affects only local estimates, which are never returned here.
+			p, err := api.rustTransport.UpdateSpace(ctx, in.ID, in.Target, rustsimlan.MaxUpdateBytes)
+			if err != nil || p == nil || len(p.Protected) == 0 || p.Protected[0] != in.Target.Installed {
+				writeError(w, 409, "rsh_space_unavailable", "Retention inventory unavailable", "")
+				return
+			}
+			writeJSON(w, 200, map[string]any{
+				"protected_epochs": p.Protected, "reclaimable_bytes": p.Reclaimable, "available_bytes": p.Free,
+			})
+			return
+		}
 		if in.Action == "update_space" {
 			plan, err := api.rustTransport.UpdateSpace(ctx, in.ID, in.Target, in.PackageBytes)
 			if err != nil {
