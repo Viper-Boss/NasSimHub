@@ -217,15 +217,12 @@ input:not(.credentials input):not([type="checkbox"]):not([type="radio"]):not([ty
 }
 
 /* Login stays on-brand rather than falling back to the old blue shell. */
-.login-page { background: radial-gradient(circle at 75% 15%, #54bcfa12, transparent 35%), var(--background); }
-.login-panel, .login-card { background: var(--surface); border-color: var(--border); border-radius: 24px; box-shadow: var(--shadow-lg); }
-.login-brand > span { background: var(--accent); border-radius: 12px; }
-.login-submit, .app-shell .message-row--outgoing .message-bubble,
+
+.app-shell .message-row--outgoing .message-bubble,
 body .dialer-panel .call-button {
   color: white;
   background: linear-gradient(120deg, var(--hs-gradient-start), var(--hs-gradient-end));
 }
-
 /* Wide desktops get a calmer, more spacious workspace. */
 @media (min-width: 1480px) {
   .shell-header { padding-right: 38px; padding-left: 38px; }

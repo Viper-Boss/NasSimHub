@@ -5,6 +5,7 @@ import { ArrowUp,ArrowDown,House,EyeOff,ChartNoAxesCombined,RadioTower,MessagesS
 import { privateText,layoutCopy,quietCopy } from '../i18n/hubLabels'
 import { localQuiet,homeGroups,hubLayout,setPrivacy } from '../state/hubLayout'
 import {resetLayout,moveTile} from '../state/hubTileActions'
+import SkinPicker from './SkinPicker.vue'
 const {locale}=useI18n()
 const q=computed(()=>quietCopy(locale.value))
 const c=computed(()=>layoutCopy(locale.value))
@@ -13,6 +14,7 @@ const count=computed(()=>hubLayout.tiles.filter(t=>t.visible).length)
 </script>
 <template>
   <section class="layout-editor">
+    <SkinPicker />
     <h2>{{c[0]}}</h2><p>{{c[1]}}</p>
     <div v-for="(tile,i) in hubLayout.tiles" :key="tile.id" class="tile">
       <strong><component :is="icons[tile.id]" :size="20"/>{{ c[2+homeGroups.indexOf(tile.id)] }}</strong>

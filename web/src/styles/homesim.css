@@ -188,16 +188,8 @@ body .dialer-panel .dialer-number { font-variant-numeric: tabular-nums; letter-s
 .app-shell .nas-preflight { background: linear-gradient(125deg, var(--accent-soft), var(--surface) 60%); border-color: var(--accent-border); border-radius: var(--radius-dialog); }
 .app-shell .nas-preflight .nas-preflight__summary { border-radius: 0 12px 12px 0; }
 
-/* Login shares the same product identity without changing authentication. */
-.login-page { position: relative; overflow-y: auto; background: radial-gradient(ellipse at 20% 15%, var(--accent-soft) 0, transparent 40%), radial-gradient(ellipse at 90% 85%, var(--blue-soft) 0, transparent 45%), var(--background); }
-.login-brand { gap: 15px; }
-.login-brand > span { width: 54px; height: 54px; border-radius: var(--radius-surface); color: var(--on-accent); background: linear-gradient(135deg, var(--hs-gradient-start), var(--accent)); box-shadow: var(--signal-glow); }
-.login-brand > strong { font-size: 1.75rem; letter-spacing: -.05em; font-weight: 600; }
-.login-panel { padding: clamp(24px, 5vw, 40px); border: 1px solid var(--border-strong); border-radius: var(--radius-dialog); background: linear-gradient(140deg, var(--surface-hover), var(--surface)); box-shadow: var(--shadow-lg), var(--panel-highlight); }
-.login-panel h1 { font-size: 1.65rem; letter-spacing: -.03em; }
-.login-panel > header p { font-size: .875rem; line-height: 1.7; }
+/* Sign-in forms; the page itself is drawn in views/entry.css. */
 .login-form { gap: 22px; }
-.login-submit { min-height: 50px; font-size: 1rem; background: linear-gradient(120deg, var(--hs-gradient-start), var(--accent)); }
 /* The re-initialisation screen on the login page.
    Sober rather than alarming: copying a deployment is a reasonable thing to
    try, so the operator has usually done nothing wrong and the text needs to be
@@ -283,8 +275,8 @@ html[data-theme='light'] {
   --elevation: 0 12px 30px rgb(24 42 72 / 10%);
   --elevation-sm: 0 4px 14px rgb(24 42 72 / 8%);
 }
-body .brand-mark > span, .login-brand > span { color: #ffffff; }
-.brand-mark img, .login-brand img { display: block; width: 100%; height: 100%; }
+body .brand-mark > span { color: #ffffff; }
+.brand-mark img { display: block; width: 100%; height: 100%; }
 .app-shell .avatar--palette-0 { background: color-mix(in srgb, var(--blue) 18%, var(--surface)); }
 .app-shell .avatar--palette-1 { background: color-mix(in srgb, var(--success) 18%, var(--surface)); }
 .app-shell .avatar--palette-2 { background: color-mix(in srgb, var(--warning) 18%, var(--surface)); }
@@ -336,7 +328,8 @@ button.brand-mark {
 .shell-location > span:first-child { color: var(--text); font-size: 1.125rem; font-weight: 700; letter-spacing: -.03em; }
 .app-shell .rail-link { min-height: 62px; }
 .app-shell .rail__primary { gap: 4px; padding-block: 8px; }
-.app-shell .primary-button, .app-shell .pane-create-button, .login-submit, .app-shell .send-button {
+
+.app-shell .primary-button, .app-shell .pane-create-button, .app-shell .send-button {
   background: linear-gradient(135deg, var(--hs-gradient-start), var(--hs-gradient-end)); color: #ffffff;
 }
 .app-shell .message-row--outgoing .message-bubble span { color: #e0edff; }
@@ -382,10 +375,6 @@ body .call-button--dismiss:hover:not(:disabled) { background: var(--surface-sele
   .app-shell .dashboard-workspace .dashboard-summary-card { min-height: 130px; padding: 14px; }
   .app-shell .traffic-summary > div { padding: 12px; gap: 10px; }
   .app-shell .traffic-summary strong { font-size: 1.125rem; }
-  .login-brand { position: absolute; top: 24px; left: 20px; }
-  .login-brand > strong { font-size: 1.25rem; }
-  .login-brand > span { width: 40px; height: 40px; border-radius: var(--radius-control); }
-  .login-page { min-height: 100dvh; height: auto; padding: 104px 20px 32px; }
 }
 
 .homesim-signature-filter { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }

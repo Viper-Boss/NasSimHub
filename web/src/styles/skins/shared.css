@@ -1,0 +1,115 @@
+/* Everything the optional skins have in common: the structure of their home
+   page and the few shell parts they all draw differently. Colours, type and
+   shapes live in the skin's own file. Every rule is scoped to data-skin, so
+   the classic interface never matches any of this. */
+html[data-skin] { font-family: var(--skin-font), "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; --signal-glow: none; --panel-highlight: none; --elevation: none; --elevation-sm: none; --elevation-card: none; --elevation-card-sm: none; }
+html[data-skin] :is(button, input, textarea, select) { font-family: inherit; }
+html[data-skin] .app-shell { background: var(--background); }
+html[data-skin] .app-shell :is(.rail, .brand-mark-wrap, .shell-header, .list-header) { background: var(--background); }
+html[data-skin] .app-shell .brand-mark { background: transparent; }
+html[data-skin] :is(.primary-button, .pane-create-button) { color: var(--skin-action-ink); background: var(--skin-action); box-shadow: none; }
+html[data-skin] :is(.primary-button, .pane-create-button):hover:not(:disabled) { background: var(--skin-action); filter: brightness(1.08); }
+html[data-skin] .message-thread-item:hover, html[data-skin] .list-item:hover { background: var(--surface-hover); }
+
+/* Conversation rows: the sender's words get the width, the line tag shrinks. */
+html[data-skin] .app-shell .avatar { box-shadow: none; }
+
+/* --- Home ------------------------------------------------------------------ */
+html[data-skin] .skin-home { height: 100%; overflow-y: auto; font-variant-numeric: tabular-nums; container: skin / inline-size; }
+html[data-skin] .skin-home :is(h1, h2, p, dl, dd) { margin: 0; }
+html[data-skin] .skin-home code { font-family: inherit; }
+html[data-skin] .skin-home h2 { font-size: 20px; line-height: 1.3; font-weight: 700; }
+html[data-skin] .skin-home button { cursor: pointer; }
+html[data-skin] .skin-home button:disabled { cursor: not-allowed; }
+html[data-skin] .skin-hero { position: relative; }
+html[data-skin] .skin-hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+html[data-skin] .skin-hero__actions > :is(a, button) { min-height: 44px; padding-inline: 18px; font-size: 15px; }
+html[data-skin] .skin-columns { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 28px 32px; align-items: start; }
+html[data-skin] .skin-column { display: grid; gap: 24px; min-width: 0; align-content: start; }
+html[data-skin] .skin-column:is(.is-top, .is-wide, :only-child) { grid-column: 1 / -1; }
+html[data-skin] .skin-block { min-width: 0; }
+html[data-skin] .skin-block > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 10px; }
+html[data-skin] .skin-block > header :is(a, .text-button), html[data-skin] .skin-feed footer a { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; color: var(--accent-strong); font-size: 14px; font-weight: 600; }
+html[data-skin] .skin-feed footer { display: flex; justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--border); }
+html[data-skin] .skin-feed footer a { gap: 7px; color: var(--muted-strong); }
+html[data-skin] .skin-empty, html[data-skin] .skin-codes__none { padding: 26px 0; color: var(--muted); font-size: 15px; text-align: center; }
+html[data-skin] .skin-empty { display: grid; gap: 10px; justify-items: center; }
+html[data-skin] .skin-codes__none { padding: 6px 0; text-align: start; }
+html[data-skin] .skin-item { display: flex; align-items: center; gap: 12px; min-height: 70px; border-top: 1px solid var(--border); }
+html[data-skin] .skin-item__open { display: grid; flex: 1; min-width: 0; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; min-height: 68px; padding: 0; color: var(--text); background: none; text-align: start; }
+html[data-skin] .skin-item__open:hover strong { color: var(--accent-strong); }
+html[data-skin] .skin-item__text :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] .skin-item__text strong { font-size: 16px; font-weight: 500; }
+html[data-skin] .skin-item.is-unread strong { font-weight: 700; }
+html[data-skin] .skin-item__text small { margin-top: 3px; color: var(--muted); font-size: 14px; }
+html[data-skin] .skin-item time { color: var(--muted); font-size: 14px; white-space: nowrap; }
+html[data-skin] .skin-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding-block: 14px; border-top: 1px solid var(--border); color: var(--text); }
+html[data-skin] .skin-line__name { min-width: 0; overflow-wrap: anywhere; }
+html[data-skin] .skin-line__name :is(strong, b) { display: block; }
+html[data-skin] .skin-line__name em { margin-inline-start: 8px; color: var(--muted); font-style: normal; font-weight: 500; }
+html[data-skin] .skin-line__name b { margin-top: 2px; font-weight: 400; color: var(--muted); }
+html[data-skin] .skin-line__name small { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; color: var(--muted); font-size: 13px; }
+html[data-skin] .skin-line__alert { color: var(--warning); }
+html[data-skin] .skin-line__signal { color: var(--text); font-size: 14px; font-weight: 600; text-align: end; }
+html[data-skin] .skin-line.is-off :is(.skin-line__signal, strong) { color: var(--muted); }
+html[data-skin] .skin-stats a { color: var(--text); }
+html[data-skin] .skin-stats span { display: block; color: var(--muted); font-size: 14px; }
+html[data-skin] .skin-stats b { display: block; font-weight: 700; white-space: nowrap; }
+html[data-skin] .skin-stats small { color: var(--muted); font-size: .55em; font-weight: 500; }
+html[data-skin] .skin-home .sms-code-error { flex-basis: 100%; }
+
+/* The gateway cards sit in the side column here, so they stack. */
+html[data-skin] .skin-home .insights { grid-template-columns: minmax(0, 1fr); }
+html[data-skin] .skin-home .is-wide .insights { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+html[data-skin] .skin-home .insights .orbit-card { order: 2; min-height: 0; color: var(--text); background: var(--surface); border-color: var(--border); }
+html[data-skin] .skin-home .insights .orbit-card::after, html[data-skin] .skin-home .insights .earth { display: none; }
+html[data-skin] .skin-home .insights .orbit-card header > svg { color: var(--accent); }
+html[data-skin] .skin-home .insights .orbit-card :is(.counts span, footer) { color: var(--muted); }
+html[data-skin] .skin-home .insights .counts { max-width: none; justify-content: space-between; text-shadow: none; }
+html[data-skin] .skin-home .insights .counts b { font-size: 28px; font-weight: 700; }
+html[data-skin] .skin-home .insights .host-card { min-height: 0; }
+html[data-skin] .skin-home .insights .state { color: var(--muted-strong); background: var(--surface-hover); }
+html[data-skin] .skin-home .insights .state.active { color: var(--success); background: var(--success-soft); }
+html[data-skin] .skin-home .insights .state.joining { color: var(--warning); }
+html[data-skin] .skin-home .insights .state.error { color: var(--danger); }
+
+@container skin (max-width: 900px) {
+  html[data-skin] .skin-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 860px) {
+  html[data-skin] .skin-hero__actions > :is(a, button) { min-height: 42px; padding-inline: 15px; font-size: 14px; }
+}
+
+/* --- Pages that carry colours of their own --------------------------------- */
+/* Conversation list: what was said comes first, the line it came in on after. */
+html[data-skin] .app-shell .message-thread-meta { flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+html[data-skin] .app-shell .message-thread-meta small { flex: none; width: 100%; font-size: 14px; }
+html[data-skin] .app-shell .message-thread-meta .line-tag { height: 19px; font-size: 11px; line-height: 17px; }
+
+/* Sign-in */
+html[data-skin][data-theme] body .entry[class] { --mint: var(--accent-strong); --soft: var(--muted); --line: var(--border); --field: var(--background); --card: var(--surface); --sky: var(--background); --ink: var(--text); --glow: transparent; background: var(--background); font-family: inherit; }
+html[data-skin] .entry .access { border-radius: var(--radius-dialog); box-shadow: none; }
+html[data-skin] .entry .access::before { display: none; }
+html[data-skin] .entry .signet { background: var(--accent-soft); border-color: transparent; border-radius: var(--radius-md); }
+html[data-skin] .entry .control { border-color: var(--border-strong); border-radius: var(--radius-control); }
+html[data-skin] .entry .control:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+html[data-skin] .entry .enter { color: var(--skin-action-ink); background: var(--skin-action); border-radius: var(--radius-control); box-shadow: none; }
+
+/* nMobile */
+html[data-skin] .nmo .main { color: var(--skin-action-ink); background: var(--skin-action); box-shadow: none; }
+html[data-skin] .nmo :is(.main, .soft) { border-radius: var(--radius-control); }
+html[data-skin] .nmo .logo { background: var(--hs-gradient-start); border-radius: var(--radius-control); box-shadow: none; }
+html[data-skin] .nmo .nmo__panes { background: var(--background); border-radius: var(--radius-surface); }
+html[data-skin] .nmo :is(.nmo__thread-pane, .landing) { background: none; }
+html[data-skin] .nmo .landing::before { display: none; }
+html[data-skin] .nmo .art { filter: none; }
+html[data-skin] .nmo .start { border-radius: var(--radius-surface); box-shadow: none; }
+html[data-skin] .nmo .nmo__row.is-out .nmo__bubble { color: #fff; background: var(--hs-gradient-start); }
+
+/* A text box inside a drawn field is not a second box. */
+html[data-skin] :is(.search-field, .dialer-number-entry, .dialer-number-control, .recipient-field, [class*="recipient"], .suggest-input__field, [class*="search"]) input:not([type="checkbox"]):not([type="radio"]), html[data-skin] .dialer-number-entry { background: transparent; }
+html[data-skin] :is(.dialer-number-entry, .search-field, [class*="recipient"], .suggest-input__field, [class*="search"]) input:not([type="checkbox"]):focus { border-color: transparent; box-shadow: none; outline: 0; }
+html[data-skin] :is(dl, dl > div, dd) { min-width: 0; }
+html[data-skin] dd .line-tag { max-width: 100%; }
+html[data-skin] .f50-unread-badge { color: var(--on-accent); }
+html[data-skin] .net-card__eyebrow { color: var(--muted); }

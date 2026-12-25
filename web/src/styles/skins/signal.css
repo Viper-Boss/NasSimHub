@@ -1,0 +1,126 @@
+@import '@fontsource-variable/archivo/index.css';
+
+/* 大字: a yellow field, black type, square corners. The code is the picture. */
+html[data-skin="signal"] {
+  --skin-font: "Archivo Variable";
+  --skin-action: #ffd60a; --skin-action-ink: #111111;
+  --radius-xs: 0px; --radius-sm: 0px; --radius-md: 0px; --radius-control: 0px; --radius-surface: 0px; --radius-dialog: 0px;
+  --hs-gradient-start: #3d3d3d; --hs-gradient-end: #3d3d3d;
+  --background: #111111; --surface: #1a1a1a; --surface-subtle: #212121; --surface-hover: #2c2c2c; --surface-selected: #3a3412;
+  --text: #ffffff; --muted: #b8b8b8; --muted-strong: #dedede; --faint: #a3a3a3; --border: #383838; --border-strong: #6a6a6a;
+  --accent: #ffd60a; --accent-strong: #ffe25a; --accent-soft: #ffd60a1f; --accent-border: #ffd60a59; --accent-border-strong: #ffd60a99;
+  --on-accent: #111111; --control-muted: #444444; --skeleton: #2a2a2a;
+  --skin-rule: #ffffff; --skin-missed: #ff8a75;
+}
+html[data-skin="signal"][data-theme="light"] {
+  --warning: #875c12;
+  --skin-action: #111111; --skin-action-ink: #ffffff;
+  --hs-gradient-start: #111111; --hs-gradient-end: #111111;
+  --background: #ffffff; --surface: #ffffff; --surface-subtle: #f4f4f4; --surface-hover: #ebebeb; --surface-selected: #fff0a3;
+  --text: #111111; --muted: #595959; --muted-strong: #333333; --faint: #666666; --border: #d9d9d9; --border-strong: #111111;
+  --accent: #111111; --accent-strong: #111111; --accent-soft: #fff0a3; --accent-border: #d6b400; --accent-border-strong: #111111;
+  --on-accent: #ffffff; --control-muted: #cfcfcf; --skeleton: #e6e6e6;
+  --danger: #c22510; --danger-strong: #a01c0a;
+  --skin-rule: #111111; --skin-missed: #c22510;
+}
+html[data-skin="signal"] :is(.primary-button, .secondary-button, .action-button, .pane-create-button, .icon-button, .rail-link, .list-item, .nkn-badge, .line-status, .avatar) { border-radius: 0; }
+html[data-skin="signal"] .app-shell .avatar { border-radius: 0; }
+html[data-skin="signal"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), html[data-skin="signal"] :is(textarea, select) { border-radius: 0 !important; }
+html[data-skin="signal"] .app-shell .rail .rail-count { color: #fff; background: #c22510; border-radius: 99px; }
+
+/* A wide window gets one row of destinations across the yellow field. */
+@media (min-width: 861px) {
+  html[data-skin="signal"] .app-shell { --header-height: 60px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  html[data-skin="signal"] .app-shell .rail { flex-direction: row; align-items: center; gap: 2px 18px; min-height: 56px; padding: 4px clamp(16px, 3vw, 44px); overflow: auto hidden; scrollbar-width: none; color: #111; background: #ffd60a; border: 0; border-bottom: 2px solid #111; }
+  html[data-skin="signal"] .app-shell .brand-mark-wrap { position: static; margin: 0; background: none; }
+  html[data-skin="signal"] .app-shell .brand-mark { min-height: 48px; padding: 0; border: 0; color: #111; }
+  html[data-skin="signal"] .app-shell .brand-mark :is(.brand-mark__identity, .brand-mark__name) { overflow: visible; color: #111; font-weight: 900; }
+  html[data-skin="signal"] .app-shell .brand-mark :is(small, .brand-mark__logo) { display: none; }
+  html[data-skin="signal"] .app-shell .rail :is(.rail__primary, .rail__secondary) { flex: none; flex-direction: row; gap: 18px; margin: 0; padding: 0; border: 0; }
+  html[data-skin="signal"] .app-shell .rail .rail-category { display: none; }
+  html[data-skin="signal"] .app-shell .rail .rail-link { flex: none; width: auto; min-height: 46px; gap: 6px; padding: 0; margin: 0; color: #111; background: none; border: 0; font-size: 15px; font-weight: 500; white-space: nowrap; }
+  html[data-skin="signal"] .app-shell .rail .rail-link > svg { display: none; }
+  html[data-skin="signal"] .app-shell .rail .rail-link:hover { background: none; box-shadow: inset 0 -2px #111; }
+  html[data-skin="signal"] .app-shell .rail .rail-link.is-current { color: #111; background: none; font-weight: 800; box-shadow: inset 0 -4px #111; }
+  html[data-skin="signal"] .app-shell .rail .hub-private-button { margin-inline-start: auto; }
+  html[data-skin="signal"] .app-shell .rail :focus-visible { outline-color: #111; outline-offset: -2px; }
+  html[data-skin="signal"] .app-shell .shell-main { min-height: 0; }
+}
+
+html[data-skin="signal"] .skin-home--signal .skin-hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px 40px; padding: 26px clamp(16px, 4vw, 56px) 30px; color: #111; background: #ffd60a; }
+html[data-skin="signal"] .skin-hero__lead { min-width: 0; }
+html[data-skin="signal"] .skin-home--signal .skin-hero h1 { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 20px; font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .skin-hero h1 small { font-size: inherit; font-weight: 500; }
+html[data-skin="signal"] .skin-hero__digits { display: block; margin: 8px 0 0 -.03em; font-size: clamp(56px, calc(92cqw / var(--length) / .66), 208px); line-height: .95; font-weight: 900; letter-spacing: -.035em; user-select: all; }
+html[data-skin="signal"] .skin-hero__note { font-size: 18px; font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .skin-hero h1.skin-hero__words { margin-top: 6px; font-size: clamp(42px, 8cqw, 112px); line-height: 1.05; font-weight: 900; letter-spacing: -.03em; }
+html[data-skin="signal"] .skin-home--signal .skin-hero__actions { flex-direction: column; align-items: stretch; min-width: 196px; }
+html[data-skin="signal"] .skin-home--signal .skin-hero__actions > .sms-code-action { display: grid; padding: 0; }
+html[data-skin="signal"] .skin-home--signal .skin-hero__actions > :is(a, button), html[data-skin="signal"] .skin-home--signal .skin-hero .sms-code-copy { min-height: 54px; padding: 0 22px; color: #111; background: transparent; border: 2px solid #111; border-radius: 0; font-size: 16px; font-weight: 800; }
+html[data-skin="signal"] .skin-home--signal .skin-hero .sms-code-copy { color: #fff; background: #111; }
+html[data-skin="signal"] .skin-home--signal .skin-hero__actions:not(:has(.sms-code-copy)) > .primary-button { color: #fff; background: #111; }
+html[data-skin="signal"] .skin-home--signal .skin-hero__actions:has(.sms-code-copy) > .secondary-button { display: none; }
+html[data-skin="signal"] .skin-home--signal .skin-hero .sms-code-error { color: #8e1405; font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .skin-hero :focus-visible { outline-color: #111; box-shadow: none; }
+html[data-skin="signal"] .skin-hero__more { display: grid; flex: 1 1 100%; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; }
+html[data-skin="signal"] .skin-hero__more button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 58px; padding: 0 18px; color: #111; background: transparent; border: 2px solid #111; font-size: 15px; font-weight: 600; }
+html[data-skin="signal"] .skin-hero__more button[aria-pressed="true"] { color: #fff; background: #111; }
+html[data-skin="signal"] .skin-hero__more span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin="signal"] .skin-hero__more code { font-size: 21px; font-weight: 800; }
+html[data-skin="signal"] .skin-home--signal .skin-body { padding: 28px clamp(16px, 4vw, 56px) 32px; }
+html[data-skin="signal"] .skin-home--signal .skin-columns { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 32px 60px; }
+html[data-skin="signal"] .skin-home--signal h2 { font-size: 25px; font-weight: 900; }
+html[data-skin="signal"] .skin-home--signal .skin-block > header a { text-decoration: underline; text-underline-offset: 3px; }
+html[data-skin="signal"] .skin-home--signal .skin-item { border-top-width: 2px; }
+html[data-skin="signal"] .skin-home--signal .skin-block > header + .skin-item, html[data-skin="signal"] .skin-home--signal .skin-line { border-top: 2px solid var(--skin-rule); }
+html[data-skin="signal"] .skin-home--signal .skin-item__open { grid-template-columns: 5.2em auto minmax(0, 1fr); }
+html[data-skin="signal"] .skin-home--signal .skin-item time { grid-row: 1; color: var(--text); font-size: 15px; font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .skin-item__mark { display: grid; }
+html[data-skin="signal"] .skin-home--signal .skin-item__text strong { font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .is-missed :is(strong, time, .skin-item__mark) { color: var(--skin-missed); }
+html[data-skin="signal"] .skin-item__action { flex: none; min-width: 66px; min-height: 44px; padding: 0 12px; color: var(--text); background: var(--surface-hover); font-size: 15px; font-weight: 700; }
+html[data-skin="signal"] .is-missed .skin-item__action { color: #fff; background: #c22510; }
+html[data-skin="signal"] .skin-home--signal .skin-line { align-items: start; }
+html[data-skin="signal"] .skin-home--signal .skin-line__name strong { font-size: 17px; font-weight: 800; }
+html[data-skin="signal"] .skin-home--signal .skin-line__name b { color: var(--text); font-size: clamp(20px, 2.1cqw, 26px); font-weight: 700; }
+html[data-skin="signal"] .skin-home--signal .skin-stats { display: flex; flex-wrap: wrap; gap: 14px 26px; padding-top: 16px; border-top: 2px solid var(--skin-rule); }
+html[data-skin="signal"] .skin-home--signal .skin-stats b { font-size: 26px; font-weight: 800; }
+html[data-skin="signal"] .skin-home--signal .insights { gap: 0; }
+html[data-skin="signal"] .skin-home--signal .insights section { padding: 18px 0; border: 0; border-top: 2px solid var(--skin-rule); background: none; }
+html[data-skin="signal"] .skin-home--signal .insights :is(.counts b, article b) { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
+html[data-skin="signal"] .skin-home--signal .insights .scale { height: 10px; border-radius: 0; }
+html[data-skin="signal"] .skin-home--signal .insights .scale i { background: var(--text); }
+html[data-skin="signal"] .skin-home--signal .insights article svg { color: inherit; }
+
+@container skin (max-width: 900px) {
+  html[data-skin="signal"] .skin-home--signal .skin-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@container skin (max-width: 640px) {
+  html[data-skin="signal"] .skin-home--signal .skin-hero { padding-block: 18px 20px; }
+  html[data-skin="signal"] .skin-home--signal .skin-hero__actions { flex: 1 1 100%; }
+  html[data-skin="signal"] .skin-hero__more { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 216px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
+  html[data-skin="signal"] .skin-home--signal .skin-item { gap: 8px; }
+  html[data-skin="signal"] .skin-home--signal .skin-item__open { grid-template-columns: 3.7em auto minmax(0, 1fr); gap: 9px; }
+  html[data-skin="signal"] .skin-home--signal .skin-item time { font-size: 14px; white-space: normal; }
+}
+@media (max-width: 860px) {
+  html[data-skin="signal"] .app-shell .shell-header { color: #111; background: #ffd60a; border-bottom: 0; }
+  html[data-skin="signal"] .app-shell .shell-header :is(.icon-button, .mobile-brand, .global-search__trigger, .incoming-call-mode__trigger) { color: #111; background: transparent; border-color: transparent; }
+  html[data-skin="signal"] .app-shell .mobile-nav { border-top: 2px solid var(--skin-rule); }
+}
+
+html[data-skin="signal"] .app-shell :is(.communication-start, .messages-scroll) { background: var(--background); }
+html[data-skin="signal"] .telemetry > div { background: var(--surface); border-color: var(--skin-rule); }
+html[data-skin="signal"] .nmo .art { filter: grayscale(1) contrast(1.15); }
+/* Square everywhere, including pages that write their radius as a number. What
+   is round because of what it is (switches, dots, spinners, radios) stays so. */
+html[data-skin="signal"] body *:not(input[type="radio"], .rail-count, [class*="dot"], [class*="spin"], [class*="switch"], [class*="switch"] *, [class*="toggle"] *, [class*="earth"], [class*="planet"] *, [class*="signal"] i, i) { border-radius: 0 !important; }
+/* This skin is flat: no gradient fills, no raised keys. */
+html[data-skin="signal"] .app-shell :is(.module-card, .traffic-summary > div, .nas-preflight) { background: var(--surface); }
+html[data-skin="signal"] .app-shell .recording-detail .recording-player { background: var(--accent-soft); }
+html[data-skin="signal"] .app-shell .message-bubble { box-shadow: none; }
+html[data-skin="signal"] .app-shell .code-tile .sms-code-copy { background: var(--surface-selected); border-color: transparent; }
+html[data-skin="signal"] body .dialer-panel { background: var(--background); }
+html[data-skin="signal"] body .dialer-panel .keypad__key { background: var(--surface-hover); border-color: transparent; box-shadow: none; }
+html[data-skin="signal"] body .dialer-panel .call-button { box-shadow: none; }
+html[data-skin="signal"] .entry .planet { filter: grayscale(1); }

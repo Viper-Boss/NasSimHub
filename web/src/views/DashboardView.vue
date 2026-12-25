@@ -149,6 +149,9 @@ import { formatRelativeDate, primaryPhone, primaryPhoneDestination } from '../ut
 import { lineDisplayLabel, lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 import GatewayOverview from '../components/GatewayOverview.vue'
 import { accessTechnologyLabel } from '../utils/phoneRegion'
+import { skin } from '../state/appearance'
+// Only the skins need it; the classic home page stays in this view.
+const SkinHome = defineAsyncComponent(() => import('../components/SkinHome.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -312,6 +315,21 @@ function networkRuntime(line: LineSummary) {
   const id = lineKey(line)
   return trafficSnapshot.value?.lines.find(runtime => runtime.line_id === id)
 }
+
+const homeFigures = computed(() => {
+  const ready = bootstrapResource.status === 'ready'
+  const traffic = trafficSnapshot.value?.available && !networkState.error
+  return {
+    unread: threadsResource.status === 'ready' ? unreadMessages.value : null,
+    missed: callsResource.status === 'ready' ? missedCalls.value : null,
+    online: ready ? onlineModules.value : null,
+    present: presentModules.value.length,
+    callReady: ready ? callReadyLines.value : null,
+    messageReady: ready ? messageReadyLines.value : null,
+    month: traffic ? formatBytes(monthTraffic.value) : '—',
+    today: traffic ? formatBytes(todayTraffic.value) : '—'
+  }
+})
 
 const {
   activities,
@@ -868,7 +886,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="showLanding" class="home-overview">
+  <SkinHome
+    v-if="showLanding && skin !== 'classic'"
+    :skin="skin" :lines="moduleCards" :activities="activities" :threads="threadsResource.data"
+    :figures="homeFigures" :errors="[...activityErrors, networkState.error].filter(Boolean)" :loading="activityLoading"
+    :line-notice="bootstrapResource.error || (initialLoading ? t('dashboard.loadingLines') : t('dashboard.noLines'))"
+    :message-unavailable="messageUnavailable" :dial-unavailable="dialUnavailable"
+    @select="selectActivity" @compose="composeMessage" @call="callNumber"
+  />
+  <div v-else-if="showLanding" class="home-overview">
     <div class="home-overview__content">
       <header class="home-overview__heading">
         <h1>{{ t('dashboard.overview') }}</h1>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AccountSettingsPanel from './AccountSettingsPanel.vue'
+import SkinPicker from './SkinPicker.vue'
 import { Sun, Moon } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { appearance, toggleAppearance } from '../state/appearance'
@@ -7,6 +8,7 @@ const { t } = useI18n()
 </script>
 
 <template>
+  <SkinPicker />
   <button type="button" class="homesim-appearance-setting" @click="toggleAppearance">
     <span>{{ t(appearance === 'dark' ? 'homesim.light' : 'homesim.dark') }}</span>
     <Sun v-if="appearance === 'dark'" :size="19" aria-hidden="true" />

@@ -128,7 +128,7 @@ const uptime = computed(() => {
         <RouterLink to="/?item=overview" :title="t('dashboard.overview')" :aria-label="t('dashboard.overview')"><ArrowUpRight :size="18"/></RouterLink>
       </header>
       <div class="meters">
-        <article v-for="meter in meters" :key="meter.label" :style="{ '--tone': meter.hue }">
+        <article v-for="meter in meters" :key="meter.label" :style="{ '--tone': meter.hue, '--value': meter.value ?? 0 }">
           <span><component :is="meter.icon" :size="16"/>{{ meter.label }}</span>
           <b>{{ meter.value == null ? '—' : Math.round(meter.value) }}<em v-if="meter.value != null">%</em></b>
           <div class="scale"><i :style="{width:Math.min(100,Math.max(0, meter.value || 0))+'%'}" /></div>
