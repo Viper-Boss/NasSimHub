@@ -65,7 +65,7 @@ func encryptWith(
 	ephemeral *ecdh.PrivateKey,
 	salt []byte,
 ) ([]byte, error) {
-	if len(plaintext)+padding > maximumPlaintext {
+	if len(plaintext) > maximumPlaintext || padding < 0 || padding > maximumPlaintext-len(plaintext) {
 		return nil, errors.New("notification is too long")
 	}
 	receiver, secret, err := subscriptionKeys(p256dh, authSecret)
@@ -98,12 +98,12 @@ func encryptWith(
 	if err != nil {
 		return nil, err
 	}
-	record := make([]byte, 0, len(plaintext)+1+padding)
+	record := make([]byte, 0, maximumPlaintext+1)
 	record = append(record, plaintext...)
 	record = append(record, 2) // the last record
 	record = append(record, make([]byte, padding)...)
 
-	body := make([]byte, 0, 21+len(sender)+len(record)+aead.Overhead())
+	body := make([]byte, 0, recordSize)
 	body = append(body, salt...)
 	body = binary.BigEndian.AppendUint32(body, recordSize)
 	body = append(body, byte(len(sender)))
