@@ -64,7 +64,7 @@ test('dashboard offers compose on the overview and keeps both activity actions',
 })
 
 test('mobile dashboard opens on the overview and keeps activity available', () => {
-  assert.match(dashboard, /v-if="showLanding" class="home-overview"/)
+  assert.match(dashboard, /v-else-if="showLanding" class="home-overview"/)
   assert.match(dashboard, /query: \{ item: 'activity' \}/)
   assert.match(
     dashboard,

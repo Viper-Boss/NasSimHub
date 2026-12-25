@@ -42,6 +42,8 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       cssCodeSplit: true,
+      // The console's CSP allows fonts from its own origin only, never data: URLs.
+      assetsInlineLimit: (file: string) => (file.endsWith('.woff2') ? false : undefined),
       rolldownOptions: {
         output: {
           strictExecutionOrder: true,

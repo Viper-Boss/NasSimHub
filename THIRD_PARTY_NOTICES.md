@@ -12,6 +12,8 @@ See [LICENSE](LICENSE).
 - Vue.js, Vue Router, and Vue I18n — MIT License
 - Lucide Vue Next — ISC License
 - Feather Icons portions included by Lucide — MIT License
+- Archivo, Figtree, and Manrope typefaces (Fontsource packages) — SIL Open Font
+  License 1.1
 
 The installed package versions and dependency tree are recorded in
 `web/package-lock.json`.
