@@ -98,6 +98,13 @@ Assign distinct names and colors. If a number is missing, select the device and 
 </details>
 
 <details>
+<summary><strong>Can I get message alerts with the page closed?</strong></summary>
+
+Yes. Turn on **Control center → Mobile & members → Background notifications** to get new messages and missed calls as system notifications. It needs an HTTPS address with a trusted certificate, and both the browser and the NAS must reach the browser vendor's push service. [Details (Chinese)](docs/web-push.md)
+
+</details>
+
+<details>
 <summary><strong>Why did the call connect without audio?</strong></summary>
 
 Check browser trust for the HTTPS certificate, microphone permission and audio output. Then check modem audio routing, line permissions and media connectivity. LTE registration and signal bars alone cannot verify VoLTE, Wi-Fi calling or two-way audio. [Call control](docs/call-ownership-and-convergence.md)

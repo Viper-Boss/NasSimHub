@@ -1,4 +1,5 @@
 import { reactive, readonly } from 'vue'
+import type { Router } from 'vue-router'
 import { translate } from '../i18n'
 
 const notificationPreferenceKey = 'modemdeck.browserNotifications'
@@ -46,9 +47,15 @@ export function initializeBrowserNotifications(): void {
 export function shutdownBrowserNotifications(): void {
   if (!initialized || typeof window === 'undefined') return
   initialized = false
+  setNotificationWorker()
   window.removeEventListener('focus', syncBrowserNotificationState)
   window.removeEventListener('storage', onPreferenceStorage)
   document.removeEventListener('visibilitychange', syncBrowserNotificationState)
+}
+
+// Only browsers that turned background notifications on load their code.
+export async function resumeWebPush(router: Router): Promise<void> {
+  if (window.localStorage.getItem('nassimhub.push')) (await import('./webPush')).startWebPush(router)
 }
 
 export function syncBrowserNotificationState(): void {
@@ -111,18 +118,32 @@ export async function toggleBrowserNotifications(): Promise<void> {
   }
 }
 
-export function showBrowserNotification(input: {
+type BrowserNotification = {
   title: string
   body: string
   tag: string
   onClick: () => void
-}): boolean {
+}
+
+// Set while background notifications are on: shown through the same service
+// worker, a push with the same tag replaces this alert instead of repeating it.
+let showThroughWorker: ((input: BrowserNotification) => void) | undefined
+
+export function setNotificationWorker(show?: (input: BrowserNotification) => void): void {
+  showThroughWorker = show
+}
+
+export function showBrowserNotification(input: BrowserNotification): boolean {
   syncBrowserNotificationState()
   if (!shouldDisplayBrowserNotification(true, state.active)) {
     return false
   }
 
   if (typeof document !== "undefined" && document.documentElement.classList.contains("hub-private")) return false
+  if (showThroughWorker) {
+    showThroughWorker(input)
+    return true
+  }
   let notification: Notification
   try {
     notification = new Notification(input.title, {

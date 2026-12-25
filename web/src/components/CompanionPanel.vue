@@ -7,6 +7,7 @@ import { companionLabels } from '../i18n/companion'
 import { companion, installCompanion, registerOfflineNotice } from '../state/companion'
 import { sessionState } from '../state/session'
 
+const BackgroundPush = defineAsyncComponent(() => import('./BackgroundPush.vue'))
 const IOSPairing = defineAsyncComponent(() => import('./PairingSettingsPanel.vue'))
 const MobilePairing = defineAsyncComponent(() => import('./MobileEnrollmentPanel.vue'))
 const { locale } = useI18n()
@@ -56,6 +57,7 @@ const options = computed(() => [
         <div><strong>Windows / macOS</strong><p>{{ t.desktopInstall }}</p></div>
       </div>
     </section>
+    <BackgroundPush :key="sessionState.userID" />
     <nav class="phone-links">
       <RouterLink v-for="link in links" :key="link.path" :to="link.path">
         <component :is="link.icon" :size="20" />

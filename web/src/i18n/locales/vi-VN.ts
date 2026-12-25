@@ -1,4 +1,3 @@
-import { nasPreflightEN } from '../nasPreflight'
 import fallback from './en-US'
 
 import { homesimEN } from '../homesimData'
@@ -35,7 +34,6 @@ export default {
     localResetHint: "Đọc .reset-confirmation-token trong thư mục dữ liệu NAS. Mã không hiển thị trên trang này.",
   },
   homesim: homesimEN,
-  nasPreflight: nasPreflightEN,
   "common": {
     "cancel": "Hủy bỏ",
     "close": "Đóng",

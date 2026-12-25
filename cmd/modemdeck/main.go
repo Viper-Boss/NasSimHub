@@ -45,6 +45,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/telegramsettings"
 	"github.com/human-agent65535/modemdeck/internal/tlsmanager"
 	"github.com/human-agent65535/modemdeck/internal/updaterclient"
+	"github.com/human-agent65535/modemdeck/internal/webpush"
 )
 
 const hostAgentRequestTimeout = 15 * time.Second
@@ -284,6 +285,24 @@ func run(
 	} else {
 		logger.Info("Apple push delivery disabled", "component", "apple_push")
 	}
+	webPushProxy, err := webpush.ParseProxy(os.Getenv("MODEMDECK_WEB_PUSH_PROXY"))
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("configure Web Push: %w", err)
+	}
+	webPushRuntime, err := webpush.NewRuntime(
+		ctx, repository, settingsSecrets, messageEvents, callEvents,
+		webpush.Options{
+			Logger:           logger.With("component", "web_push"),
+			SessionExpiresAt: authenticator.SessionExpiresAt,
+			MayNotify:        communications.MayNotifyOutside,
+			Proxy:            webPushProxy,
+		},
+	)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("create Web Push runtime: %w", err)
+	}
 	callLeases, err := calllease.New(
 		repository,
 		communications,
@@ -512,6 +531,7 @@ func run(
 		RustSimHubTransport:         rustFleet,
 		RustSimHubUSB:               rustsimusb.New(dataDirectory),
 		IOSCallTests:                applePushRuntime,
+		WebPush:                     webPushRuntime,
 		RTCConfiguration:            turnProvider,
 		Authenticator:               authenticator,
 		SecureCookies:               secureCookies,
@@ -572,6 +592,11 @@ func run(
 		}()
 		<-applePushReady
 	}
+	webPushDone := make(chan struct{})
+	go func() {
+		defer close(webPushDone)
+		webPushRuntime.Run(signals)
+	}()
 	nodesDone := make(chan struct{})
 	go func() {
 		defer close(nodesDone)
@@ -700,6 +725,7 @@ func run(
 	if applePushDone != nil {
 		<-applePushDone
 	}
+	<-webPushDone
 	<-agentLogsDone
 	<-callLeaseDone
 	<-airsimDone

@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { runInNewContext } from 'node:vm'
+
+const source = await readFile(new URL('../public/nassimhub-sw.js', import.meta.url), 'utf8')
+
+function worker(pages = [], language = 'zh-CN') {
+  const handlers = {}
+  const shown = []
+  const opened = []
+  let skipped = false
+  runInNewContext(source, {
+    URL, Response, navigator: { language },
+    self: {
+      location: { origin: 'https://gateway.example' },
+      addEventListener(type, handler) { handlers[type] = handler },
+      skipWaiting() { skipped = true },
+      registration: { async showNotification(title, options) { shown.push({ title, ...options }) } },
+      clients: { async matchAll() { return pages }, async openWindow(path) { opened.push(path) } }
+    }
+  })
+  async function dispatch(type, event) {
+    let work
+    handlers[type]({ ...event, waitUntil(promise) { work = promise } })
+    await work
+  }
+  return {
+    shown, opened, handlers,
+    skipped: () => skipped,
+    push: message => dispatch('push', { data: message === undefined ? null : { json: () => message } }),
+    click: notification => dispatch('notificationclick', { notification: { close() {}, ...notification } })
+  }
+}
+const sms = {
+  kind: 'sms', tag: 'modemdeck-sms-7', language: 'zh', id: '7', thread: 'a198f82f29685e53',
+  from: '演示联系人', line: '主卡', body: '演示短信', at: 1
+}
+
+test('a message shows who wrote, on which line, and opens its conversation', async () => {
+  const sw = worker()
+  await sw.push(sms)
+  const [item] = sw.shown
+  assert.equal(item.title, '演示联系人 · 主卡')
+  assert.equal(item.body, '演示短信')
+  assert.equal(item.tag, 'modemdeck-sms-7')
+  assert.equal(item.silent, false)
+  assert.equal(item.data.path, '/messages?push=a198f82f29685e53')
+  await sw.click(item)
+  assert.deepEqual(sw.opened, ['/messages?push=a198f82f29685e53'])
+})
+
+test('hidden content says only what happened, in the account language', async () => {
+  const sw = worker([], 'zh-CN')
+  await sw.push({ kind: 'missed', tag: 'modemdeck-missed-1', language: 'en' })
+  assert.equal(sw.shown[0].title, 'Missed call')
+  assert.equal(sw.shown[0].data.path, '/calls')
+  await sw.push({ kind: 'sms', language: 'zh' })
+  assert.equal(sw.shown[1].title, '新短信')
+})
+
+test('every push shows something, even one it cannot read', async () => {
+  const sw = worker()
+  await sw.push(undefined)
+  await sw.push(null)
+  assert.equal(sw.shown.length, 2)
+  assert.equal(sw.shown[0].data.path, '/messages')
+})
+
+test('a payload cannot send the click anywhere else', async () => {
+  const sw = worker()
+  await sw.push({ ...sms, thread: '../../evil?x=' })
+  assert.equal(sw.shown[0].data.path, '/messages')
+})
+
+test('quiet hours and a page being watched make it silent, a test never is', async () => {
+  const quiet = worker()
+  await quiet.push({ ...sms, silent: true })
+  assert.equal(quiet.shown[0].silent, true)
+  const watching = worker([{ visibilityState: 'visible' }])
+  await watching.push(sms)
+  await watching.push({ kind: 'test', tag: 'nassimhub-push-test' })
+  assert.deepEqual(watching.shown.map(item => item.silent), [true, false])
+})
+
+test('a click reuses the open page without reloading it', async () => {
+  const messages = []
+  let focused = 0
+  const sw = worker([{
+    visibilityState: 'hidden',
+    postMessage: message => messages.push({ ...message }),
+    focus: async () => { focused += 1 },
+    navigate() { throw new Error('a reload would drop a call') }
+  }])
+  await sw.click({ tag: 'modemdeck-call-1', data: null })
+  assert.deepEqual(messages, [{ type: 'nassimhub-open', path: '/', tag: 'modemdeck-call-1' }])
+  assert.equal(focused, 1)
+  assert.deepEqual(sw.opened, [])
+})
+
+test('an updated worker takes over at once, or old browsers would swallow pushes', () => {
+  const sw = worker()
+  sw.handlers.install()
+  assert.equal(sw.skipped(), true)
+})

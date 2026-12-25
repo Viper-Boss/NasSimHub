@@ -31,3 +31,14 @@ func (s *Service) allowOTPForward(message store.Message) bool {
 	defer cancel()
 	return gate(ctx, message)
 }
+
+// MayNotifyOutside applies the policies publishIncomingMessages applies, for a
+// channel that delivers from the durable outbox instead of the event stream.
+func (s *Service) MayNotifyOutside(endpointLineID, endpointMessageID, content string) bool {
+	return (s.allowNodeForward == nil || s.allowNodeForward(endpointLineID)) &&
+		s.allowOTPForward(store.Message{
+			EndpointLineID:    endpointLineID,
+			EndpointMessageID: endpointMessageID,
+			Content:           content,
+		})
+}

@@ -1,4 +1,3 @@
-import { nasPreflightZH } from '../nasPreflight'
 
 import { homesimZH } from '../homesimData'
 
@@ -34,7 +33,6 @@ export default {
     localResetHint: "请从 NAS 数据目录中的 .reset-confirmation-token 文件读取，此页面不会显示确认码。",
   },
   homesim: homesimZH,
-  nasPreflight: nasPreflightZH,
   common: {
     cancel: '取消',
     close: '关闭',

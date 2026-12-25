@@ -1,4 +1,3 @@
-import { nasPreflightEN } from '../nasPreflight'
 import fallback from './en-US'
 
 import { homesimEN } from '../homesimData'
@@ -35,7 +34,6 @@ export default {
     localResetHint: "請讀取 NAS 資料目錄中的 .reset-confirmation-token 檔案，此頁面不會顯示確認碼。",
   },
   homesim: homesimEN,
-  nasPreflight: nasPreflightEN,
   common: {
     cancel: '取消',
     close: '關閉',
