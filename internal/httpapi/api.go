@@ -371,6 +371,7 @@ type API struct {
 	rustTransport              *rustsimbt.Fleet
 	updateBusy                 sync.Mutex
 	updates                    atomic.Pointer[autoupdate.Manager]
+	rollout                    atomic.Pointer[fleetRollout]
 	rustSimHubUSB              *rustsimusb.Service
 	rustSIMLANLock             sync.Mutex
 	contactBackupMu            sync.Mutex

@@ -107,6 +107,11 @@ func (api *API) startAutoUpdate(ctx context.Context) {
 	go manager.Run(ctx)
 	// An old armed pilot must never submit a package, even on restart.
 	api.retirePilot()
+	if api.rustTransport != nil && api.hub.dir != "" {
+		worker := newFleetRollout(api, manager, filepath.Join(api.hub.dir, "updates", "fleet-rollout-v1.json"))
+		api.rollout.Store(worker)
+		go worker.run(ctx)
+	}
 }
 
 func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +218,9 @@ func (api *API) rustCachedUpdate(w http.ResponseWriter, r *http.Request, in cach
 		return
 	}
 	defer api.updateBusy.Unlock()
+	if api.blockManualRollout(w) {
+		return
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(145 * time.Second))
 	receipt, err := installCached(r.Context(), manager, in, func(ctx context.Context, data []byte, manifest string) (rustsimlan.UpdateReceipt, error) {
 		return api.submitStick(ctx, "cached", caller, in.ID, in.Username, in.Password, data, manifest, in.Target)

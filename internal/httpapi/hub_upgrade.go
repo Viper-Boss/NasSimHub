@@ -183,6 +183,9 @@ func (api *API) nativeUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.updateBusy.Unlock()
+	if api.blockManualRollout(w) {
+		return
+	}
 	historyID := api.hub.upgrades.start("native", "", current, item.Tag, 0)
 	if e := api.beforeHubUpdate(r.Context()); e != nil {
 		api.hub.upgrades.failure(historyID, "backup")

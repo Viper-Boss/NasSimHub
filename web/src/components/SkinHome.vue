@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowUpRight, CardSim, ChevronRight, MessageSquareText, PhoneCall, PhoneMissed, Phone, Send
@@ -78,7 +78,7 @@ const headline = computed(() => {
 
 // Pressing a card narrows this page to it; pressing it again shows every line.
 const chosen = ref('')
-const filter = computed(() => (cards.value.some(card => card.id === chosen.value) ? chosen.value : ''))
+const filter = computed(() => (props.skin === 'cards' && cards.value.some(card => card.id === chosen.value) ? chosen.value : ''))
 function choose(card: (typeof cards.value)[number]): void {
   chosen.value = filter.value === card.id ? '' : card.id
   // Only a line that is up becomes the line calls and messages start from.
@@ -92,8 +92,15 @@ const feed = computed(() => props.activities.filter(activity =>
 
 const codes = computed(() => collectCodeSuggestions(props.threads, messageResources, filter.value, 3))
 // A code from last week is not news, so the big display only takes today's.
-const freshCodes = computed(() => codes.value.filter(item => Date.now() - Date.parse(item.timestamp) < 86_400_000))
+const now = ref(Date.now())
+const clock = setInterval(() => { now.value = Date.now() }, 30_000)
+onUnmounted(() => clearInterval(clock))
+const freshCodes = computed(() => codes.value.filter(item => {
+  const age = now.value - Date.parse(item.timestamp)
+  return age >= -30_000 && age < 86_400_000
+}))
 const shownKey = ref('')
+watch(() => props.skin, () => { chosen.value = ''; shownKey.value = '' })
 const shown = computed(() => freshCodes.value.find(item => item.key === shownKey.value) ?? freshCodes.value[0])
 
 const nameOf = (activity: CommunicationActivity) => activity.kind === 'call'
@@ -161,7 +168,7 @@ const count = (value: number | null) => value ?? '—'
           </template>
           <template v-else>
             <p class="skin-hero__note">{{ headline }}</p>
-            <h1 class="skin-hero__words">{{ figures.unread ? fill(copy.unread, { count: figures.unread }) : copy.allRead }}</h1>
+            <h1 class="skin-hero__words">{{ figures.unread == null ? t('dashboard.unreadMessages') + ' —' : figures.unread ? fill(copy.unread, { count: figures.unread }) : copy.allRead }}</h1>
           </template>
         </div>
       </template>

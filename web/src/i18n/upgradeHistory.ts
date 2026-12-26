@@ -13,6 +13,7 @@ const labels: Record<string, [string, string]> = {
  native: ['NAS · 原生安装','NAS · Native'],
  managed: ['NAS · 容器更新','NAS · Container'],
  cached: ['缓存安装','Cached package'],
+ background: ['后台分批升级','Background rollout'],
  upload: ['手动上传','Manual upload'],
  unknownVersion: ['版本未知','Unknown version'],
  pending: ['等待结果','Pending'],

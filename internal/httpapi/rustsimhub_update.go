@@ -27,6 +27,9 @@ func (api *API) rustSignedUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.updateBusy.Unlock()
+	if api.blockManualRollout(w) {
+		return
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 	invalid := func() { writeError(w, 400, "rsh_package", "Invalid application or target", "") }
 	r.Body = http.MaxBytesReader(w, r.Body, rustsimlan.MaxUpdateBytes+8192)

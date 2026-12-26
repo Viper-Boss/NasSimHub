@@ -47,7 +47,7 @@ const labels = {
   online: ['在线', 'Online'],
   checkDone: ['检查完成', 'Check complete'],
   auto: ['自动下载新版本', 'Download updates automatically'],
-  autoHint: ['后台下载并验证签名。安装始终由你点击。', 'Downloads and verifies in the background. Installing always needs your click.'],
+  autoHint: ['后台下载并验证签名。网关仍需手动安装，棒子可单独开启后台分批升级。', 'Download and verify in the background. Gateway installs stay manual. Stick rollouts have their own controls.'],
   p2p: ['BT 网络互传', 'Share over BitTorrent'],
   p2pHint: ['GitHub 太慢或连不上时，从其他用户那里下载，并把验证过的升级包分享出去（上传限速 1 MB/s）。其他节点会看到你的公网 IP。', 'Downloads from other users when GitHub is slow or unreachable, and shares verified packages (upload limited to 1 MB/s). Other peers can see your public IP address.'],
   beta: ['接收测试版', 'Include test versions'],

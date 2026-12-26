@@ -59,7 +59,15 @@ export async function setSkin(id: Skin): Promise<boolean> {
 export async function initializeAppearance(): Promise<void> {
   show('classic', classic)
   const saved = read(skinKey)
-  if (saved && saved !== 'classic') await setSkin(saved as Skin)
+  if (saved && saved !== 'classic') {
+    // A stalled optional stylesheet must not block login or the dialler.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([setSkin(saved as Skin), new Promise<void>(resolve => {
+        timer = setTimeout(resolve, 2500)
+      })])
+    } finally { clearTimeout(timer) }
+  }
 }
 
 export function toggleAppearance(): void {

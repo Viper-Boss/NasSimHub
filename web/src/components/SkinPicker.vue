@@ -10,12 +10,14 @@ const { locale } = useI18n()
 const copy = computed(() => skinCopy(String(locale.value)))
 const pending = ref<Skin | ''>('')
 const failed = ref(false)
+let generation = 0
 
 async function choose(id: Skin): Promise<void> {
+  const current = ++generation
   pending.value = id
   failed.value = false
   const shown = await setSkin(id)
-  if (pending.value !== id) return
+  if (current !== generation) return
   pending.value = ''
   failed.value = !shown
 }

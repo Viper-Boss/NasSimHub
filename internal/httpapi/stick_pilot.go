@@ -88,7 +88,7 @@ func (api *API) retirePilot() {
 	path := api.pilotPath()
 	if path != "" && readPilot(path).State != "off" {
 		if savePilot(path, stickPilot{State: "off"}) != nil {
-			api.hub.event("warning", "旧版自动安装设置未能清除。当前版本仅支持手动安装。")
+			api.hub.event("warning", "旧版自动安装设置未能清除。当前版本不会沿用旧授权。")
 		}
 	}
 }

@@ -43,6 +43,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		Password        string                 `json:"password"`
 		Policy          *rustsimbt.Policy      `json:"policy"`
 		Action          string                 `json:"action"`
+		Rollout         *rolloutChange         `json:"rollout"`
 		ID              string                 `json:"id"`
 		Code            string                 `json:"code"`
 		Paths           rustsimbt.Paths        `json:"paths"`
@@ -58,6 +59,8 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "rollout_status", "rollout_save", "rollout_pause", "rollout_check":
+		api.manageRollout(w,r,in.Action,in.Rollout)
 	case "configure_pilot":
 		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
 	case "grant_update", "revoke_update", "update_receipt", "update_space", "update_retention":
