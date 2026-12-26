@@ -214,6 +214,35 @@ func (s *Store) ForgetWebPushEndpoint(ctx context.Context, id, endpoint string) 
 	return nil
 }
 
+// WebPushAudience is every browser an enabled administrator is signed in on.
+func (s *Store) WebPushAudience(ctx context.Context) ([]WebPushDelivery, error) {
+	rows, err := s.database.QueryContext(ctx, `
+		SELECT `+webPushSubscriptionColumns+`, session.created_at_unix, session.last_seen_at_unix
+		FROM modemdeck_web_push_subscriptions subscription
+		JOIN modemdeck_auth_sessions session
+			ON session.session_token_digest = subscription.session_token_digest
+		JOIN modemdeck_users user ON user.id = session.user_id
+		WHERE user.enabled = 1 AND user.role = 'admin'`)
+	if err != nil {
+		return nil, fmt.Errorf("query Web Push audience: %w", err)
+	}
+	defer rows.Close()
+	audience := make([]WebPushDelivery, 0)
+	for rows.Next() {
+		var member WebPushDelivery
+		var digest []byte
+		var createdAt, lastSeenAt int64
+		if err := rows.Scan(append(member.Subscription.targets(&digest), &createdAt, &lastSeenAt)...); err != nil {
+			return nil, fmt.Errorf("scan Web Push audience: %w", err)
+		}
+		copy(member.Subscription.SessionDigest[:], digest)
+		member.SessionCreatedAt = time.Unix(createdAt, 0).UTC()
+		member.SessionLastSeenAt = time.Unix(lastSeenAt, 0).UTC()
+		audience = append(audience, member)
+	}
+	return audience, rowsError("read Web Push audience", rows.Err())
+}
+
 func enqueueWebPush(
 	ctx context.Context,
 	transaction *sql.Tx,

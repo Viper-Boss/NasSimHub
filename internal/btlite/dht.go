@@ -100,6 +100,10 @@ type dht struct {
 	mu      sync.Mutex
 	pending map[string]chan reply
 	known   []netip.AddrPort
+	// observed is this socket's public address as each asked node reported it.
+	observed map[netip.Addr]netip.AddrPort
+	// other receives datagrams that are not DHT messages, from anyone.
+	other func(packet []byte, from netip.AddrPort)
 }
 
 type reply struct {
@@ -112,10 +116,17 @@ func newDHT(bootstrap []string, private bool) (*dht, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &dht{conn: conn, private: private, bootstrap: bootstrap, pending: map[string]chan reply{}}
+	return newDHTOn(conn, bootstrap, private, nil), nil
+}
+
+func newDHTOn(conn net.PacketConn, bootstrap []string, private bool, other func([]byte, netip.AddrPort)) *dht {
+	d := &dht{
+		conn: conn, private: private, bootstrap: bootstrap, other: other,
+		pending: map[string]chan reply{}, observed: map[netip.Addr]netip.AddrPort{},
+	}
 	_, _ = rand.Read(d.id[:])
 	go d.read()
-	return d, nil
+	return d
 }
 
 func (d *dht) close() { _ = d.conn.Close() }
@@ -134,8 +145,14 @@ func (d *dht) read() {
 		if !ok {
 			continue
 		}
-		value, err := Decode(append([]byte(nil), buffer[:n]...))
+		source := address.AddrPort()
+		source = netip.AddrPortFrom(source.Addr().Unmap(), source.Port())
+		packet := append([]byte(nil), buffer[:n]...)
+		value, err := Decode(packet)
 		if err != nil {
+			if d.other != nil {
+				d.other(packet, source)
+			}
 			continue
 		}
 		tid, ok := field[string](value, "t")
@@ -143,11 +160,13 @@ func (d *dht) read() {
 		if !ok || kind != "r" && kind != "e" {
 			continue
 		}
-		source := address.AddrPort()
-		source = netip.AddrPortFrom(source.Addr().Unmap(), source.Port())
 		d.mu.Lock()
 		waiting := d.pending[tid+source.String()]
 		delete(d.pending, tid+source.String())
+		// BEP 42: only nodes this socket asked can say how they see it.
+		if own, ok := field[string](value, "ip"); ok && waiting != nil && len(own) == 6 && len(d.observed) < 512 {
+			d.observed[source.Addr()] = compact([]byte(own))
+		}
 		d.mu.Unlock()
 		if waiting == nil {
 			continue
@@ -403,6 +422,18 @@ func (d *dht) store(ctx context.Context, nodes []answered, method string, args d
 // item finds the newest correctly signed value and, when held is newer or equal,
 // stores held again so that the value outlives its original publisher.
 func (d *dht) item(ctx context.Context, key [32]byte, salt string, held *Item) (*Item, error) {
+	best, nearest, err := d.newest(ctx, key, salt, held)
+	if err == nil && best != nil {
+		d.put(ctx, nearest, best)
+	}
+	return best, err
+}
+
+func (d *dht) put(ctx context.Context, nodes []answered, i *Item) int {
+	return d.store(ctx, nodes, "put", dict{"k": i.Key[:], "salt": i.Salt, "seq": i.Seq, "sig": i.Sig[:], "v": Raw(i.Value)})
+}
+
+func (d *dht) newest(ctx context.Context, key [32]byte, salt string, held *Item) (*Item, []answered, error) {
 	target := itemTarget(key, salt)
 	best := held
 	nearest, err := d.lookup(ctx, target, "get", dict{"target": target[:]}, func(a answered) {
@@ -419,11 +450,5 @@ func (d *dht) item(ctx context.Context, key [32]byte, salt string, held *Item) (
 			best = item
 		}
 	})
-	if err != nil {
-		return best, err
-	}
-	if best != nil {
-		d.store(ctx, nearest, "put", dict{"k": key[:], "salt": salt, "seq": best.Seq, "sig": best.Sig[:], "v": Raw(best.Value)})
-	}
-	return best, nil
+	return best, nearest, err
 }

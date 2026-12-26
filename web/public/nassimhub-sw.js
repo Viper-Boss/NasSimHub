@@ -28,7 +28,7 @@ async function showPush(data) {
     silent: Boolean(message.silent || watching),
     timestamp: message.at || Date.now(),
     data: {
-      path: message.kind === 'missed'
+      path: message.remote ? '/network/direct' : message.kind === 'missed'
         ? '/calls'
         : /^[a-f0-9]{16}$/.test(message.thread) ? '/messages?push=' + message.thread
           : message.kind === 'test' ? '/center/companion' : '/messages'

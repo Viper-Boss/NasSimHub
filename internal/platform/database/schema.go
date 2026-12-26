@@ -49,7 +49,10 @@ func ensureAdditiveTables(ctx context.Context, db *sql.DB) error {
 	if err := ensurePeerReads(ctx, db); err != nil {
 		return err
 	}
-	return ensureWebPush(ctx, db)
+	if err := ensureWebPush(ctx, db); err != nil {
+		return err
+	}
+	return ensureDirect(ctx, db)
 }
 
 // Keep the additive receipt tables out of legacy base-schema comparisons.

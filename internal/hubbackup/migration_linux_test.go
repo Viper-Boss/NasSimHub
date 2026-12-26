@@ -31,6 +31,8 @@ func TestMigrationRoundTrip(t *testing.T) {
 	if _, err = db.Exec(`
  INSERT INTO nassimhub_nodes(node_id,public_key,certificate,pair_state,wifi_endpoint) VALUES('fake',zeroblob(32),zeroblob(64),'paired','private-host');
  INSERT INTO modemdeck_ios_pairing_credentials(id,user_id,token_digest) VALUES('demo','user_admin',zeroblob(32));
+ INSERT INTO modemdeck_direct_settings(singleton,listen_port,identity_nonce,identity_ciphertext) VALUES(1,47820,X'11',X'11');
+ INSERT INTO modemdeck_direct_peers(id,name,certificate,exchange_key,created_at_unix) VALUES('demo','demo',X'11',X'11',1);
  INSERT INTO modemdeck_telegram_units(id,enabled,bot_token_ciphertext) VALUES('demo',1,X'11');
  `); err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestMigrationRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		for _, q := range []string{"modemdeck_auth_sessions", "modemdeck_ios_pairing_credentials", "nassimhub_nodes WHERE pair_state='paired' OR certificate IS NOT NULL", "modemdeck_telegram_units WHERE enabled OR length(bot_token_ciphertext)>0"} {
+		for _, q := range []string{"modemdeck_auth_sessions", "modemdeck_ios_pairing_credentials", "modemdeck_direct_settings", "modemdeck_direct_peers", "nassimhub_nodes WHERE pair_state='paired' OR certificate IS NOT NULL", "modemdeck_telegram_units WHERE enabled OR length(bot_token_ciphertext)>0"} {
 			var count int
 			if err = db.QueryRow("SELECT count(*) FROM " + q).Scan(&count); err != nil || count != want {
 				t.Fatalf("%s: %d, expected %d, %v", q, count, want, err)

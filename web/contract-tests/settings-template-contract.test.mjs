@@ -53,6 +53,8 @@ test('settings navigation groups personal and managed surfaces behind one visibi
       'sip',
       'rustsimhub-bluetooth',
       'net-switches',
+      // Passes messages to another NAS.
+      'direct',
       'connectivity',
       'diagnostics',
       'about'
@@ -71,7 +73,7 @@ test('settings navigation groups personal and managed surfaces behind one visibi
     communication: ['forwarding', 'contacts', 'audio', 'call-services', 'call-integrations'],
     security: ['security', 'users'],
     devices: ['devices', 'f50', 'diagnostics', 'pairing', 'airsim', 'sip', 'node-pairing', 'rustsimhub-bluetooth'],
-    network: ['net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard', 'dht'],
+    network: ['net-switches', 'connectivity', 'nkn-node', 'nkn-network', 'wireguard', 'dht', 'direct'],
     system: ['about']
   }
   for (const [group, sections] of Object.entries(groups)) {

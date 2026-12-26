@@ -105,6 +105,13 @@ VITE_MODEMDECK_FIXTURE=1 npm run dev -- --host 127.0.0.1 --port 5174 --strictPor
 </details>
 
 <details>
+<summary><strong>两台 NAS 能互相转发短信吗？</strong></summary>
+
+可以。在 **网络 → NAS 直连** 用配对码配对一次，两台 NAS 会通过公共 BT 网络找到对方，加密后直接互传新短信和未接来电，不需要公网 IP 或中间服务器。能否直连取决于两边的路由器和运营商；已在模拟网络中验证，尚未在真实运营商网络中验证。[NAS 直连说明](docs/nas-direct.md)
+
+</details>
+
+<details>
 <summary><strong>电话接通但没有声音，先查什么？</strong></summary>
 
 先确认浏览器已信任 HTTPS 证书，允许麦克风，输出设备选择正确。再检查模组音频通道、该线路的通话权限与媒体连接。4G 注册或信号格不能证明 VoLTE、VoWiFi 或双向音频已经可用。[通话控制说明](docs/call-ownership-and-convergence.md)

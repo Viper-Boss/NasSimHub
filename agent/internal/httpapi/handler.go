@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/human-agent65535/modemdeck/agent/internal/dht"
@@ -39,6 +40,7 @@ type handler struct {
 	media                *media.Manager
 	wireGuard            *wireguard.Manager
 	dht                  *dht.Service
+	datagrams            atomic.Bool
 }
 
 type healthResponse struct {
@@ -139,6 +141,7 @@ func NewWithOptions(
 	mux.HandleFunc("POST /v1/dht/dial", h.postDHTDial)
 	mux.HandleFunc("PUT /v1/dht/release", h.putDHTRelease)
 	mux.HandleFunc("POST /v1/dht/release/fetch", h.postDHTReleaseFetch)
+	mux.HandleFunc("GET /v1/datagram", h.getDatagram)
 	mux.HandleFunc("GET /v1/lines/{id}/configuration", h.getDeviceConfiguration)
 	mux.HandleFunc("PATCH /v1/lines/{id}/configuration", h.patchDeviceConfiguration)
 	mux.HandleFunc("GET /v1/lines/{id}/sim", h.getSIMStatus)

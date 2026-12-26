@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { sipText } from '../i18n/sipMessages'
+import { directSubtitle, directTitle } from '../i18n/directEntry'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
 import { rustSimHubBluetoothMessages } from '../i18n/rustSimHubBluetoothMessages'
@@ -17,6 +18,7 @@ import {
   LogOut,
   RadioTower,
   Bluetooth,
+  Cable,
   Network,
   PhoneForwarded,
   RefreshCw,
@@ -114,6 +116,8 @@ const loadWireGuardPanel = () => import('../components/settings/WireGuardPanel.v
 const WireGuardPanel = defineAsyncComponent(loadWireGuardPanel)
 const loadDHTPanel = () => import('../components/settings/DHTPanel.vue')
 const DHTPanel = defineAsyncComponent(loadDHTPanel)
+const loadDirectPanel = () => import('../components/settings/DirectPanel.vue')
+const DirectPanel = defineAsyncComponent(loadDirectPanel)
 const loadCallServicesPanel = () => import('../components/settings/CallServicesPanel.vue')
 const CallServicesPanel = defineAsyncComponent(loadCallServicesPanel)
 const loadNknNodePanel = () => import('../components/settings/NknNodePanel.vue')
@@ -155,6 +159,7 @@ const sectionCatalog = computed<SettingsSectionDefinition[]>(() => [
   { id: 'nkn-network', label: t('settings.nknNetwork'), description: t('settings.nknNetworkDescription'), icon: Globe2 },
   { id: 'wireguard', label: 'WireGuard', description: t('homesim.advanced.text0'), icon: ShieldCheck },
   { id: 'dht', label: t('dht.title'), description: t('dht.subtitle'), icon: Network },
+  { id: 'direct', label: directTitle(locale.value), description: directSubtitle(locale.value), icon: Cable },
   {
     id: 'call-services',
     label: t('settings.callServices'),
@@ -440,6 +445,8 @@ function preloadSection(section: SettingsSection): void {
         return loadWireGuardPanel
       case 'dht':
         return loadDHTPanel
+      case 'direct':
+        return loadDirectPanel
       case 'call-services':
         return loadCallServicesPanel
       case 'nkn-node':
@@ -674,6 +681,9 @@ async function logout(): Promise<void> {
             </div>
             <div v-else-if="selectedSection === 'dht'" class="settings-content">
               <PageContentFrame mode="reading"><DHTPanel /></PageContentFrame>
+            </div>
+            <div v-else-if="selectedSection === 'direct'" class="settings-content">
+              <PageContentFrame mode="reading"><DirectPanel /></PageContentFrame>
             </div>
             <div v-else-if="selectedSection === 'call-integrations'" class="settings-content">
               <PageContentFrame mode="reading"><HomeSIMServicesPanel /></PageContentFrame>

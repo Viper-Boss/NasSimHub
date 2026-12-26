@@ -339,6 +339,7 @@ type Options struct {
 	RustSimHubUSB         *rustsimusb.Service
 	IOSCallTests          IOSCallTestService
 	WebPush               WebPushService
+	Direct                DirectService
 	RTCConfiguration      rtcconfig.Provider
 	Authenticator         Authenticator
 	SecureCookies         bool
@@ -433,6 +434,7 @@ type API struct {
 	mobilePairingAvailability  mobilepairing.Availability
 	iosCallTests               IOSCallTestService
 	webPush                    WebPushService
+	direct                     DirectService
 	rtcConfiguration           rtcconfig.Provider
 	turnAvailability           turnAvailabilityCache
 	authenticator              Authenticator
@@ -503,6 +505,7 @@ func New(repository Repository, options Options) (*API, error) {
 		rustSimHubUSB:              options.RustSimHubUSB,
 		iosCallTests:               options.IOSCallTests,
 		webPush:                    options.WebPush,
+		direct:                     options.Direct,
 		rtcConfiguration:           options.RTCConfiguration,
 		authenticator:              options.Authenticator,
 		secureCookies:              options.SecureCookies,
@@ -523,6 +526,9 @@ func New(repository Repository, options Options) (*API, error) {
 	// address listed in the directory has to be one that can be messaged.
 	api.nknNetwork.seed = api.managedNKNSeed
 	api.releasePeers = newReleasePeers(api)
+	if api.direct != nil {
+		api.direct.SetRelay(&nknDirectRelay{api: api})
+	}
 	if api.airsim != nil || options.RustSimHubBluetoothProfiles != "" {
 		var backend airsimgw.Backend = airsimBackend{api: api}
 		if options.RustSimHubBluetoothProfiles != "" {
@@ -861,6 +867,14 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.nknNodeLogTail)
 	case "/api/v1/settings/homesim/dht":
 		api.dhtSettingsHandler(response, request)
+	case "/api/v1/settings/direct":
+		api.directSettings(response, request)
+	case "/api/v1/settings/direct/pairing":
+		api.directPairing(response, request)
+	case "/api/v1/settings/direct/peers":
+		api.directPeers(response, request)
+	case "/api/v1/settings/direct/messages":
+		api.directMessages(response, request)
 	case "/api/v1/settings/nkn-network":
 		api.nknNetworkSettings(response, request)
 	case "/api/v1/settings/nkn-network/peers":
