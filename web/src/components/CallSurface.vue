@@ -385,7 +385,7 @@ onBeforeUnmount(() => {
               :fallback="lineLabel(line)"
             />
             <small v-else>{{ lineID }}</small>
-            <small v-if="bearerLabel" class="call-surface__bearer">{{ bearerLabel }}</small>
+            <small v-if="bearerLabel" class="call-surface__bearer">{{ bearerLabel }}<template v-if="session?.phase === 'active' && session.carrier_codec"> · {{ session.carrier_codec }}</template></small>
           </div>
         </div>
 

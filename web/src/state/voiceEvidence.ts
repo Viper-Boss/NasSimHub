@@ -1,3 +1,4 @@
+import { imsText } from '../i18n/fleetVitals'
 import type { CallSession, DeviceHardwareConfiguration, LineSummary } from '../api/types'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { detailedServingTechnologyLabel } from '../utils/radioAccess'
@@ -34,7 +35,7 @@ export function voiceEvidence(
   const valid=match&&Number.isFinite(at)&&at<=now&&now-at<=86400000
   const result=valid?ims?.result:undefined
   const imsStatus=result==='volte'?'VoLTE':result==='vowifi'?'VoWiFi':
-    result==='unregistered'?(zh?'未注册':'Unregistered'):unknown
+    result==='unregistered'?(zh?'未注册':'Unregistered'):result && result!=='unknown'?imsText(result,zh?'zh':'en'):unknown
   const active=session?.phase==='active'&&session.line_id===line.id
   const idle=zh?'无进行中的通话':'No active call'
   const remote=active&&session.id===playback.callID&&line.id===playback.lineID&&playback.active?playback.codec:''
@@ -42,7 +43,7 @@ export function voiceEvidence(
     [zh?'蜂窝驻网':'Cellular access',access],
     [zh?'上次 IMS 检测':'Last IMS check',imsStatus,valid?at:undefined],
     [zh?'实际通话承载':'Call bearer',active?bearer||unknown:idle],
-    [zh?'运营商编码':'Carrier codec',active?unknown:idle],
+    [zh?'运营商编码':'Carrier codec',active?session?.carrier_codec||unknown:idle],
     [zh?'浏览器编码':'Browser codec',active?remote||unknown:idle]
   ]
 }

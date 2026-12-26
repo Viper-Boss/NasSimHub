@@ -17,7 +17,10 @@ export type Vitals = {
   temperature: number | null
   signal: number | null
   rsrp: number | null
-  ims: 'volte' | 'vowifi' | 'unregistered' | 'unknown'
+  ims: 'volte' | 'vowifi' | 'unregistered' | 'unknown' | 'no_imsa' | 'error' | 'registering' | 'checking' | 'unavailable'
+  checked?: string
+  epoch?: number
+  roaming?: boolean
   alerts: string[]
   history: Point[]
   seen?: string
@@ -31,7 +34,7 @@ type Peer = {
   last_seen?: string
   resources?: { temperature_c?: number | null }
   diagnostics?: {
-    voice?: string; alerts?: string[]; history?: Point[] | null
+    voice?: string; voice_at?: string; voice_roaming?: boolean; alerts?: string[]; history?: Point[] | null
     online_seconds?: number; signal?: number | null; rsrp?: number | null
   }
   paths?: { wifi?: Route; usb?: Route }
@@ -64,7 +67,9 @@ function snapshot(peer: Peer, history: boolean): Vitals {
     temperature: active ? measurement(peer.resources?.temperature_c, -80, 150) : null,
     signal: registered ? measurement(d?.signal, 0, 100) : null,
     rsrp: registered ? validRsrp(d?.rsrp) : null,
-    ims: ims === 'volte' || ims === 'vowifi' || ims === 'unregistered' ? ims : 'unknown',
+    ims: ims === 'volte' || ims === 'vowifi' || ims === 'unregistered' || ims === 'error' || ims === 'checking' || ims === 'registering' || ims === 'no_imsa' || ims === 'unavailable' ? ims : 'unknown',
+    epoch: peer.line_epoch, roaming: registered && d?.voice_roaming === true,
+    checked: registered && d?.voice_at && Number.isFinite(Date.parse(d.voice_at)) ? d.voice_at : undefined,
     alerts: !active ? ['offline'] : Array.isArray(d?.alerts) ? d.alerts.filter(k => typeof k === 'string') : [],
     history: history && Array.isArray(d?.history) ? d.history.slice(-120).filter(p => p && Number.isFinite(Date.parse(p.at))) : []
   }

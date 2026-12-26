@@ -42,6 +42,23 @@ function label(value: number | undefined | null, key: Metric) {
   if (key === 'rsrp') return value + ' dBm'
   return Number(value.toFixed(1)) + (key === 'free' ? ' MiB' : key === 'temperature' ? ' °C' : '%')
 }
+const probing = ref('')
+const probeFailed = ref('')
+async function checkVoice() {
+  const current = node.value
+  if (!current?.registered || probing.value || !current.epoch) return
+  probing.value = current.id
+  probeFailed.value = ''
+  try {
+    await writeJSON('/api/v1/nodes/rustsimhub-transport','POST',{action:'refresh_ims',id:current.id,ims_epoch:current.epoch},200,undefined,12000)
+    for(let i=0;i<5 && account.value && current.id===node.value?.id;i++){
+      await new Promise(resolve=>window.setTimeout(resolve,2000))
+      if(probing.value!==current.id) break
+      await refresh()
+      if(node.value?.checked!==current.checked && node.value?.ims!=='checking') break
+    }
+  } catch { probeFailed.value=current.id } finally {probing.value=''}
+}
 let request: AbortController | undefined
 async function refresh() {
   if (!account.value || document.hidden || request) return
@@ -69,6 +86,7 @@ watch(account,(id,_,cleanup) => {
   cleanup(() => {
     window.clearInterval(interval)
     document.removeEventListener('visibilitychange',refresh)
+    probing.value=''
     request?.abort()
     request = undefined
     nodes.value = readModuleRoutes(null)
@@ -98,7 +116,14 @@ watch(account,(id,_,cleanup) => {
       <span v-if="node.active">{{ words.online }} {{ elapsed(node.online, locale) }}</span>
       <span v-if="node.active" :title="words.ims">IMS · {{ imsText(node.ims,locale) }}</span>
       <span v-else class="hub-warn">{{ words.offline }} · {{ words.stale }}</span>
+      <span v-if="node.roaming">{{ words.roaming }}</span>
+      <time v-if="node.checked && node.ims!=='checking'" :datetime="node.checked">{{ clock(node.checked) }}</time>
+      <button v-if="node.registered" class="hub-btn" :disabled="!!probing" @click="checkVoice">
+        <RefreshCw :size="14" />{{ probing===node.id ? words.checking : words.probe }}
+      </button>
     </div>
+    <p v-if="probeFailed===node.id" role="alert" class="hub-tip hub-warn">{{ words.retryProbe }}</p>
+    <p v-if="node.ims==='no_imsa'" class="hub-tip">{{ words.interfaceHint }}</p>
     <p v-if="node.alert" class="hub-tip hub-warn">{{ words.danger }} · {{ node.alert }}</p>
     <div v-if="heat && (heat.level==='critical' || heat.level==='hot' || heat.sustained)" class="heat" role="status">
       <strong v-if="heat.level==='critical'">{{copyText.critical}}</strong>

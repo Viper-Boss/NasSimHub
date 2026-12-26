@@ -801,6 +801,9 @@ func (api *API) projectActiveCallSnapshot(
 			continue
 		}
 		session := callSession(projected.Call, projected.ControlState)
+		if api.rustTransport != nil && session.Phase == "active" {
+			session.CarrierCodec = api.rustTransport.LiveCodec(projected.Call.EndpointLineID, projected.Call.EndpointCallID)
+		}
 		if projected.ControlState == calllease.ControlOccupied && session.Phase == "active" && session.MediaAvailable {
 			source := api.deskFor(session.ID)
 			session.HandoffAvailable = source != nil && source.source.LineID == session.LineID

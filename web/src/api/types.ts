@@ -131,6 +131,7 @@ export type CallSession = {
   created_at: string
   active_at?: string
   ended_at?: string
+  carrier_codec?: string
   bearer?: string
   failure_reason?: string
 }
@@ -1185,7 +1186,7 @@ export type DeviceConfigurationCapabilities = {
 }
 
 export type DeviceHardwareConfiguration = {
-  node_voice?: { checked_at: string; result: 'volte' | 'vowifi' | 'unregistered' | 'unknown' }
+  node_voice?: { checked_at: string; roaming?: boolean; result: 'volte' | 'vowifi' | 'unregistered' | 'unknown' | 'registering' | 'checking' | 'no_imsa' | 'error' | 'unavailable' }
   line_id: string
   revision: string
   observed_at: string

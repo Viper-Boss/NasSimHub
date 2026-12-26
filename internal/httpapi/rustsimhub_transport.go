@@ -35,6 +35,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		IMSEpoch        uint64                 `json:"ims_epoch"`
 		PackageBytes    uint64                 `json:"package_bytes"`
 		AllowUpdate     bool                   `json:"allow_update"`
 		Revision        int64                  `json:"revision"`
@@ -60,7 +61,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	switch in.Action {
 	case "rollout_status", "rollout_save", "rollout_pause", "rollout_check":
-		api.manageRollout(w,r,in.Action,in.Rollout)
+		api.manageRollout(w, r, in.Action, in.Rollout)
 	case "configure_pilot":
 		writeError(w, http.StatusGone, "rsh_manual_install", "Select devices and confirm installation", "")
 	case "grant_update", "revoke_update", "update_receipt", "update_space", "update_retention":
@@ -132,6 +133,12 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"device": d})
 	case "release_list", "release_fetch":
 		api.rustStickCatalog(w, r, in.Action == "release_fetch", in.ID)
+	case "refresh_ims":
+		if !secureManagementRequest(r) || api.rustTransport.RefreshIMS(ctx, in.ID, in.IMSEpoch) != nil {
+			writeError(w, 409, "rsh_refresh_ims", "IMS refresh unavailable", "")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	case "voice_check":
 		if !secureManagementRequest(r) || in.VoiceCheck == nil || api.rustTransport.RecordVoiceCheck(in.ID, *in.VoiceCheck) != nil {
 			writeError(w, 409, "rsh_voice_check", "Voice sample not accepted", "")

@@ -75,6 +75,7 @@ type managedPeer struct {
 	messages                          []agentclient.Message
 	ids                               map[string]string
 	call                              []agentclient.Call
+	codec                             string
 	last                              time.Time
 	epoch                             uint64
 	online                            bool
@@ -458,6 +459,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		line.AudioPort = "rustsimhub:pcm"
 	}
 	var calls []agentclient.Call
+	var codec string
 	if status.CallsSupported {
 		active, _, callErr := p.client.Calls(ctx)
 		if callErr != nil {
@@ -480,6 +482,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 				state = "ringing-out"
 			}
 			call := agentclient.Call{ID: active.ID, LineID: id, Number: active.Number, Direction: active.Direction, State: state}
+			call.Bearer, codec = active.evidence()
 			if media && state == "active" && owned == active.ID {
 				call.MediaAvailable = true
 				call.MediaConfigured = true
@@ -536,7 +539,13 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	}
 	status.Resources.measure(p.resources)
 	p.resources = status.Resources
-	line.NodeVoice = p.profile.VoiceCheck.forLine(p.epoch, time.Now())
+	if ready {
+		line.NodeVoice = p.profile.VoiceCheck.forLine(p.epoch, time.Now())
+		if latest.IMS != nil {
+			line.NodeVoice = latest.IMS.check(p.epoch, time.Now())
+		}
+	}
+	p.codec = codec
 	p.line, p.call, p.messages, p.ids = line, calls, messages, ids
 	now := time.Now()
 	p.diagnostics.trackConnection(p.online, p.last, now, p.resources.Uptime)
