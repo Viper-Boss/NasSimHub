@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Install a signed native NasSimHub bundle. Invoked by systemd, never by a shell in the web service."""
+from contextlib import closing
 import fcntl
 import importlib.util
 import json
@@ -128,20 +129,27 @@ def unpack(bundle, dest, tag, arch):
     for directory,_,_ in os.walk(dest):
         Path(directory).chmod(0o755)
 
+def live_database():
+    path = DATA / 'modemdeck.db'
+    require(not path.is_symlink())
+    # A sqlite3 connection context manages a transaction, not its lifetime.
+    return closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5))
+
+def require_idle(db):
+    require(db.execute('SELECT 1 FROM call_history WHERE ended_at IS NULL LIMIT 1').fetchone() is None)
+
 def backup_and_guard(version_tag):
     # API has just created a business snapshot. Check live calls again before stopping it.
-    require(not (DATA/'modemdeck.db').is_symlink())
-    with sqlite3.connect(f'file:{DATA}/modemdeck.db?mode=ro',uri=True,timeout=5) as source:
+    with live_database() as source:
         require(source.execute('PRAGMA quick_check').fetchone()==('ok',))
-        def idle():
-            return source.execute('SELECT count(*) FROM call_history WHERE ended_at IS NULL').fetchone()==(0,)
-        require(idle())
+        require_idle(source)
         backup=ROOT/'rollback'/('native-'+version_tag+'-'+str(time.time_ns()))
         backup.mkdir(mode=0o700,parents=True)
-        with sqlite3.connect(backup/'modemdeck.db') as target:
+        with closing(sqlite3.connect(backup/'modemdeck.db')) as target:
             source.backup(target)
             require(target.execute('PRAGMA quick_check').fetchone()==('ok',))
-        require(idle() and shutil.disk_usage(ROOT).free>512*MIB)
+        require_idle(source)
+        require(shutil.disk_usage(ROOT).free>512*MIB)
         return backup
 
 def switch(target):
@@ -325,6 +333,19 @@ def install(tag):
         return FNOS.activate(previous, release, tag)
     return activate(previous, release, tag)
 
+def read_request(request):
+    # A request selects a version only. It cannot supply any path, key or host.
+    fd = os.open(request, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        require(stat.S_ISREG(os.fstat(fd).st_mode))
+        raw = f.read(513)
+        require(len(raw) <= 512)
+        data = json.loads(raw)
+    require(type(data) is dict and set(data) == {'tag', 'created'}
+            and type(data['created']) is int and isinstance(data['tag'], str))
+    version(data['tag'])
+    return data
+
 def main():
     global ROOT, DATA, FNOS
     os.umask(0o077)
@@ -345,23 +366,17 @@ def main():
         FNOS = module.FnOS(sys.modules[__name__], args[1])
     with (ROOT / 'native.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if FNOS:
-            FNOS.recover()
-            if recovery:
-                return 0
+        if FNOS and (FNOS.recover() or recovery):
+            return 0
         request = DATA / 'homesim/native-request.json'
         tag=''
         try:
-            # A request selects a version only. It cannot supply any path, key or host.
-            fd=os.open(request,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-            with os.fdopen(fd,'rb') as f:
-                require(stat.S_ISREG(os.fstat(fd).st_mode))
-                raw = f.read(513)
-                require(len(raw) <= 512)
-                data = json.loads(raw)
-            require(type(data) is dict and set(data) == {'tag', 'created'}
-                    and type(data['created']) is int and abs(time.time() - data['created']) < 120)
-            version(data['tag'])
+            try:
+                data = read_request(request)
+            except FileNotFoundError:
+                # The boot recovery service may have consumed it under native.lock.
+                return 0
+            require(abs(time.time() - data['created']) < 120)
             tag=data['tag']
             setstatus(tag,'checking')
             state=install(tag)

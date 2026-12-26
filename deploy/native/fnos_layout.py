@@ -95,7 +95,8 @@ class FnOS:
     def idle_sip(self):
         output = self.run('docker', 'exec', SIP, 'asterisk', '-C', SIP_CONFIG,
                           '-rx', 'core show channels count', timeout=10)
-        self.native.require(b'0 active calls' in output.splitlines())
+        counts = output.splitlines()
+        self.native.require(b'0 active calls' in counts and b'0 active channels' in counts)
 
     def fsync_root(self):
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
@@ -165,7 +166,7 @@ class FnOS:
             args += ['--mount', f'type=bind,src={origin},dst={destination},readonly']
         self.run(*args, '--entrypoint', '/bin/sh', image, '-c', WEB_ENTRY, timeout=35)
 
-    def rollback(self, entry):
+    def rollback(self, entry, *, recovering=False):
         previous = self.owned_release(entry['previous'])
         marker = entry['marker']
         self.native.require(re.fullmatch('[0-9]+', marker))
@@ -191,18 +192,31 @@ class FnOS:
         self.run('docker', 'update', '--restart=' + entry['restart'], WEB)
         self.run('docker', 'start', WEB)
         self.native.require(self.healthy(entry['old_tag'], entry['sip_id']))
-        self.clear_journal()
         self.native.setstatus(entry['tag'], 'rollback')
+        if recovering:
+            # A .path trigger can fire again on reboot. Retire only the request
+            # for this interrupted switch while the journal still blocks new work.
+            request = self.data / 'homesim/native-request.json'
+            try:
+                pending = self.native.read_request(request)
+            except (OSError, ValueError):
+                # Invalid requests are handled by the normal path worker.
+                # A bad request must not prevent recovery of a healthy service.
+                pending = None
+            if pending and pending['tag'] == entry['tag']:
+                request.unlink(missing_ok=True)
+        self.clear_journal()
         return 'rollback'
 
     def recover(self):
         if not self.journal.exists():
-            return
+            return False
         stat = self.journal.lstat()
         self.native.require(self.journal.is_file() and not self.journal.is_symlink() and
                             stat.st_uid == os.geteuid() and not stat.st_mode & 0o077 and stat.st_size < 4096)
         entry = json.loads(self.journal.read_bytes())
-        self.rollback(entry)
+        self.rollback(entry, recovering=True)
+        return True
 
     def activate(self, previous, release, tag):
         self.owned_release(previous)
@@ -227,6 +241,9 @@ class FnOS:
             if source.is_dir():
                 shutil.copytree(source, backup / name, symlinks=True)
         self.idle_sip()
+        # A new cellular call may have arrived while copying SIP and web files.
+        with self.native.live_database() as db:
+            self.native.require_idle(db)
         marker = str(time.time_ns())
         entry = {'previous': str(previous), 'tag': tag, 'old_tag': old_tag, 'marker': marker,
                  'web_id': web['Id'], 'sip_id': sip['Id'], 'restart': restart}
