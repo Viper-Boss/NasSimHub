@@ -1,4 +1,6 @@
 const words = {
+  inspectVersions: ['查看保留版本', 'Check retained versions'],
+  cleanupPolicy: ['设备保留当前版本和最近两个已确认的回退版本。升级完成后，设备自动清理回收清单中的其他旧版，保留未知文件。', 'The device keeps the current version and up to two confirmed fallbacks. After an upgrade it removes other listed obsolete builds and preserves unknown files.'],
   alerts: ['本卡流量提醒', 'SIM usage alerts'],
   storage: ['无法保存，仅本次查看有效。', 'Storage unavailable. Changes apply to this view only.'],
   monthly: ['本月收发已达', 'Monthly usage reached'],

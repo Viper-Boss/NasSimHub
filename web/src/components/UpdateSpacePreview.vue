@@ -5,7 +5,7 @@ import { stickVersion } from '../firmwareVersion'
 import { ChevronRight } from '@lucide/vue'
 import { usageWord } from '../i18n/usageAndSpace'
 import { useI18n } from 'vue-i18n'
-import { checkSpace, spaceSummary, type SpaceProbe, formatSpace, type stickSpace } from './updateSpace'
+import { checkRetention, checkSpace, spaceSummary, type SpaceProbe, formatSpace, type stickSpace } from './updateSpace'
 
 const props = defineProps<{
   space: ReturnType<typeof stickSpace>
@@ -18,6 +18,8 @@ const { locale } = useI18n()
 const unknown = computed(() => usageWord(locale.value, 'unknown'))
 const display = (bytes: number | null) => formatSpace(bytes, unknown.value)
 const plan = ref<ReturnType<typeof checkSpace>>(null)
+const retention = ref<ReturnType<typeof checkRetention>>(null)
+const inventory = computed(() => plan.value ?? retention.value)
 const busy = ref(false)
 const failed = ref(false)
 let active: AbortController | undefined
@@ -28,12 +30,13 @@ function reset() {
   active = undefined
   clearTimeout(expiry)
   plan.value = null
+  retention.value = null
   failed.value = busy.value = false
 }
 watch(() => [props.probe, props.space.size], reset, { flush: 'sync' })
 onUnmounted(reset)
 async function probeSpace() {
-  if (!props.probe || !props.space.size || busy.value) return
+  if (!props.probe || busy.value) return
   reset()
   const { id, target } = props.probe
   const size = props.space.size
@@ -41,10 +44,12 @@ async function probeSpace() {
   busy.value = true
   try {
     const result = await writeJSON('/api/v1/nodes/rustsimhub-transport', 'POST',
-      { action: 'update_space', id, target, package_bytes: size }, 200, request.signal, 35000)
+      size ? { action: 'update_space', id, target, package_bytes: size }
+        : { action: 'update_retention', id, target }, 200, request.signal, 35000)
     if (request.signal.aborted) return
-    plan.value = checkSpace(result, size)
-    failed.value = !plan.value
+    if (size) plan.value = checkSpace(result, size)
+    else retention.value = checkRetention(result, target.installed)
+    failed.value = !inventory.value
     expiry = setTimeout(reset, 60000)
   } catch {
     if (!request.signal.aborted) failed.value = true
@@ -59,7 +64,7 @@ async function probeSpace() {
     <summary class="ui-disclosure-summary"><ChevronRight class="ui-disclosure-summary__chevron" :size="15" aria-hidden="true" />
       {{ usageWord(locale, 'title') }} ·
       {{ hub ? (usageWord(locale, 'dataFree')) : (usageWord(locale, 'appFree')) }}
-      <strong>{{ display(plan?.free ?? space.free) }}</strong>
+      <strong>{{ display(inventory?.free ?? space.free) }}</strong>
       <span v-if="low" role="status">{{ usageWord(locale, 'low') }}</span>
     </summary>
     <dl>
@@ -75,9 +80,9 @@ async function probeSpace() {
         <div><dt>{{ usageWord(locale, 'upload') }}</dt><dd>{{ display(plan.upload) }}</dd></div>
         <div><dt>{{ usageWord(locale, 'trial') }}</dt><dd>{{ display(plan.trial) }}</dd></div>
       </template>
-      <div v-if="plan?.kept?.length">
+      <div v-if="inventory?.kept?.length">
         <dt>{{ usageWord(locale, 'protected') }}</dt>
-        <dd>{{ plan.kept.map(stickVersion).join(' · ') }}</dd>
+        <dd>{{ inventory.kept.map(stickVersion).join(' · ') }}</dd>
       </div>
       <div v-else>
         <dt>{{ usageWord(locale, 'keep') }}</dt>
@@ -85,18 +90,19 @@ async function probeSpace() {
       </div>
       <div>
         <dt>{{ usageWord(locale, 'reclaim') }}</dt>
-        <dd>{{ display(plan?.reclaim ?? null) }}</dd>
+        <dd>{{ display(inventory?.reclaim ?? null) }}</dd>
       </div>
     </dl>
-    <button v-if="probe && space.size" type="button" :disabled="busy" @click="probeSpace">
-      {{ usageWord(locale, busy ? 'pending' : 'probe') }}
+    <button v-if="probe" type="button" :disabled="busy" @click="probeSpace">
+      {{ usageWord(locale, busy ? 'pending' : space.size ? 'probe' : 'inspectVersions') }}
     </button>
     <p v-if="failed" role="alert">{{ usageWord(locale, 'unavailable') }}</p>
     <p v-if="plan" role="status"><strong>{{ spaceSummary(locale, plan) }}</strong></p>
     <p v-if="plan?.trial != null">{{ usageWord(locale, 'basis') }}</p>
     <p v-else-if="hub">{{ usageWord(locale, 'hubNote') }}</p>
     <p v-else-if="!plan">{{ usageWord(locale, 'appNote') }}</p>
-    <p v-if="!plan?.kept?.length">{{ usageWord(locale, 'retained') }}</p>
+    <p v-if="!hub && inventory?.kept?.length">{{ usageWord(locale, 'cleanupPolicy') }}</p>
+    <p v-else-if="!hub">{{ usageWord(locale, 'retained') }}</p>
   </details>
 </template>
 

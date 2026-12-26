@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import FleetVersions from '../src/components/FleetVersions.vue'
-import { packageSize, stickSpace, usableSpace } from '../src/components/updateSpace'
+import { checkRetention, packageSize, stickSpace, usableSpace } from '../src/components/updateSpace'
 
 const { list, metrics, status } = vi.hoisted(() => ({
   list: vi.fn(), metrics: vi.fn(), status: {}
@@ -16,6 +16,29 @@ const stick = { kind: 'ufi001c', epoch: 223, tag: 'r223', phase: 'ready' as cons
 const hub = { kind: 'hub', tag: 'v1.223.0', phase: 'ready' as const, total: 73 * MiB, done: 73 * MiB }
 const catalog = { checking: false, failed: false, items: [stick, hub] }
 const board = { online: true, resources: { firmware_epoch: 220, app_storage_free_bytes: 59 * MiB, app_storage_total_bytes: 800 * MiB } }
+
+it('checks retention without a published package and rejects stale, unordered or oversized inventories', async () => {
+  const result = {protected_epochs: [220, 219, 218], reclaimable_bytes: 0, available_bytes: 65 * MiB}
+  for (const epochs of [[219], [220, 220], [220, 221], [220, 219, 218, 217], []]) {
+    expect(checkRetention({...result, protected_epochs: epochs}, 220)).toBeNull()
+  }
+  expect(checkRetention({...result, reclaimable_bytes: -1}, 220)).toBeNull()
+  Object.assign(status, {...catalog, items: [], latest: [], native: false, boards: {demo: stick.kind}})
+  const route = {address: '192.0.2.2', certificate: 'ab'.repeat(32)}
+  const device = {...board, id: 'demo', paths: {wifi: route}, line_epoch: 4, update_authorized: true}
+  list.mockReset().mockResolvedValueOnce({devices: [device]}).mockResolvedValueOnce(result)
+  const view = mount(FleetVersions, {global:{plugins:[createI18n({legacy:false,locale:'en'})]}})
+  try {
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(1)
+    await view.get('details.space button').trigger('click')
+    await flushPromises()
+    expect(list.mock.calls[1]?.[2]).toEqual({action:'update_retention', id:'demo', target:{...route,line_epoch:4,installed:220}})
+    expect(view.text()).toContain('1.220 · 1.219 · 1.218')
+    expect(view.text()).toContain('65.0 MiB')
+    expect(view.text()).not.toContain('Trial short')
+  } finally { view.unmount() }
+})
 
 it('only projects exact non-ambiguous releases, never a common epoch alone', () => {
   expect(packageSize(catalog, 'hub', hub)).toBe(hub.total)
