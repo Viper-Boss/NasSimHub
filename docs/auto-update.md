@@ -64,10 +64,14 @@
 
 ## 旧的 root 安装器
 
-安装器本身不随应用更新。旧安装器可以照常升级，只是会从 GitHub 再下载一次；GitHub 连不上时需要新版安装器才能用 BT 下载的包。在新版源码目录执行一次即可替换：
+安装器本身不随应用更新。旧安装器可能需要从 GitHub 再次下载软件包。维护前请确认没有升级请求、未完成的回退或正在运行的安装任务，并备份现有安装器。
+
+普通原生安装只需替换主脚本。飞牛还需同步替换同一提交的 `fnos_layout.py`。飞牛会在切换前复查蜂窝通话和 SIP 通道，恢复中断的升级时会清除对应的旧请求，避免再次安装。
 
 ```bash
 sudo install -m 0755 deploy/native/nsh-native.py /usr/local/lib/nassimhub/nsh-native
+# 仅限已经配置飞牛原生安装器的主机
+sudo install -m 0644 deploy/native/fnos_layout.py /usr/local/lib/nassimhub/fnos_layout.py
 ```
 
 ## 发布者要做的事

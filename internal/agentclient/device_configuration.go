@@ -121,6 +121,7 @@ type DeviceConfigurationCapabilities struct {
 
 // NodeVoiceCheck is a dated observation, never a call bearer or an IMS policy.
 type NodeVoiceCheck struct {
+	Roaming   bool      `json:"roaming,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 	Result    string    `json:"result"`
 }

@@ -86,6 +86,7 @@ type callSessionResponse struct {
 	ActiveAt         *string `json:"active_at,omitempty"`
 	EndedAt          string  `json:"ended_at,omitempty"`
 	FailureReason    string  `json:"failure_reason,omitempty"`
+	CarrierCodec     string  `json:"carrier_codec,omitempty"`
 	Bearer           string  `json:"bearer,omitempty"`
 	MediaAvailable   bool    `json:"media_available"`
 	ControlState     string  `json:"control_state"`

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { writeJSON as postVoiceCheck } from '../api/client'
+import { vitalsWords as voiceWords } from '../i18n/fleetVitals'
 import { routeSection } from './settings/settingsNavigation'
 import {
   AlertCircle,
@@ -574,11 +576,22 @@ const radioStatus = computed(() => radioEvidence(selectedLine.value, selectedDev
   radioNow.value, Boolean(bootstrapResource.error || devicesResource.error || selectedResource.value?.error)))
 const nodeCheck = computed(() => radioStatus.value.ims)
 const radioRefreshing = ref(false)
+const voiceRefreshFailed = ref('')
 async function refreshRadioStatus() {
   const id = selectedLineID.value
   if (!id || radioRefreshing.value || selectedResource.value?.savingOperation || selectedResource.value?.recovering) return
   radioRefreshing.value = true
   try {
+    const line = selectedLine.value
+    voiceRefreshFailed.value = ''
+    if (line?.device_imei && line.iccid?.startsWith('rsh:'+line.device_imei+':') && !selectedLineCall.value) {
+      try {
+        const epoch = Number(line.iccid.split(':').at(-1))
+        await postVoiceCheck('/api/v1/nodes/rustsimhub-transport','POST',{action:'refresh_ims',id:line.device_imei,ims_epoch:epoch},200,undefined,12000)
+        await new Promise(resolve=>window.setTimeout(resolve,2200))
+      } catch { voiceRefreshFailed.value=id }
+    }
+    if (id!==selectedLineID.value) return
     await Promise.allSettled([loadDevices(true), loadBootstrap(true), loadDeviceConfiguration(id, true)])
   } finally {
     radioNow.value = Date.now()
@@ -605,6 +618,7 @@ const selectedVoiceModeLabel = computed(() => {
   if (nodeCheck.value?.result === 'volte') return 'VoLTE'
   if (nodeCheck.value?.result === 'vowifi') return 'VoWiFi'
   if (nodeCheck.value?.result === 'unregistered') return nodeLabels.value.imsOffline
+  if (nodeCheck.value) return radioCopy.value[nodeCheck.value.result]
   if (isRemoteNode.value) return nodeLabels.value.imsUnknown
   return selectedLineVoLTEEnabled.value ? t('device.voltePreferred') : t('device.notReported')
 })
@@ -1997,6 +2011,8 @@ const channelBandwidthLabel = computed(() => {
               <div v-if="isRemoteNode">
                 <small>{{ radioCopy.ims }}</small>
                 <strong>{{ radioCopy[radioStatus.imsState] }}</strong>
+                <small v-if="nodeCheck?.roaming">{{ voiceWords(locale).roaming }}</small>
+                <small v-if="voiceRefreshFailed===selectedLineID" role="alert">{{ voiceWords(locale).retryProbe }}</small>
                 <time v-if="radioStatus.imsAt">{{ new Date(radioStatus.imsAt).toLocaleString(locale) }}</time>
               </div>
               <button type="button" class="secondary-action" :disabled="radioRefreshing || !!selectedResource?.savingOperation || selectedResource?.recovering" @click="refreshRadioStatus">

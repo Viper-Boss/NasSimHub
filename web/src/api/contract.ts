@@ -1839,8 +1839,8 @@ function parseDeviceHardwareConfiguration(value: unknown): DeviceHardwareConfigu
   if (source.node_voice != null) {
     const check = objectValue(source.node_voice, 'hardware.node_voice')
     const result = check.result
-    if (result === 'volte' || result === 'vowifi' || result === 'unknown' || result === 'unregistered') {
-      nodeVoice = { result, checked_at: requiredTimestamp(check, 'hardware.node_voice', 'checked_at') }
+    if (result === 'volte' || result === 'vowifi' || result === 'unknown' || result === 'unregistered' || result === 'registering' || result === 'error' || result === 'unavailable' || result === 'checking' || result === 'no_imsa') {
+      nodeVoice = { result, ...(check.roaming === true ? {roaming: true} : {}), checked_at: requiredTimestamp(check, 'hardware.node_voice', 'checked_at') }
     }
   }
   const identity = objectValue(source.identity, 'hardware.identity')
@@ -2116,6 +2116,7 @@ export function parseCallSession(value: unknown): CallSession {
     ...(activeAt ? { active_at: activeAt } : {}),
     ...(endedAt ? { ended_at: endedAt } : {}),
     ...(bearer ? { bearer } : {}),
+    ...(typeof source.carrier_codec === 'string' && /^(AMR-(NB|WB)|GSM-(EFR|FR|HR)|EVRC(-WB)?)$/.test(source.carrier_codec) ? {carrier_codec:source.carrier_codec} : {}),
     ...(failureReason ? { failure_reason: failureReason } : {})
   }
 }

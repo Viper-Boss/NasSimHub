@@ -289,8 +289,9 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
-	PhoneNumber string `json:"phone_number"`
-	ReadSync    int    `json:"read_sync"`
+	IMS         *IMSSample `json:"ims,omitempty"`
+	PhoneNumber string     `json:"phone_number"`
+	ReadSync    int        `json:"read_sync"`
 	Resources
 	SIMState           string   `json:"sim_state,omitempty"`
 	CellularState      string   `json:"cellular_state"`
@@ -313,14 +314,15 @@ func (c *Client) Status(ctx context.Context) (LineStatus, error) {
 }
 
 type Call struct {
-	ID        string `json:"id"`
-	Direction string `json:"direction"`
-	State     string `json:"state"`
-	Number    string `json:"number"`
-	Started   string `json:"started_at"`
-	Updated   string `json:"updated_at"`
-	Ended     string `json:"ended_at"`
-	Missed    bool   `json:"missed"`
+	Speech    *SpeechSample `json:"speech,omitempty"`
+	ID        string        `json:"id"`
+	Direction string        `json:"direction"`
+	State     string        `json:"state"`
+	Number    string        `json:"number"`
+	Started   string        `json:"started_at"`
+	Updated   string        `json:"updated_at"`
+	Ended     string        `json:"ended_at"`
+	Missed    bool          `json:"missed"`
 }
 
 func (c *Client) Calls(ctx context.Context) (active *Call, history []Call, err error) {

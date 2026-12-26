@@ -81,6 +81,8 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Native installer, SQLite backup and fnOS recovery
+        run: python3 -m unittest discover -s deploy/native
       - name: Deploy test suite
         run: ./deploy/tests/run.sh
       - name: Dockerfile lint (main)

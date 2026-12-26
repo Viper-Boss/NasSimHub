@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the fnOS switch, SQLite and SIP backup, and interrupted recovery."""
+from contextlib import closing
 import importlib.util
 import json
 from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -31,7 +33,7 @@ class Fixture(FnOS):
     def run(self, *args, timeout=55):
         self.operations.append(args)
         if args[:3] == ('docker', 'exec', SIP):
-            return b'1 active calls\n' if self.busy else b'0 active calls\n'
+            return b'1 active channels\n1 active calls\n' if self.busy else b'0 active channels\n0 active calls\n'
         if args[0] == 'systemctl':
             return b''
         if args[:3] == ('docker', 'update', '--restart=no'):
@@ -74,7 +76,7 @@ class FnOSTest(unittest.TestCase):
         (self.data / 'sip/config.json').write_text('unchanged SIP configuration')
         (self.root / 'config').mkdir()
         (self.root / 'config/nginx.conf').write_text('existing nginx')
-        with sqlite3.connect(self.data / 'modemdeck.db') as db:
+        with closing(sqlite3.connect(self.data / 'modemdeck.db')) as db, db:
             db.execute('CREATE TABLE call_history(ended_at TEXT)')
             db.execute("INSERT INTO call_history VALUES ('finished')")
         self.enterContext(patch.multiple(native, ROOT=self.root, DATA=self.data))
@@ -93,7 +95,7 @@ class FnOSTest(unittest.TestCase):
         self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
         self.assertEqual((backup / 'sip/config.json').read_text(), 'unchanged SIP configuration')
         self.assertEqual((backup / 'config/nginx.conf').read_text(), 'existing nginx')
-        with sqlite3.connect(backup / 'modemdeck.db') as db:
+        with closing(sqlite3.connect(backup / 'modemdeck.db')) as db:
             self.assertEqual(db.execute('PRAGMA quick_check').fetchone(), ('ok',))
             self.assertEqual(db.execute('SELECT * FROM call_history').fetchall(), [('finished',)])
 
@@ -153,13 +155,89 @@ class FnOSTest(unittest.TestCase):
         self.assert_rollback()
 
     def test_interruption_is_recovered_in_a_new_worker(self):
+        request = self.data / 'homesim/native-request.json'
+        request.parent.mkdir()
+        request.write_text(json.dumps({'tag': self.new.name, 'created': int(time.time())}))
         with patch.object(self.adapter, 'create_web', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.activate()
         self.assertTrue(self.adapter.journal.exists())
         self.assertEqual((self.root / 'current').resolve(), self.new)
-        self.adapter.recover()
+        self.assertTrue(self.adapter.recover())
+        self.assertFalse(request.exists())
+        self.assertFalse(self.adapter.recover())
         self.assert_rollback()
+
+    def test_recovery_preserves_unrelated_request(self):
+        request = self.data / 'homesim/native-request.json'
+        request.parent.mkdir()
+        request.write_text(json.dumps({'tag': 'v1.229.0', 'created': int(time.time())}))
+        with patch.object(self.adapter, 'create_web', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.activate()
+        self.assertTrue(self.adapter.recover())
+        self.assertEqual(native.read_request(request)['tag'], 'v1.229.0')
+        self.assert_rollback()
+
+    def test_recovery_does_not_follow_request_symlink(self):
+        request = self.data / 'homesim/native-request.json'
+        request.parent.mkdir()
+        other = self.root / 'unrelated.json'
+        other.write_text(json.dumps({'tag': self.new.name, 'created': int(time.time())}))
+        request.symlink_to(other)
+        with patch.object(self.adapter, 'create_web', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.activate()
+        self.assertTrue(self.adapter.recover())
+        self.assertTrue(request.is_symlink())
+        self.assertTrue(other.is_file())
+        self.assert_rollback()
+
+    def test_backup_closes_both_connections_even_on_failure(self):
+        connect = sqlite3.connect
+
+        class BrokenBackup(sqlite3.Connection):
+            def backup(self, target):
+                raise sqlite3.OperationalError('simulated write failure')
+
+        for factory in (sqlite3.Connection, BrokenBackup):
+            with self.subTest(factory=factory):
+                connections = []
+
+                def record(*args, **kwargs):
+                    db = connect(*args, factory=factory, **kwargs)
+                    connections.append(db)
+                    return db
+
+                with patch.object(sqlite3, 'connect', side_effect=record):
+                    if factory is BrokenBackup:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            native.backup_and_guard(self.new.name)
+                    else:
+                        native.backup_and_guard(self.new.name)
+                self.assertEqual(len(connections), 2)
+                for db in connections:
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        db.execute('SELECT 1')
+
+    def test_channel_without_connected_call_blocks_switch(self):
+        with patch.object(self.adapter, 'run', return_value=b'1 active channels\n0 active calls\n'):
+            with self.assertRaises(ValueError):
+                self.adapter.idle_sip()
+
+    def test_call_arrives_during_configuration_backup(self):
+        idle_sip = self.adapter.idle_sip
+        def check():
+            idle_sip()
+            if (self.root / 'rollback').exists():
+                with closing(sqlite3.connect(self.data / 'modemdeck.db')) as db, db:
+                    db.execute('INSERT INTO call_history VALUES (NULL)')
+        with patch.object(self.adapter, 'idle_sip', side_effect=check):
+            with self.assertRaises(ValueError):
+                self.activate()
+        self.assertEqual((self.root / 'current').resolve(), self.old)
+        self.assertFalse(self.adapter.journal.exists())
+        self.assertFalse(any(command[:2] == ('systemctl', 'stop') for command in self.adapter.operations))
 
     def test_sip_busy_stops_before_backup_or_switch(self):
         self.adapter.busy = True

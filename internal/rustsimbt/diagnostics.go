@@ -18,7 +18,9 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
-	OnlineSeconds  *uint64 `json:"online_seconds,omitempty"`
+	VoiceAt        *time.Time `json:"voice_at,omitempty"`
+	VoiceRoaming   bool       `json:"voice_roaming,omitempty"`
+	OnlineSeconds  *uint64    `json:"online_seconds,omitempty"`
 	onlineFrom     time.Time
 	SIMState       string        `json:"sim_state,omitempty"`
 	History        []HealthPoint `json:"history"`
@@ -144,8 +146,13 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 		default:
 			d.Alerts = append(d.Alerts, "network")
 		}
+	} else if v := p.line.NodeVoice; v != nil && !v.CheckedAt.After(time.Now()) && time.Since(v.CheckedAt) <= 24*time.Hour {
+		d.Voice = v.Result
+		d.VoiceAt = &v.CheckedAt
+		d.VoiceRoaming = v.Roaming
 	} else if v := p.profile.VoiceCheck.forLine(p.epoch, time.Now()); v != nil {
 		d.Voice = v.Result
+		d.VoiceAt = &v.CheckedAt
 	}
 	if !p.profile.settings().Calls {
 		d.PCM = 0

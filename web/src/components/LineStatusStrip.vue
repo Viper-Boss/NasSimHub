@@ -26,7 +26,11 @@ import { getDHTSettings, type DHTStatus } from '../api/client'
 import { unlockDHT } from '../state/dhtUnlock'
 const LineSelector = defineAsyncComponent(() => import('./LineSelector.vue'))
 
-const { t } = useI18n()
+import { imsText, vitalsWords } from '../i18n/fleetVitals'
+import type { DeviceHardwareConfiguration } from '../api/types'
+const { t, locale } = useI18n()
+const imsCheck = ref<DeviceHardwareConfiguration['node_voice']>()
+const imsHint = computed(() => imsCheck.value && imsText(imsCheck.value.result,locale.value)+' · '+new Date(imsCheck.value.checked_at).toLocaleString(locale.value))
 const root = ref<HTMLElement | null>(null)
 const open = ref(false)
 // The line this strip shows is THE selected line (state/lineSelection.ts), the
@@ -198,6 +202,7 @@ watch(() => Boolean(offlineLine.value), () => { void refreshDataState() })
 
 async function refreshDataState(): Promise<void> {
   const request = ++deviceRequest
+  imsCheck.value = undefined
   const value = line.value
   dataOn.value = null
   wifiCapability.value = null
@@ -212,6 +217,11 @@ async function refreshDataState(): Promise<void> {
   try {
     const config = await gateway.getDeviceConfiguration(value.id)
     if (request !== deviceRequest || line.value?.id !== value.id) return
+    if (config.hardware?.line_id === value.id) {
+      const check = config.hardware.node_voice
+      const age = Date.now() - Date.parse(check?.checked_at ?? '')
+      if (age >= -5000 && age <= 86400000) imsCheck.value = check
+    }
     dataOn.value = (config.hardware?.data_connections || []).some(connection => connection.connected)
     wifiCapability.value = config.hardware?.capabilities.vowifi.implemented ?? null
     vowifiWritable.value = config.hardware?.capabilities.vowifi.writable ?? null
@@ -471,8 +481,12 @@ onBeforeUnmount(() => {
             </template>
           </span>
           <span v-if="networkLabel" class="line-status__tag">{{ networkLabel }}</span>
+          <span v-if="imsCheck && registered && !callState.sessions.some(c=>c.line_id===line?.id && c.phase==='active')"
+            class="line-status__tag" :class="{ 'is-unknown': !['volte','vowifi'].includes(imsCheck.result) }" :title="imsHint">
+            {{ ['volte','vowifi'].includes(imsCheck.result) ? imsText(imsCheck.result,locale) : 'IMS · '+(imsCheck.result==='no_imsa' ? vitalsWords(locale).shortMissing : imsText(imsCheck.result,locale)) }}
+          </span>
           <span
-            v-if="volteState !== 'hidden'"
+            v-else-if="volteState !== 'hidden'"
             class="line-status__tag"
             :class="{ 'is-unknown': volteState === 'unknown' }"
             :title="volte.hint"
