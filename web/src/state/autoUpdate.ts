@@ -4,7 +4,7 @@ import { fixtureMode, writeJSON } from '../api/client'
 
 const hubBase = '/api/v1/settings/hub'
 
-export type UpdateSettings = { auto: boolean; p2p: boolean; channel: 'stable' | 'beta' }
+export type UpdateSettings = { install_hub?: boolean; auto: boolean; p2p: boolean; channel: 'stable' | 'beta' }
 export type UpdateItem = {
   kind: string
   phase: 'available' | 'downloading' | 'verifying' | 'ready' | 'error' | 'idle'
@@ -30,6 +30,11 @@ export type UpdateStatus = {
   current: string
   native: boolean
   cached_worker: boolean
+  automatic?: {
+    supported: boolean
+    phase: 'watching' | 'submitted' | 'workerMissing' | 'held' | 'source' | 'waitingIdle' | 'backup'
+    previous: string[]
+  }
 }
 
 const state = reactive({ status: null as UpdateStatus | null, installing: false, result: null as null | "installed" | "rolledBack" | "uncertain" })

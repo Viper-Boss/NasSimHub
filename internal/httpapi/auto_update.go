@@ -112,6 +112,9 @@ func (api *API) startAutoUpdate(ctx context.Context) {
 		api.rollout.Store(worker)
 		go worker.run(ctx)
 	}
+	if api.hub.dir != "" && os.Getenv("NASSIMHUB_NATIVE_LAYOUT") == "fnos" {
+		go api.runNativeAuto(ctx, manager)
+	}
 }
 
 func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +136,12 @@ func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
 	case "check", "download":
 		manager.Check(in.Action == "download")
 	case "settings":
-		if in.Settings == nil || manager.SetSettings(*in.Settings) != nil {
+		if !api.updateBusy.TryLock() {
+			writeError(w, 409, "busy", "另一个升级任务正在进行", "")
+			return
+		}
+		defer api.updateBusy.Unlock()
+		if in.Settings == nil || in.Settings.InstallHub && !api.canAutoInstall() || manager.SetSettings(*in.Settings) != nil {
 			writeError(w, 400, "invalid_argument", "更新设置未保存", "")
 			return
 		}
@@ -143,10 +151,11 @@ func (api *API) autoUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, struct {
 		autoupdate.Status
-		Current string `json:"current"`
-		Native  bool   `json:"native"`
-		Cached  bool   `json:"cached_worker"`
-	}{manager.Status(), api.nativeCurrent(), nativeSupported(), api.nativeWorkerUsesCache()})
+		Current   string     `json:"current"`
+		Native    bool       `json:"native"`
+		Cached    bool       `json:"cached_worker"`
+		Automatic nativeView `json:"automatic"`
+	}{manager.Status(), api.nativeCurrent(), nativeSupported(), api.nativeWorkerUsesCache(), api.nativeAutoView()})
 }
 
 type cachedUpdate struct {

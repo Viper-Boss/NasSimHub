@@ -97,15 +97,16 @@ type fleetRollout struct {
 		StableFile(context.Context, autoupdate.StableSet, string) ([]byte, uint64, string, error)
 		Learn(string, string)
 	}
-	busy     *sync.Mutex
-	history  *upgradeLog
-	send     func(context.Context, string, []byte, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
-	receipt  func(context.Context, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
-	lastSeen time.Time
+	busy          *sync.Mutex
+	history       *upgradeLog
+	send          func(context.Context, string, []byte, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
+	receipt       func(context.Context, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
+	nativePending func() bool
+	lastSeen      time.Time
 }
 
 func newFleetRollout(api *API, m *autoupdate.Manager, path string) *fleetRollout {
-	f := &fleetRollout{path: path, wake: make(chan struct{}, 1), list: api.rustTransport.List, source: m, busy: &api.updateBusy, history: &api.hub.upgrades,
+	f := &fleetRollout{nativePending: api.nativePending, path: path, wake: make(chan struct{}, 1), list: api.rustTransport.List, source: m, busy: &api.updateBusy, history: &api.hub.upgrades,
 		receipt: api.rustTransport.UpdateReceipt, send: func(ctx context.Context, id string, pkg []byte, manifest string, t rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error) {
 			return api.submitStick(ctx, "background", "fleet-rollout-v1", id, "", "", pkg, manifest, t)
 		}}
@@ -157,7 +158,7 @@ func (f *fleetRollout) persistLocked(s rolloutState) bool {
 }
 func (api *API) blockManualRollout(w http.ResponseWriter) bool {
 	f := api.rollout.Load()
-	if f != nil && f.snapshot().active() {
+	if api.nativePending() || f != nil && f.snapshot().active() {
 		writeError(w, 409, "rsh_busy", "后台正在分批升级，请等待本轮结束", "")
 		return true
 	}
@@ -383,7 +384,7 @@ func (f *fleetRollout) tick(parent context.Context, now time.Time) {
 		return
 	}
 	defer f.busy.Unlock()
-	if f.snapshot().Revision != s.Revision {
+	if f.snapshot().Revision != s.Revision || f.nativePending != nil && f.nativePending() {
 		return
 	}
 	if !f.ready(&s, time.Now()) {

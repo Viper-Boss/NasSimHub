@@ -34,12 +34,15 @@ const (
 )
 
 type Settings struct {
-	Auto    bool   `json:"auto"`
-	P2P     bool   `json:"p2p"`
-	Channel string `json:"channel"`
+	InstallHub bool   `json:"install_hub"`
+	Auto       bool   `json:"auto"`
+	P2P        bool   `json:"p2p"`
+	Channel    string `json:"channel"`
 }
 
-func (s Settings) valid() bool { return s.Channel == "stable" || s.Channel == "beta" }
+func (s Settings) valid() bool {
+	return (s.Channel == "stable" || s.Channel == "beta") && (!s.InstallHub || s.Auto && s.Channel == "stable")
+}
 
 // Stick is a paired device. Version zero means that it has not reported yet.
 type Stick struct {

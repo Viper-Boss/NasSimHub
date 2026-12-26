@@ -52,6 +52,19 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
       <button type="button" class="hub-btn" :disabled="fixtureMode || saving || status?.checking || autoUpdateState.installing" @click="guard(checkAll, 'unreachable')">{{ word('check') }}</button>
     </div>
     <p v-if="status?.checking || status?.failed || !status?.items.length" role="status" :class="{'hub-warn':status?.failed}">{{ summary }}</p>
+    <section v-if="status?.automatic && (status.automatic.supported || status.settings.install_hub)" class="hub-rule gateway-auto">
+      <label class="switch">
+        <input class="ui-switch" type="checkbox" :aria-label="word('gatewayAuto')" :checked="status.settings.install_hub"
+          :disabled="fixtureMode || saving || status.automatic.phase === 'submitted'"
+          @change="change(checked($event) ? { install_hub: true, auto: true, channel: 'stable' } : { install_hub: false })" />
+        <span><strong>{{ word('gatewayAuto') }}</strong>
+          <small>{{ word('gatewayHint') }}</small>
+          <small v-if="!status.settings.install_hub">{{ word('stableOnly') }}</small>
+        </span>
+      </label>
+      <small v-if="status.settings.install_hub" role="status" :class="{ 'hub-warn': ['held','backup','workerMissing'].includes(status.automatic.phase) }">{{ word(status.automatic.phase) }}</small>
+      <small v-if="status.automatic.previous.length">{{ word('previousVersions') }} · {{ status.automatic.previous.join(' / ') }}</small>
+    </section>
     <FleetVersions ref="fleet" />
     <ul v-if="status?.items.length">
       <li v-for="item in status.items" :key="item.kind">
@@ -70,15 +83,17 @@ const checked = (event: Event) => (event.target as HTMLInputElement).checked
     <p v-if="error" role="alert" class="hub-warn">{{ error }}</p>
     <template v-if="status">
       <p v-if="status.native && !status.cached_worker" class="hub-tip">{{ word('worker') }}</p>
-      <label class="switch"><input class="ui-switch" type="checkbox" :checked="status.settings.auto" :disabled="saving" @change="change({ auto: checked($event) })"><span>{{ word('auto') }}<small>{{ word('autoHint') }}</small></span></label>
+      <label class="switch"><input class="ui-switch" type="checkbox" :checked="status.settings.auto" :disabled="saving || status.settings.install_hub" @change="change({ auto: checked($event) })"><span>{{ word('auto') }}<small>{{ word('autoHint') }}</small></span></label>
       <label class="switch"><input class="ui-switch" type="checkbox" :checked="status.settings.p2p" :disabled="saving" @change="change({ p2p: checked($event) })"><span>{{ word('p2p') }}<small>{{ word('p2pHint') }}</small></span></label>
-      <label class="switch"><input class="ui-switch" type="checkbox" :checked="status.settings.channel === 'beta'" :disabled="saving" @change="change({ channel: checked($event) ? 'beta' : 'stable' })"><span>{{ word('beta') }}</span></label>
+      <label class="switch"><input class="ui-switch" type="checkbox" :checked="status.settings.channel === 'beta'" :disabled="saving || status.settings.install_hub" @change="change({ channel: checked($event) ? 'beta' : 'stable' })"><span>{{ word('beta') }}</span></label>
       <small v-if="status.settings.p2p">{{ word('peers') }} {{ status.peers }} · {{ word('uploaded') }} {{ size(status.uploaded) }}</small>
     </template>
   </section>
 </template>
 
 <style scoped>
+.gateway-auto {display:grid;gap:8px;overflow-wrap:anywhere}
+.gateway-auto > small {padding-inline-start:54px}
 .auto-update ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .auto-update progress { width:100%; accent-color:var(--accent);height:7px;margin:5px 0 }
 .auto-update li { display: flex;flex-wrap:wrap; align-items: center; gap: 13px; }
