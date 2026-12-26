@@ -284,6 +284,14 @@ func (s rolloutState) target(ds []rustsimbt.DeviceView, i int, now time.Time) (r
 		return d, t, "call"
 	case !d.Registered:
 		return d, t, "registration"
+	case slices.ContainsFunc(d.Diagnostics.Alerts, func(alert string) bool {
+		switch alert {
+		case "boot_fault", "disk_risk", "stale_link", "recovery_paused", "hot", "space", "data", "storage_error":
+			return true
+		}
+		return false
+	}):
+		return d, t, "system_health"
 	}
 	return d, t, ""
 }
@@ -330,7 +338,7 @@ func (f *fleetRollout) tick(parent context.Context, now time.Time) {
 				f.save(s)
 				return
 			}
-			if why == "" || why == "call" || why == "registration" {
+			if why == "" || why == "call" || why == "registration" || why == "system_health" {
 				p := s.Pins[id]
 				p.From = t.Installed
 				s.Pins[id] = p

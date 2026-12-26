@@ -10,7 +10,9 @@ export type Point = {
   free: number | null
   uptime: number
 }
+import type { Stability } from './nodeStability'
 export type Vitals = {
+  stability?: Stability
   active: boolean
   registered: boolean
   online: number | null
@@ -33,7 +35,7 @@ type Peer = {
   registered?: boolean
   last_seen?: string
   resources?: { temperature_c?: number | null }
-  diagnostics?: {
+  diagnostics?: Stability & {
     voice?: string; voice_at?: string; voice_roaming?: boolean; alerts?: string[]; history?: Point[] | null
     online_seconds?: number; signal?: number | null; rsrp?: number | null
   }
@@ -63,6 +65,7 @@ function snapshot(peer: Peer, history: boolean): Vitals {
   const ims = registered && d?.voice
   return {
     active, registered, seen: peer.last_seen,
+    ...(d?.availability && history ? { stability: { availability: d.availability, system_health: active ? d.system_health : undefined } } : {}),
     online: active ? measurement(d?.online_seconds, 0, Number.MAX_SAFE_INTEGER) : null,
     temperature: active ? measurement(peer.resources?.temperature_c, -80, 150) : null,
     signal: registered ? measurement(d?.signal, 0, 100) : null,

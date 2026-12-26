@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NodeStability from './NodeStability.vue'
 import { stickVersion, packageLabel } from '../firmwareVersion'
 import { automaticCatalogEnabled, setAutomaticCatalog, reserveCatalogCheck, probeMicrophone, type MicResult } from '../state/fleetCheck'
 import {fleetWord} from '../i18n/fleetHealth'
@@ -25,7 +26,7 @@ type Paths = { usb?: Route; wifi?: Route; bluetooth?: string }
 type Policy = { calls:boolean; sync_sms:boolean; send_sms:boolean; forward_sms:boolean }
 type Metric = 'cpu'|'signal'|'temperature'|'memory'|'free'|'uptime'
 type Point = Record<Metric,number|null> & {at:string}
-type Diagnostics={alerts:string[];signal:number|null;voice:string;switches:number;restarts:number;pcm:number;pending:number;history:Point[]|null}
+type Diagnostics=import('../state/nodeStability').Stability & {alerts:string[];signal:number|null;voice:string;switches:number;restarts:number;pcm:number;pending:number;history:Point[]|null}
 type Health = { app_storage_total_bytes?:number;app_storage_free_bytes?:number;data_storage_free_bytes?:number;access_technologies?:string[]; firmware_epoch:number; build_epoch:number; temperature_c:number|null; cpu_percent:number|null; memory_total_bytes:number; memory_available_bytes:number|null; uptime_seconds:number }
 type Backup={revision:number;policy:Policy}
 type Device = { update_authorized?:boolean; route_revisions?:number[];diagnostics?:Diagnostics;backups?:Backup[]; policy:Policy; resources:Health; operator:string; registered:boolean; in_call:boolean; last_seen:string; id: string; paths: Paths; transport: string; online: boolean; line_epoch: number }
@@ -671,6 +672,7 @@ onUnmounted(() => {
         <div class="rsh-row"><h3><Activity :size="17"/>{{ deviceLabel(device) }}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
         <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ stickVersion(installedVersion(device)) }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
         <p v-if="alerts(device).length" role="status" class="fleet-warn">{{issueText(device)}}</p>
+        <NodeStability v-if="device.diagnostics?.availability" :diagnostics="device.diagnostics" />
         <div v-if="device.online && device.resources" class="stats">
           <span>{{ words.temperature }} <b>{{ device.resources.temperature_c == null ? '—' : +device.resources.temperature_c.toFixed(1)+' °C' }}</b></span>
           <span>CPU <b>{{ device.resources.cpu_percent == null ? '—' : Math.round(device.resources.cpu_percent)+'%' }}</b></span>

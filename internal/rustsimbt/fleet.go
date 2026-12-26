@@ -415,12 +415,14 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	}
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
+		p.diagnostics.Availability.failed(classifyFailure(err), time.Now())
 		p.online = false
 		return errors.Join(ErrInvalid, err)
 	}
 	if !p.online || p.epoch != status.LineEpoch || time.Since(p.deviceTime) > time.Minute {
 		d, err := p.client.Device(ctx)
 		if err != nil {
+			p.diagnostics.Availability.failed(classifyFailure(err), time.Now())
 			p.online = false
 			return err
 		}
@@ -463,6 +465,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	if status.CallsSupported {
 		active, _, callErr := p.client.Calls(ctx)
 		if callErr != nil {
+			p.diagnostics.Availability.failed(classifyFailure(callErr), time.Now())
 			p.online = false
 			return callErr
 		}
@@ -470,6 +473,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		if active == nil || active.ID != owned {
 			p.client.ForgetCall(owned)
 		} else if err = p.client.Keep(ctx, owned); err != nil {
+			p.diagnostics.Availability.failed(classifyFailure(err), time.Now())
 			p.online = false
 			return err
 		}
@@ -523,10 +527,16 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	// Verify SIM epoch again before exposing the combined snapshot.
 	latest, e := p.client.Status(ctx)
 	if e != nil || latest.LineEpoch != p.epoch {
+		reason := "line_changed"
+		if e != nil {
+			reason = classifyFailure(e)
+		}
+		p.diagnostics.Availability.failed(reason, time.Now())
 		p.online = false
 		return errors.Join(ErrUnknown, e)
 	}
 	if ready != (latest.CellularState == "registered") {
+		p.diagnostics.Availability.failed("registration_changed", time.Now())
 		p.online = false
 		return ErrUnknown
 	}
@@ -537,6 +547,11 @@ func (p *managedPeer) poll(ctx context.Context) error {
 			line.OwnNumbers = []string{number}
 		}
 	}
+	p.diagnostics.SystemHealth = nil
+	if latest.SystemHealth.valid() {
+		p.diagnostics.SystemHealth = latest.SystemHealth
+	}
+	p.diagnostics.Availability.restored(p.routes.Current(), p.resources.Uptime > 0 && status.Resources.Uptime > 0 && status.Resources.Uptime < p.resources.Uptime, time.Now())
 	status.Resources.measure(p.resources)
 	p.resources = status.Resources
 	if ready {

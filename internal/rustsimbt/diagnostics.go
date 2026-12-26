@@ -18,9 +18,11 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
-	VoiceAt        *time.Time `json:"voice_at,omitempty"`
-	VoiceRoaming   bool       `json:"voice_roaming,omitempty"`
-	OnlineSeconds  *uint64    `json:"online_seconds,omitempty"`
+	Availability   Availability  `json:"availability"`
+	SystemHealth   *SystemHealth `json:"system_health,omitempty"`
+	VoiceAt        *time.Time    `json:"voice_at,omitempty"`
+	VoiceRoaming   bool          `json:"voice_roaming,omitempty"`
+	OnlineSeconds  *uint64       `json:"online_seconds,omitempty"`
 	onlineFrom     time.Time
 	SIMState       string        `json:"sim_state,omitempty"`
 	History        []HealthPoint `json:"history"`
@@ -123,6 +125,19 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 	d.History = append([]HealthPoint(nil), d.History...)
 	d.Alerts = append([]string{}, d.Alerts...)
 	d.Voice = "unknown"
+	now := time.Now()
+	d.Availability = d.Availability.snapshot(p, now)
+	if d.Availability.State != "online" || !d.SystemHealth.valid() || p.last.IsZero() || now.Before(p.last) || now.Sub(p.last) > time.Duration(150-d.SystemHealth.Age)*time.Second {
+		d.SystemHealth = nil
+	} else {
+		copyHealth := *d.SystemHealth
+		copyHealth.Age += uint64(now.Sub(p.last) / time.Second)
+		d.SystemHealth = &copyHealth
+		d.Alerts = append(d.Alerts, d.SystemHealth.alerts()...)
+	}
+	if d.Availability.State == "stale" {
+		d.Alerts = append(d.Alerts, "stale_link")
+	}
 	if !p.online {
 		d.OnlineSeconds = nil
 		d.Alerts = []string{"offline"}
@@ -183,7 +198,13 @@ func (f *Fleet) AlertCounts() map[string]int {
 		p.mu.Lock()
 		d := p.diagnostics
 		d.History = nil
-		alerts := d.view(p).Alerts
+		view := d.view(p)
+		alerts := view.Alerts
+		// Status stays immediately unavailable for call control. Suppress
+		// notification noise during short retries and planned maintenance.
+		if !p.online && (view.Availability.State == "retrying" || view.Availability.State == "updating") {
+			alerts = nil
+		}
 		p.mu.Unlock()
 		for _, code := range alerts {
 			counts[code]++

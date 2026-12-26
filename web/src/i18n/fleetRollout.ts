@@ -10,6 +10,7 @@ export const rolloutLabels = {
   deviceBindingVersionOrRelease: ["设备绑定、版本或发布包变化，请重新核对。", "Device binding, version or release changed. Review the selection."],
   noNewerStableRelease: ["未发现更新的稳定版", "No newer stable release"],
   renewUpdatePermission: ["需要重新授权升级", "Renew update permission"],
+  systemHealthRisk: ["系统健康检查未通过，请查看设备诊断", "Check device health before updating"],
   offlineOrStaleDevice: ["设备离线或状态过期", "Offline or stale device"],
   callInProgress: ["通话进行中", "Call in progress"],
   awaitingRegistration: ["等待网络注册", "Awaiting registration"],

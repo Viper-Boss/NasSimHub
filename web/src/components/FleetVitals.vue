@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NodeStability from './NodeStability.vue'
 import { thermalWords } from '../i18n/thermalWords'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -122,6 +123,7 @@ watch(account,(id,_,cleanup) => {
         <RefreshCw :size="14" />{{ probing===node.id ? words.checking : words.probe }}
       </button>
     </div>
+    <NodeStability v-if="node.stability" :key="node.id" :diagnostics="node.stability" expanded />
     <p v-if="probeFailed===node.id" role="alert" class="hub-tip hub-warn">{{ words.retryProbe }}</p>
     <p v-if="node.ims==='no_imsa'" class="hub-tip">{{ words.interfaceHint }}</p>
     <p v-if="node.alert" class="hub-tip hub-warn">{{ words.danger }} · {{ node.alert }}</p>

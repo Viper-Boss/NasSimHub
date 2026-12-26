@@ -204,3 +204,29 @@ func TestRolloutSelectionAndPersistence(t *testing.T) {
 		t.Fatal("restart resubmitted")
 	}
 }
+
+func TestRolloutHoldsOnHealthEvidence(t *testing.T) {
+	for _, reason := range []string{"boot_fault", "disk_risk", "recovery_paused", "stale_link"} {
+		t.Run(reason, func(t *testing.T) {
+			f := scenario(t)
+			f.devices[0].Diagnostics.Alerts = []string{reason}
+			start := time.Now()
+			f.sample(t, start)
+			if len(f.started) != 0 || f.snapshot().Reason != "system_health" {
+				t.Fatal("unsafe pilot", f.snapshot())
+			}
+			f.devices[0].Diagnostics.Alerts = []string{"slow_stop"}
+			pending := f.snapshot()
+			if pending.Next <= start.Unix() {
+				t.Fatal("missing retry time")
+			}
+			// Make the retry due without dating the device sample in the future.
+			pending.Next = 0
+			f.save(pending)
+			f.sample(t, time.Now())
+			if !slices.Equal(f.started, []string{"A"}) {
+				t.Fatal("did not resume", f.snapshot())
+			}
+		})
+	}
+}
