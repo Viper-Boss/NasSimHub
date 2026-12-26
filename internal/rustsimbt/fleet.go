@@ -443,6 +443,16 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	policy := p.profile.settings()
 	status.CallsSupported = status.CallsSupported && policy.Calls
 	ready := status.CellularState == "registered"
+	// During boot or roaming the signed control plane may already be up
+	// while the modem has no call catalogue yet. A failed catalogue is
+	// not evidence that an existing call ended. Keep observing known calls
+	// and leases; otherwise publish only the fenced management snapshot.
+	warming := (status.CellularState == "searching" || status.CellularState == "unregistered") &&
+		len(p.call) == 0 && p.client.OwnedCall() == ""
+	if warming {
+		status.CallsSupported = false
+		status.SMSSupported = false
+	}
 	media := status.CallsSupported && (status.PCMRate == 8000 || status.PCMRate == 16000)
 	// The Rust controller exports an opaque line epoch rather than ICCID.
 	// Keep identity namespaced to this device and epoch, never a fake phone number.
@@ -456,6 +466,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	if !ready {
 		line.State = "searching"
 		line.StateCode = 7
+		line.SIMPresent = status.SIMState == "observing" || status.SIMState == "locked"
 	}
 	if media {
 		line.AudioPort = "rustsimhub:pcm"

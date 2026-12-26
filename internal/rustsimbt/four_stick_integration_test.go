@@ -61,6 +61,7 @@ type simStick struct {
 	observedPCM  map[string][]byte // call_id -> raw s16le pcm bytes
 	missedReads  map[string]bool
 	dropPCMOnce  bool
+	probeCounts  map[string]int
 	dialCalls    int
 	answerCalls  int
 }
@@ -190,6 +191,9 @@ func (s *simStick) serveControl(conn net.Conn) {
 	}
 
 	s.mu.Lock()
+	if s.probeCounts != nil {
+		s.probeCounts[path]++
+	}
 	if s.timeoutNext[path] {
 		delete(s.timeoutNext, path)
 		s.mu.Unlock()
@@ -217,6 +221,7 @@ func (s *simStick) serveControl(conn net.Conn) {
 			state = "searching"
 		}
 		resp := map[string]any{
+			"sim_state":       map[bool]string{true: "ready", false: "observing"}[s.registered],
 			"cellular_state":  state,
 			"operator":        s.operator,
 			"line_epoch":      s.epoch,
@@ -495,6 +500,85 @@ func buildFourStickFleet(t *testing.T) (*Fleet, []*simStick, *sql.DB) {
 		}
 	}
 	return fleet, sticks, db
+}
+
+func TestRecoverManagementBeforeRoamingRegistration(t *testing.T) {
+	fleet, sticks, db := buildFourStickFleet(t)
+	defer db.Close()
+	s := sticks[0]
+	p := fleet.peers[s.agentID]
+	ctx := context.Background()
+	s.mu.Lock()
+	s.online = false
+	s.mu.Unlock()
+	if p.poll(ctx) == nil || p.online {
+		t.Fatal("offline device reported online")
+	}
+	s.mu.Lock()
+	s.online, s.registered = true, false
+	s.probeCounts = map[string]int{}
+	s.mu.Unlock()
+	if err := p.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !p.online || p.line.State != "searching" || !p.line.SIMPresent || p.readSync ||
+		p.line.Capabilities.VoiceInterface || p.line.Capabilities.MessagingInterface ||
+		p.line.Capabilities.Dial || p.line.Capabilities.SendMessage || p.diagnostics.Availability.LastRecovery == nil {
+		t.Fatal("expected management only until registration")
+	}
+	s.mu.Lock()
+	if len(s.probeCounts) != 2 || s.probeCounts["/api/status"] != 2 || s.probeCounts["/v1/health"] != 1 {
+		t.Errorf("unexpected probes: %v", s.probeCounts)
+	}
+	s.probeCounts = nil
+	s.registered = true
+	s.mu.Unlock()
+	if err := p.poll(ctx); err != nil || !p.readSync || !p.line.Capabilities.Dial || !p.line.Capabilities.SendMessage {
+		t.Fatalf("service did not resume: %v", err)
+	}
+}
+
+func TestManagementRecoveryRequiresIdentityAndNonzeroEpoch(t *testing.T) {
+	fleet, sticks, db := buildFourStickFleet(t)
+	defer db.Close()
+	s := sticks[0]
+	p := fleet.peers[s.agentID]
+	p.online = false
+	s.mu.Lock()
+	s.registered = false
+	s.agentID = "another-agent"
+	s.mu.Unlock()
+	if err := p.poll(context.Background()); !errors.Is(err, ErrDenied) || p.online {
+		t.Fatalf("accepted another device during search: %v", err)
+	}
+	s.mu.Lock()
+	s.agentID = p.profile.Credential.Agent
+	s.epoch = 0
+	s.mu.Unlock()
+	if err := p.poll(context.Background()); !errors.Is(err, ErrInvalid) || p.online {
+		t.Fatalf("published an unbound line: %v", err)
+	}
+}
+
+func TestSearchingDoesNotDropKnownCallWhenCatalogueFails(t *testing.T) {
+	fleet, sticks, db := buildFourStickFleet(t)
+	defer db.Close()
+	s := sticks[0]
+	p := fleet.peers[s.agentID]
+	ctx := context.Background()
+	s.mu.Lock()
+	s.active = &simStickCall{ID: "live", State: "incoming", Direction: "incoming"}
+	s.mu.Unlock()
+	if err := p.poll(ctx); err != nil || len(p.call) != 1 {
+		t.Fatal("missing fixture call", err)
+	}
+	s.mu.Lock()
+	s.registered = false
+	s.timeoutNext["/api/calls/status?observe=1&history=1"] = true
+	s.mu.Unlock()
+	if p.poll(ctx) == nil || p.online || len(p.call) != 1 || p.call[0].ID != "live" {
+		t.Fatal("unknown call catalogue must not be reported as idle")
+	}
 }
 
 func TestFourStickSimultaneousIncomingCallsAndSelectiveControl(t *testing.T) {
