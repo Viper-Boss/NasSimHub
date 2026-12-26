@@ -9,6 +9,7 @@ import { autoUpdateState } from '../state/autoUpdate'
 import { compareVersions, publishedStick } from '../state/fleetVersions'
 import { bootstrapResource, lineLabel } from '../state/workspace'
 import UpdateSpacePreview from './UpdateSpacePreview.vue'
+import FleetRollout from './FleetRollout.vue'
 import { packageSize, stickSpace, usableSpace } from './updateSpace'
 
 type Device = {
@@ -55,6 +56,7 @@ const versions = computed(() => {
     const result = compareVersions(local, release)
     return {
       id: d.id, name: line ? lineLabel(line) : address || '…' + d.id.slice(-8),
+      authorized: !!d.update_authorized, online: d.online, address,
       info: [line && address, word(state), board || word('checkBoard')].filter(Boolean).join(' · '),
       installed: stickVersion(local), published: stickVersion(release?.epoch),
       result,
@@ -140,6 +142,7 @@ watch(() => status.value?.checked, (_, previous) => { if (previous) void refresh
     </div>
     <p v-if="failed" class="hub-warn" role="alert">{{word('readFailed')}}</p>
     <p v-else-if="!loading && !devices.length">{{word('noList')}}</p>
+    <FleetRollout :devices="versions.filter(d => d.id !== 'hub')" @refresh="refresh" />
     <details v-for="log in logs" :key="log.kinds[0]" class="hub-tip">
       <summary class="ui-disclosure-summary"><FileText :size="15"/> {{word('notes')}} · {{log.title}}
         <small v-if="log.kinds[0]!=='hub'">{{log.kinds.join(' / ')}}</small>

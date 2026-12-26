@@ -7,7 +7,11 @@ import { checkRetention, packageSize, stickSpace, usableSpace } from '../src/com
 const { list, metrics, status } = vi.hoisted(() => ({
   list: vi.fn(), metrics: vi.fn(), status: {}
 }))
-vi.mock('../src/api/client', () => ({ fixtureMode: false, writeJSON: list, getSystemMetrics: metrics }))
+// The rollout panel reads its own policy without probing a device. Keep the
+// endpoint under test separate from that local settings request.
+vi.mock('../src/api/client', () => ({ fixtureMode: false, writeJSON: (...args: [string, string, { action: string }, ...unknown[]]) =>
+  args[2].action === 'rollout_status' ? Promise.resolve({revision:0, ids:[], stage:'off', index:0}) : list(...args),
+getSystemMetrics: metrics }))
 vi.mock('../src/state/autoUpdate', () => ({ autoUpdateState: { status } }))
 vi.mock('../src/state/workspace', () => ({ bootstrapResource: {data: null}, lineLabel: vi.fn() }))
 

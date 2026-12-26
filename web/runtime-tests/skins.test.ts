@@ -121,6 +121,30 @@ it('narrows the page to one SIM card and back', async () => {
   view.unmount()
 })
 
+it('clears the card filter when the owner switches to a different skin', async () => {
+  const view = await home('cards')
+  await view.findAll('.skin-sim__face')[1]!.trigger('click')
+  expect(view.text()).not.toContain('135790')
+  await view.setProps({ skin: 'signal' } as never)
+  expect(view.get('.skin-hero__digits').text()).toContain('135790')
+  await view.setProps({ skin: 'cards' } as never)
+  expect(view.findAll('.skin-item')).toHaveLength(2)
+  view.unmount()
+})
+
+it('expires the large code while the page stays open', async () => {
+  vi.useFakeTimers()
+  try {
+    const view = await home('signal')
+    expect(view.find('.skin-hero__digits').exists()).toBe(true)
+    vi.setSystemTime(Date.parse(now) + 86_400_100)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(view.find('.skin-hero__digits').exists()).toBe(false)
+    expect(view.text()).not.toContain('短信都看完了')
+    view.unmount()
+  } finally { vi.useRealTimers() }
+})
+
 it('honours blocks the owner hid', async () => {
   const saved = hubLayout.tiles.map(tile => ({ ...tile }))
   try {
