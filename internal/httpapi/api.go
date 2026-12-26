@@ -372,6 +372,7 @@ type API struct {
 	updateBusy                 sync.Mutex
 	updates                    atomic.Pointer[autoupdate.Manager]
 	rollout                    atomic.Pointer[fleetRollout]
+	nativePhase                atomic.Pointer[string]
 	rustSimHubUSB              *rustsimusb.Service
 	rustSIMLANLock             sync.Mutex
 	contactBackupMu            sync.Mutex
