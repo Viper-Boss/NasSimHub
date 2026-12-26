@@ -1,5 +1,5 @@
 type Health = { in_call: boolean; diagnostics?: { alerts: string[] } }
-const blocking = new Set(['hot', 'space', 'data', 'storage_error', 'offline'])
+const blocking = new Set(['hot', 'space', 'data', 'storage_error', 'offline', 'boot_fault', 'disk_risk', 'recovery_paused', 'stale_link'])
 
 export function upgradeHealthy(device: Health): boolean {
   const alerts = device.diagnostics?.alerts

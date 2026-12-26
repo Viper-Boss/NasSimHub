@@ -361,7 +361,7 @@ func TestSwitchesAreKeptAndManualModeOnlyReports(t *testing.T) {
 }
 
 // startDHT answers like one ordinary node, for lookups without the internet.
-func startDHT(t *testing.T, stored ...[]byte) string {
+func startDHT(t *testing.T, announced chan<- uint16, stored ...[]byte) string {
 	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -400,6 +400,12 @@ func startDHT(t *testing.T, stored ...[]byte) string {
 			case "announce_peer":
 				address := binary.BigEndian.AppendUint16([]byte{127, 0, 0, 1}, uint16(args["port"].(int64)))
 				peers[args["info_hash"].(string)] = append(peers[args["info_hash"].(string)], string(address))
+				if announced != nil {
+					select {
+					case announced <- uint16(args["port"].(int64)):
+					default:
+					}
+				}
 			}
 			_, _ = conn.WriteTo(btlite.Encode(map[string]any{"t": query["t"], "y": "r", "r": body}), from)
 		}
@@ -452,8 +458,19 @@ func TestUpdateWithoutGitHub(t *testing.T) {
 	data, assets := hubAssets("v2")
 	name := hubName("arm64")
 	good := feed(testKey(1), hubProduct, "stable", "v2", map[string][]byte{name: data}, map[string][]byte{name: assets[1].data})
-	f.dht = startDHT(t, good)
-	seed(t, f, name, data)
+	// Seed advertises in a goroutine. Wait until the local DHT actually
+	// has the peer before attempting the GitHub-free download.
+	announced := make(chan uint16, 1)
+	f.dht = startDHT(t, announced, good)
+	want := seed(t, f, name, data)
+	select {
+	case port := <-announced:
+		if port != want.Port() {
+			t.Fatal("unexpected seed")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("seed never reached local DHT")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	if err := f.manager.round(ctx, false); err != nil {
@@ -476,7 +493,7 @@ func TestForgedFeedIsIgnored(t *testing.T) {
 	value, _ := btlite.Decode(forged)
 	item := value.(map[string]any)
 	item["k"] = string(public(testKey(1)))
-	f.dht = startDHT(t, btlite.Encode(item))
+	f.dht = startDHT(t, nil, btlite.Encode(item))
 	if err := f.manager.round(t.Context(), false); err == nil {
 		t.Fatal("no source answered, yet the check passed")
 	}

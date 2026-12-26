@@ -44,6 +44,7 @@ const detail = computed(() => {
     current: t('noNewerStableRelease'),
     grant: t('renewUpdatePermission'),
     offline: t('offlineOrStaleDevice'),
+    system_health: t('systemHealthRisk'),
     call: t('callInProgress'), registration: t('awaitingRegistration'),
     operator: t('remainingInstallsStoppedSubmittedInstalls'),
     receipt: t('matchingReceiptUnavailable'),

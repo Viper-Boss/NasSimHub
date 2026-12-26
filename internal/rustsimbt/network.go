@@ -282,6 +282,7 @@ func (s *SelectedPaths) selectDial(ctx context.Context, channel byte, candidates
 	if time.Since(s.verifiedAt) < 5*time.Second {
 		sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].name == s.current && candidates[j].name != s.current })
 	}
+	reason := ""
 	for i, c := range candidates {
 		if ctx.Err() != nil {
 			break
@@ -301,6 +302,7 @@ func (s *SelectedPaths) selectDial(ctx context.Context, channel byte, candidates
 			_, err := newClient(c.dial, s.credential).Device(verify)
 			cancel()
 			if err != nil {
+				reason = mergeFailure(reason, err)
 				continue
 			}
 		}
@@ -324,9 +326,13 @@ func (s *SelectedPaths) selectDial(ctx context.Context, channel byte, candidates
 			}
 			return conn, nil
 		}
+		reason = mergeFailure(reason, err)
 	}
 	s.current = ""
-	return nil, fmt.Errorf("%w: %w", errNoRoute, errors.Join(ErrDenied, ctx.Err()))
+	if reason == "" {
+		reason = classifyFailure(ctx.Err())
+	}
+	return nil, &routeOutage{reason, fmt.Errorf("%w: %w", errNoRoute, errors.Join(ErrDenied, ctx.Err()))}
 }
 
 func hasUSBSubnet() bool {

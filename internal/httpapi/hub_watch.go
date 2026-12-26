@@ -209,6 +209,9 @@ func (api *API) hubWatch(ctx context.Context) {
 					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
 					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
 					{"storage_error", "SIM 节点存储写入异常"},
+					{"boot_fault", "SIM 节点启动异常"}, {"disk_risk", "SIM 节点存储健康异常"},
+					{"disk_warning", "SIM 节点存储预警"}, {"slow_stop", "SIM 节点上次关机缓慢或未完成"},
+					{"recovery_paused", "SIM 节点自动恢复已退避"}, {"stale_link", "SIM 节点状态已过期"},
 				} {
 					check("rustsimhub:"+item.code, item.label, counts[item.code] > 0)
 				}
