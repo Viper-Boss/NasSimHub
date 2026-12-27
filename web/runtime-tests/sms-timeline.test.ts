@@ -22,3 +22,14 @@ it('identifies shadowed rules without fanning out or exposing sample fields',()=
  expect(report.checks?.at(-1)?.repeated).toBe(true)
  expect(JSON.stringify(report)).not.toMatch(/private|secret/)
 })
+
+it('places stick retries before acceptance and does not present arbitrary targets',()=>{
+ const e={direction:'incoming',timeline:{gate:'no_channel',gate_at:1500,node_at:9100,node:{confirmed:1,first_queued:2,last_requeued:4,last_confirmed:9,rule:1,channel:'bark'}}}
+ const rows=smsTimeline(e,true,true)
+ expect(rows.map(x=>x.at)).toEqual([1500,2000,4000,9000,9100])
+ expect(rows[1].text).toContain('BARK')
+ expect(rows[1].text).toContain('命中规则 1')
+ expect(rows[2].text).toContain('重新入队')
+ e.timeline.node.channel='private-target'
+ expect(JSON.stringify(smsTimeline(e,true,false))).not.toContain('private-target')
+})

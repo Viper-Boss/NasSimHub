@@ -12,6 +12,7 @@ export type RadioBoot = {wifi?: number | null; modem?: number | null; last?: num
 export type Incident = {at: string; stage: string; reason?: string; uptime?: number; network: string; ims: string; signal?: number; temp?: number}
 export type Layers = {
   management:string; sim:string; network:string; sms:string; voice:string; ims:string
+  data_roaming_policy?:'home_only'|'allowed'
   bearer?:string; registration?:string; failure_at?:string; heartbeat?:string
   score:number|null; deductions?: {code:string; points:number}[]
   timeline?: {name:string; seconds:number}[]

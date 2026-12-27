@@ -666,7 +666,7 @@ onBeforeUnmount(() => {
                 <span class="list-item__content">
                   <strong>{{ displayName(recording) }}</strong>
                   <span class="recording-list-item__meta">
-                    <LineTag
+                    <LineTag multiline
                       :line="lineTagLine(lineForRecording(recording), recording.call.line_id)"
                       :fallback="recordingLineFallback(recording)"
                     />
@@ -948,13 +948,14 @@ onBeforeUnmount(() => {
 
 .recording-list-item__meta {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 6px;
 }
 
 .recording-list-item__meta small {
-  min-width: 0;
+  min-width: min(100%, 6rem);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

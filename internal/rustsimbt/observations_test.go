@@ -121,3 +121,22 @@ func TestIncidentsAreBoundedAndDebounced(t *testing.T) {
 		t.Fatal("incident storm")
 	}
 }
+
+func TestDataPolicyNeverDefaultsToOff(t *testing.T) {
+	now := time.Now()
+	p := &managedPeer{online: true, last: now}
+	p.line.State = "registered"
+	d := Diagnostics{Availability: Availability{State: "online"}}
+	for _, tc := range []struct{ reg, reported, want string }{
+		{"home", "home_only", "home_only"}, {"roaming", "allowed", "allowed"}, {"roaming", "", ""},
+		{"", "allowed", ""}, {"roaming", "arbitrary", ""},
+	} {
+		p.observed.observe(p, LineStatus{Registration: tc.reg, DataRoamingPolicy: tc.reported}, "", nil, now)
+		if l := p.layers(d, now); l.DataRoamingPolicy != tc.want {
+			t.Fatal(l)
+		}
+		if p.layers(d, now.Add(16*time.Second)).DataRoamingPolicy != "" {
+			t.Fatal("stale policy")
+		}
+	}
+}

@@ -1,7 +1,7 @@
 import { computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { messageLibrary,type LibraryCommand } from '../../api/smsLibrary'
-import { archiveFields,batches,countdown,dayBoundary,exportMessages,groupMessages,importMessages,
+import { archiveFields,batches,countdown,dayBoundary,expireCodes,exportMessages,groupMessages,importMessages,
  type LibraryRow,type LibraryView,type LibraryQuery,type ArchiveRecord,type ExportKind,type RuleSettings } from '../../utils/smsLibrary'
 import { libraryText,type LibraryKey } from '../../i18n/smsLibrary'
 import { requestConfirmation } from '../../state/confirmation'
@@ -34,12 +34,18 @@ export function useLibrary(line:string,initial:LibraryView,close:()=>void){
  const file=ref<HTMLInputElement>()
  const format=ref<ExportKind>('json')
  const now=ref(Date.now())
- let skew=0,timer:number,unmounted=false
+ let skew=0,timer:number,unmounted=false,serverAt=0,origin=0
+ const serverTime=()=>Math.max(now.value,Date.now()+skew,serverAt+performance.now()-origin)
+ function tick(){
+  if(query.view!=='vault'||!serverAt||unmounted)return
+  now.value=serverTime()
+  rows.value=expireCodes(rows.value,now.value,settings.value.auto_clean)
+ }
  const signal=new AbortController()
  const current=()=>!unmounted&&!signal.signal.aborted
  function dispose(){
   unmounted=true;signal.abort()
-  window.clearInterval(timer);rows.value=[];chosen.clear();hidden.clear()
+  window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('pageshow',tick);rows.value=[];chosen.clear();hidden.clear()
   settings.value=emptyRules()
  }
  watch(()=>[sessionState.userID,sessionState.status,sessionState.role,...sessionState.allowedLineIDs].join('\0'),()=>{dispose();close()},{flush:'sync'})
@@ -53,11 +59,10 @@ export function useLibrary(line:string,initial:LibraryView,close:()=>void){
  const dirty=computed(()=>{
   try{return JSON.stringify(snapshot())!==JSON.stringify(applied.value)}catch{return true}
  })
- const visible=computed(()=>query.view==='vault'&&settings.value.auto_clean?
-   rows.value.filter(row=>countdown(row.expires,now.value)):rows.value)
+ const visible=computed(()=>rows.value)
  const grouped=computed(()=>groupMessages(visible.value,query.view,similar.value))
  const active=computed(()=>!dirty.value&&!busy.value&&(!!rows.value.length||!!cursor.value))
- const validCode=(row:LibraryRow)=>!!row.details.code&&!!countdown(row.expires,Math.max(now.value,Date.now()+skew))
+ const validCode=(row:LibraryRow)=>!!row.details.code&&!!countdown(row.expires,serverTime())
  async function call(cmd:LibraryCommand){
   if(!current())throw new Error('closed')
   const page=await messageLibrary(cmd,signal.signal)
@@ -85,9 +90,15 @@ export function useLibrary(line:string,initial:LibraryView,close:()=>void){
    const page=await call({action:'search',query:{...applied.value,cursor:previous}})
    if(page.next&&previous&&BigInt(page.next)>=BigInt(previous))throw new Error('cursor')
    settings.value=page.rules
-   skew=Date.parse(page.now)-Date.now()
-   now.value=Date.now()+skew
+   const at=Date.parse(page.now)
+   if(!Number.isFinite(at))throw new Error('clock')
+   const floor=serverAt?serverTime():at
+   serverAt=Math.max(floor,at)
+   origin=performance.now()
+   skew=serverAt-Date.now()
+   now.value=serverAt
    rows.value=[...rows.value,...page.rows]
+   tick()
    cursor.value=page.next||''
    scanned.value+=page.scanned
    attempts++
@@ -210,7 +221,9 @@ export function useLibrary(line:string,initial:LibraryView,close:()=>void){
   if(current())await execute('restore',batches(data))
  },'badFile')
  onMounted(()=>{
-  timer=window.setInterval(()=>{if(query.view==='vault')now.value=Date.now()+skew},1000)
+  timer=window.setInterval(tick,1000)
+  document.addEventListener('visibilitychange',tick)
+  window.addEventListener('pageshow',tick)
   void search()
  })
  return {

@@ -8,6 +8,12 @@ export const labels:Record<string,[string,string]> = {
   intentional:['固件主动复位','Intentional reset'],watchdog:['看门狗','Watchdog'],fatal:['内部故障','Fatal fault'],weak:['弱信号','Weak signal'],hot:['高温','Overheating'],disk:['存储','Storage'],link:['近一小时连接中断','Link failures in 1h'],
 }
 export const translations = {
+  "Data roaming on device": "设备数据漫游策略",
+  "Allowed, charges may apply": "允许漫游，可能产生费用",
+  "Home network only": "仅限归属网",
+  "Not verified": "未核验",
+  "Roaming": "漫游中",
+  "Home network": "归属网",
   "Could not verify services. Check": "当前未能确认业务状态，请检查",
   "Waiting for registration to verify IMS.": "等待稳定驻网再核验 IMS。",
   "Observed call bearer": "当前通话实测承载",

@@ -1,5 +1,6 @@
 const zh = {
   lock:'保护录音',unlock:'解除保护',confirmUnlock:'解除后可删除此录音和对应的通话记录，继续吗？',
+  lockedCalls:'所选通话包含受保护录音。请先在录音页面解除保护，再删除通话记录。',
   locked:'本段已保护，删除前请管理员解除保护。',lockFailed:'保护状态未更新，请刷新后再试。',
   protectedHint:'收藏仅影响个人列表。保护后禁止删除本段及整通电话。',tasks:'可能需要处理',cues:'点击转写片段定位播放',
   speed: '播放速度', waveform: '查看波形', simple: '波形不可用，仍可拖动进度条',
@@ -14,6 +15,7 @@ const zh = {
 }
 const en: typeof zh = {
   lock:'Protect recording',unlock:'Remove protection',confirmUnlock:'Allow deletion of this recording and call?',
+  lockedCalls:'The selected calls contain protected audio. Remove protection in Recordings before deleting these calls.',
   locked:'An administrator must remove protection before deletion.',lockFailed:'Protection not updated. Refresh and retry.',
   protectedHint:'Favorites are personal. Protection blocks deletion of the segment and its call.',tasks:'Possible action items',cues:'Seek using transcript segments',
   speed: 'Playback speed', waveform: 'Show waveform', simple: 'Waveform unavailable. The seek bar still works.',

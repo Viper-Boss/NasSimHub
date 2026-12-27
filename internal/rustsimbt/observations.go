@@ -72,19 +72,20 @@ type Deduction struct {
 	Points int    `json:"points"`
 }
 type LineLayers struct {
-	Management   string      `json:"management"`
-	SIM          string      `json:"sim"`
-	Network      string      `json:"network"`
-	SMS          string      `json:"sms"`
-	Voice        string      `json:"voice"`
-	IMS          string      `json:"ims"`
-	Bearer       string      `json:"bearer,omitempty"`
-	Registration string      `json:"registration,omitempty"`
-	FailureAt    string      `json:"failure_at,omitempty"`
-	Heartbeat    *time.Time  `json:"heartbeat,omitempty"`
-	Timeline     []Stage     `json:"timeline,omitempty"`
-	Score        *int        `json:"score"`
-	Deductions   []Deduction `json:"deductions,omitempty"`
+	DataRoamingPolicy string      `json:"data_roaming_policy,omitempty"`
+	Management        string      `json:"management"`
+	SIM               string      `json:"sim"`
+	Network           string      `json:"network"`
+	SMS               string      `json:"sms"`
+	Voice             string      `json:"voice"`
+	IMS               string      `json:"ims"`
+	Bearer            string      `json:"bearer,omitempty"`
+	Registration      string      `json:"registration,omitempty"`
+	FailureAt         string      `json:"failure_at,omitempty"`
+	Heartbeat         *time.Time  `json:"heartbeat,omitempty"`
+	Timeline          []Stage     `json:"timeline,omitempty"`
+	Score             *int        `json:"score"`
+	Deductions        []Deduction `json:"deductions,omitempty"`
 }
 
 // History is scoped to the device, not a SIM. No identifiers, destinations,
@@ -100,14 +101,15 @@ type Incident struct {
 	Temp    *float64  `json:"temp,omitempty"`
 }
 type observation struct {
-	heartbeat       time.Time
-	stage           string
-	registration    string
-	stages          BootStages
-	lastSample      Incident
-	changes         []Incident
-	revision, saved uint64
-	lastSave        time.Time
+	dataRoamingPolicy string
+	heartbeat         time.Time
+	stage             string
+	registration      string
+	stages            BootStages
+	lastSample        Incident
+	changes           []Incident
+	revision, saved   uint64
+	lastSave          time.Time
 }
 
 func (o *observation) observe(p *managedPeer, s LineStatus, stage string, err error, now time.Time) {
@@ -123,6 +125,10 @@ func (o *observation) observe(p *managedPeer, s LineStatus, stage string, err er
 		switch s.Registration {
 		case "home", "roaming", "home-sms-only", "roaming-sms-only", "home-csfb-not-preferred", "roaming-csfb-not-preferred":
 			o.registration = s.Registration
+		}
+		o.dataRoamingPolicy = ""
+		if o.registration != "" && (s.DataRoamingPolicy == "home_only" || s.DataRoamingPolicy == "allowed") {
+			o.dataRoamingPolicy = s.DataRoamingPolicy
 		}
 		o.stages = s.Stages
 	}
@@ -200,6 +206,9 @@ func (p *managedPeer) layers(d Diagnostics, now time.Time) LineLayers {
 	l.Network = p.line.State
 	l.SMS, l.Voice = "waiting", "waiting"
 	if l.Network == "registered" {
+		if !p.last.IsZero() && !now.Before(p.last) && now.Sub(p.last) <= 15*time.Second {
+			l.DataRoamingPolicy = o.dataRoamingPolicy
+		}
 		l.SIM = "ready"
 		l.IMS = d.Voice
 		if d.VoiceAt == nil || now.Sub(*d.VoiceAt) > 360*time.Second || d.VoiceAt.After(now) {

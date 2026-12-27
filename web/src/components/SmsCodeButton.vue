@@ -18,12 +18,20 @@ const timeLeft=computed(()=>{
 let tick:number|undefined
 function restart(){
  window.clearInterval(tick);now.value=Date.now();hidden.value=false
- if(props.timestamp&&valid(now.value))tick=window.setInterval(()=>{
-  now.value=Date.now()
-  if(!valid(now.value))window.clearInterval(tick)
- },1000)
+ if(props.timestamp&&valid(now.value))tick=window.setInterval(refresh,1000)
 }
-onMounted(restart)
+function refresh(){
+ now.value=Math.max(now.value,Date.now())
+ if(!valid(now.value)){
+  window.clearInterval(tick)
+  copied.value=''
+ }
+}
+onMounted(()=>{
+ restart()
+ document.addEventListener('visibilitychange',refresh)
+ window.addEventListener('pageshow',refresh)
+})
 watch(()=>[props.timestamp,props.code],restart)
 const copied = ref('')
 const failed = ref(false)
@@ -32,11 +40,14 @@ let reset: ReturnType<typeof setTimeout> | undefined
 let mounted = true
 onBeforeUnmount(() => {
   window.clearInterval(tick)
+  document.removeEventListener('visibilitychange',refresh)
+  window.removeEventListener('pageshow',refresh)
   mounted = false
   clearTimeout(reset)
 })
 async function copy(): Promise<void> {
-  if (busy.value||!valid(Date.now())) return
+  refresh()
+  if (busy.value||!valid(now.value)) return
   if(hidden.value){hidden.value=false;return}
   clearTimeout(reset)
   const code = props.code
@@ -46,7 +57,7 @@ async function copy(): Promise<void> {
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(code)
-    if (mounted && props.code === code) {
+    if (mounted && props.code === code && valid(Math.max(now.value,Date.now()))) {
       copied.value = code
       hidden.value=!!props.timestamp
       emit('copied')

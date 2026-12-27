@@ -1,4 +1,5 @@
 const zh = {
+  accessSettings:'来电与短信',personalInfo:'基本资料',planInfo:'套餐与到期',usageReminder:'使用与提醒',
   preferHomeCarrier:'注册在归属运营商时优先选择',phone:'本卡号码',origin:'归属地',notes:'用途与备注',callAt:'上次接通',smsAt:'上次短信',topUp:'上次充值',topUpHint:'充值时间取手动补记与运营商成功短信中较新的日期，仅作参考。',manageRoute:'外呼选路与漫游保护',prefixes:'优先拨打的号段（逗号分隔）',backup:'主卡不可用时建议使用',none:'不指定',preferFrom:'优先时段开始（时）',preferTo:'优先时段结束（时）',routeHint:'按网关时区，留空表示不限时。只推荐线路，不会自动拨号或重试。',blockCalls:'仅归属网允许外呼',blockSMS:'仅归属网允许发送短信',roamHint:'已勾选的业务在漫游或无法确认归属网时会被网关拒绝。普通数据漫游由棒子本机的 SIM 设置单独控制。',
   move:'将档案迁移到当前线路',confirmMove:'已核对两条线路对应同一张卡。迁移档案、提醒、选路和保护设置，保留原通信记录与设备授权。',moveHint:'请确认是同一张卡。迁移到无档案、无专属规则的在线线路时，沿用原线路标签、颜色及 NAS 专属转发规则，保留目标已有标签。历史通信和硬件权限不迁移。',moveFail:'线路状态已变化或目标已有档案，请刷新后重试。',badRoute:'请核对号码、号段、备用线路和优先时段。',remainingSMS:'剩余短信',remainingMinutes:'剩余分钟',
 
@@ -24,6 +25,7 @@ const zh = {
   limit: '手动账单已达 100 条，请先删除不需要的记录。', options: '阈值留空即关闭对应提醒。到期前 7 天开始提醒。', loading: '正在读取资产…', update: '上次扫描', lastAuto: '通信记录', more: '显示更多', invalidName: '名称不能为空。', now: '截至', disconnectedDescription: '仅隐藏手动补记，原始短信请到消息页管理。'
 }
 const en: typeof zh = {
+  accessSettings:'Calls and SMS',personalInfo:'Profile',planInfo:'Plan and renewal',usageReminder:'Activity and reminders',
   preferHomeCarrier:'Prefer when on home carrier',phone:'Number',origin:'Home region',notes:'Purpose and notes',callAt:'Last connected call',smsAt:'Last message',topUp:'Last top-up',topUpHint:'Latest manual entry or carrier confirmation, for reference only.',manageRoute:'Outbound routing and roaming protection',prefixes:'Preferred prefixes (comma-separated)',backup:'Suggested backup line',none:'None',preferFrom:'Preferred start hour',preferTo:'Preferred end hour',routeHint:'Gateway time zone. Leave hours blank for all day. Suggestions never place or retry a call.',blockCalls:'Home network calls only',blockSMS:'Home network SMS only',roamHint:'The gateway blocks selected actions while roaming or if the home network cannot be verified. Manage data roaming separately in the stick SIM settings.',
   move:'Move this profile to an active line',confirmMove:'I verified this is the same SIM. Move the profile, alerts, routing and protections. Keep old communications and device grants separate.',moveHint:'Verify the same SIM. Move to an active line with no profile or specific NAS rules. Inherit labels, color and NAS rules. Existing labels, message history and device permissions are preserved.',moveFail:'The line changed or already has a profile. Refresh and retry.',badRoute:'Check number, prefixes, backup and preferred hours.',remainingSMS:'SMS left',remainingMinutes:'Minutes left',
 

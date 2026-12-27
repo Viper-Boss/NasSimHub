@@ -11,13 +11,17 @@ import (
 )
 
 type Delivery struct {
-	Queued        int   `json:"queued"`
-	InFlight      int   `json:"in_flight"`
-	Confirmed     int   `json:"confirmed"`
-	Failed        int   `json:"failed"`
-	Unknown       int   `json:"unknown"`
-	Cancelled     int   `json:"cancelled"`
-	LastConfirmed int64 `json:"last_confirmed,omitempty"`
+	Queued        int    `json:"queued"`
+	InFlight      int    `json:"in_flight"`
+	Confirmed     int    `json:"confirmed"`
+	Failed        int    `json:"failed"`
+	Unknown       int    `json:"unknown"`
+	Cancelled     int    `json:"cancelled"`
+	LastConfirmed int64  `json:"last_confirmed,omitempty"`
+	FirstQueued   int64  `json:"first_queued,omitempty"`
+	LastRequeued  int64  `json:"last_requeued,omitempty"`
+	Channel       string `json:"channel,omitempty"`
+	Rule          int    `json:"rule,omitempty"`
 }
 
 func (d Delivery) Valid() bool {
@@ -28,7 +32,20 @@ func (d Delivery) Valid() bool {
 		}
 		total += v
 	}
-	return total > 0 && d.LastConfirmed >= 0 && d.LastConfirmed < 253402300800 && (d.Confirmed != 0 || d.LastConfirmed == 0)
+	for _, v := range []int64{d.FirstQueued, d.LastRequeued, d.LastConfirmed} {
+		if v < 0 || v >= 253402300800 {
+			return false
+		}
+	}
+	switch d.Channel {
+	case "", "bark", "webhook", "dingtalk", "feishu", "wecom", "telegram", "serverchan", "pushplus", "gotify", "email":
+	default:
+		return false
+	}
+	if total != 1 && (d.Channel != "" || d.Rule != 0) {
+		return false
+	}
+	return total > 0 && d.Rule >= 0 && d.Rule <= 4096 && (d.Confirmed != 0 || d.LastConfirmed == 0)
 }
 
 type Timeline struct {

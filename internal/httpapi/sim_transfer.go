@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/human-agent65535/modemdeck/internal/store"
 	"strings"
+
+	"github.com/human-agent65535/modemdeck/internal/store"
 )
 
 type simTransfer struct {
@@ -55,6 +56,22 @@ func (m simTransfer) rebind(old forwardPolicy) (forwardPolicy, error) {
 	return copyOf, nil
 }
 
+// RustSimHub does not expose an ICCID. Its per-device SIM epoch changes
+// on rebind, even with the exact same SIM. An epoch cannot prove identity.
+// In that case an explicit operator confirmation is the only authority.
+func comparableICCID(id string) bool {
+	return id != "" && !strings.HasPrefix(id, "rsh:")
+}
+
+func transferReady(state string) bool {
+	switch state {
+	case "registered", "connecting", "connected", "disconnecting":
+		return true
+	default:
+		return false
+	}
+}
+
 // Caller serializes profile edits. Scope follows an owner-confirmed line
 // change only. Do not copy device privileges, grants, SIM secrets or records.
 func (api *API) moveSIM(ctx context.Context, m simTransfer, cur, next hubDocument, path string) error {
@@ -62,7 +79,7 @@ func (api *API) moveSIM(ctx context.Context, m simTransfer, cur, next hubDocumen
 		return errTransfer
 	}
 	status, err := api.communications.Status(ctx)
-	if err != nil {
+	if err != nil || !status.Connected {
 		return errTransfer
 	}
 	var dst, src store.LineSummary
@@ -74,7 +91,7 @@ func (api *API) moveSIM(ctx context.Context, m simTransfer, cur, next hubDocumen
 			dst = l
 		}
 	}
-	if dst.ID == "" || dst.State == "offline" || dst.State == "failed" {
+	if dst.ID == "" || !dst.Capabilities.SIM || dst.EmergencyOnly || !transferReady(dst.State) {
 		return errTransfer
 	}
 	lines, err := api.repository.Lines(ctx)
@@ -85,8 +102,15 @@ func (api *API) moveSIM(ctx context.Context, m simTransfer, cur, next hubDocumen
 		if "line:"+line.ID == m.Source {
 			src = line
 		}
+		if line.ID == dst.ID && line.ICCID != "" && dst.ICCID != "" && line.ICCID != dst.ICCID {
+			// The live projection and the database must still describe the same endpoint.
+			return errTransfer
+		}
 	}
-	if src.ICCID != "" && dst.ICCID != "" && src.ICCID != dst.ICCID {
+	if strings.HasPrefix(m.Source, "line:") && src.ID == "" {
+		return errTransfer
+	}
+	if comparableICCID(src.ICCID) && comparableICCID(dst.ICCID) && src.ICCID != dst.ICCID {
 		return errTransfer
 	}
 	api.homeSIMForwarderMu.Lock()

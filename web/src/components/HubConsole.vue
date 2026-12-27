@@ -19,6 +19,42 @@ const copyText = computed(() => migrationWords(locale.value))
 const confirmStep=(title:string)=>requestConfirmation({title})
 const t=computed(()=>opsText(locale.value))
 const form=ref(defaults())
+type AnswerMode = 'manual' | 'mailbox' | 'assistant'
+const answerMode = computed<AnswerMode>(() =>
+  form.value.mailbox ? 'mailbox' : form.value.assistant ? 'assistant' : 'manual'
+)
+const answerOptions = computed(() => [
+  { id: 'manual', label: t.value.manual, detail: t.value.manualHint },
+  { id: 'mailbox', label: t.value.customClip, detail: t.value.clipHint },
+  { id: 'assistant', label: t.value.aiMode, detail: t.value.voiceHint }
+] as const)
+const missingVoice = computed(() => {
+  const v = form.value
+  if (v.mailbox && !status.value?.greetingReady) return t.value.needClip
+  if (v.mailbox && v.localVoiceASR && !status.value?.localVoiceReady) return t.value.asrHint
+  if (v.assistant && !status.value?.assistantReady) return t.value.config
+  return ''
+})
+function selectAnswerMode(mode: AnswerMode) {
+  const v = form.value
+  v.mailbox = mode === 'mailbox'
+  v.assistant = mode === 'assistant'
+  if (!v.mailbox) v.localVoiceASR = false
+  if (!v.assistant) {
+    v.pushSummary = false
+    if (!v.greeting.trim()) v.greeting = defaults().greeting
+  }
+  if (mode === 'manual') v.voiceNotify = false
+}
+function changeChannel(value: string) {
+  form.value.channel = value
+  form.value.fallback = ''
+  if (!value) {
+    form.value.voiceNotify = false
+    form.value.pushSummary = false
+    form.value.daily = false
+  }
+}
 const revision=ref(-1)
 const drillResult=ref<HubBackupDrillReport|null>(null)
 const drillArchive=ref('')
@@ -74,6 +110,7 @@ async function load(){
 }
 async function save(){
   if(!dirty.value||working.value)return
+  if (missingVoice.value) {error.value=missingVoice.value;return}
   const p=payload.value
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
@@ -160,7 +197,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
         </section>
         <section class="box">
           <h3><BellRing :size="18"/>{{ t.notify }}</h3>
-          <SelectControl v-model="form.channel" @update:model-value="form.fallback=''" :options="channels" :label="t.channel"/>
+          <SelectControl :model-value="form.channel" @update:model-value="changeChannel" :options="channels" :label="t.channel"/>
           <SelectControl v-if="form.channel" :model-value="form.fallback??''" @update:model-value="form.fallback=$event" :label="hubWord('k208')" :options="[{value:'',label:hubWord('k207')},...targets.filter(v=>v.value!==form.channel)]"/>
           <p>{{hubWord('k209')}}</p>
           <p>{{ t.channelHint }} <RouterLink to="/communication/forwarding">{{t.setup}} ›</RouterLink></p>
@@ -223,23 +260,35 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     <template v-if="tab==='voice'">
       <div class="columns">
         <section class="box">
-          <h3><Headphones :size="19"/>{{t.voice}}</h3>
-          <b class="badge">{{!status?.assistantReady?t.noProvider:status.voiceReady?t.ready:form.assistant?t.waiting:t.provider}}</b>
-          <p>{{ t.voiceHint }}</p><p v-if="!status?.assistantReady">{{t.config}}</p>
-          <MailboxClip id="greeting" :ready="!!status?.greetingReady" @refresh="refreshJournal"/>
-          <label class="check"><input v-model="form.mailbox" class="ui-check" type="checkbox" :disabled="!status?.greetingReady&&!form.mailbox" @change="form.mailbox?(form.assistant=form.pushSummary=false):(form.localVoiceASR=false)">{{t.customClip}}</label>
-          <label v-if="form.mailbox" class="check"><input v-model="form.localVoiceASR" class="ui-check" type="checkbox" :disabled="!status?.localVoiceReady&&!form.localVoiceASR">{{t.localOnly}}</label>
-          <label class="check"><input v-model="form.assistant" @change="form.assistant&&(form.mailbox=form.localVoiceASR=false)" class="ui-check" type="checkbox" :disabled="!status?.assistantReady&&!form.assistant">{{t.autoAnswer}}</label>
-          <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
-          <div class="row">
-            <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
-            <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
+          <h3><Headphones :size="19"/>{{t.answerMode}}</h3>
+          <div class="voice-modes" role="radiogroup" :aria-label="t.answerMode">
+            <label v-for="item in answerOptions" :key="item.id" :class="{ selected: answerMode===item.id }">
+              <input type="radio" class="ui-radio" name="answer-mode" :value="item.id"
+                     :checked="answerMode===item.id" @change="selectAnswerMode(item.id)"/>
+              <span><strong>{{item.label}}</strong><small>{{item.detail}}</small></span>
+            </label>
           </div>
-          <label v-if="!form.mailbox">{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
-          <label class="check"><input v-model="form.voiceNotify" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.voiceNotify">{{t.pushNotice}}</label>
-          <label v-if="!form.mailbox" class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
-          <SelectControl v-model="form.channel" :label="t.channel" :options="channels"/>
-          <p>{{ t.channelHint }}</p>
+          <template v-if="form.mailbox">
+            <MailboxClip id="greeting" :ready="!!status?.greetingReady" @refresh="refreshJournal"/>
+            <label class="check"><input v-model="form.localVoiceASR" class="ui-check" type="checkbox" :disabled="!status?.localVoiceReady&&!form.localVoiceASR">{{t.localOnly}}</label>
+            <p v-if="!status?.localVoiceReady&&!form.localVoiceASR">{{t.asrHint}}</p>
+          </template>
+          <template v-if="form.assistant">
+            <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
+            <b v-if="status?.assistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
+          </template>
+          <p v-if="missingVoice" class="warn" role="status">{{missingVoice}}</p>
+          <template v-if="answerMode!=='manual'">
+            <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
+            <div class="row">
+              <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
+              <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
+            </div>
+            <SelectControl :model-value="form.channel" @update:model-value="changeChannel" :label="t.channel" :options="channels"/>
+            <p>{{ t.channelHint }}</p>
+            <label class="check"><input v-model="form.voiceNotify" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.voiceNotify">{{t.pushNotice}}</label>
+            <label v-if="form.assistant" class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
+          </template>
         </section>
         <section class="box">
           <h3><ShieldCheck :size="19"/>{{t.policy}}</h3>
@@ -297,7 +346,14 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
 .telemetry>div:first-child{background:linear-gradient(125deg,var(--accent-soft),var(--surface))}
 .ops label{display:grid;min-width:0;gap:7px;color:var(--muted-strong);font-size:13px}
 .ops .check{cursor:pointer;color:var(--text);font-size:14px;flex-wrap:nowrap}
-.ops input:not([type=checkbox]),.ops textarea{box-sizing:border-box;width:100%;min-width:0;color:var(--text);font:inherit;background:var(--surface-subtle);border:1px solid var(--border-strong);border-radius:10px;padding:10px;resize:vertical}
+.voice-modes { display:grid; gap:9px; }
+.voice-modes label { display:flex; gap:12px; padding:13px; border:1px solid var(--border); border-radius:13px; cursor:pointer; }
+.voice-modes .selected { background:var(--accent-soft); border-color:var(--accent); }
+.voice-modes input { flex-shrink:0; margin-top:2px; }
+.voice-modes strong { font-size:14px; color:var(--text); }
+.voice-modes .selected strong { color:var(--accent-strong); }
+.voice-modes small { display:block; margin-top:4px; }
+.ops input:not([type=checkbox]):not([type=radio]),.ops textarea{box-sizing:border-box;width:100%;min-width:0;color:var(--text);font:inherit;background:var(--surface-subtle);border:1px solid var(--border-strong);border-radius:10px;padding:10px;resize:vertical}
 .row{align-items:flex-end}.row label{flex:1;min-width:85px}
 .ops .tip,.ops .badge{background:var(--accent-soft);color:var(--accent);border-radius:12px;font-size:13px;padding:9px 14px}
 .ops .badge{align-self:flex-start}.ops .warn{color:var(--warning,#efa745)}

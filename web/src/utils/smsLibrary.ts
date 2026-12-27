@@ -94,6 +94,26 @@ export function countdown(expires:string|undefined,now:number){
  if(!Number.isFinite(delta)||delta<=0)return ''
  return Math.floor(delta/60)+':'+String(delta%60).padStart(2,'0')
 }
+// Remove expired codes from the component's working set even if the
+// user prefers to keep the platform and timestamp in the vault history.
+// Return the original array between expirations to avoid regrouping each tick.
+export function expireCodes(rows:LibraryRow[],now:number,clean:boolean){
+ let remaining:LibraryRow[]|undefined
+ rows.forEach((row,index)=>{
+  if(countdown(row.expires,now)){
+   remaining?.push(row)
+   return
+  }
+  if(!clean&&!row.details.code){remaining?.push(row);return}
+  if(!remaining)remaining=rows.slice(0,index)
+  if(!clean){
+   const details={...row.details}
+   delete details.code
+   remaining.push({...row,details})
+  }
+ })
+ return remaining||rows
+}
 export function groupMessages(rows:LibraryRow[],view:LibraryView,similar:boolean) {
  const groups=new Map<string,[LibraryRow,...LibraryRow[]]>()
  for(const r of rows){

@@ -21,8 +21,17 @@ const { t,locale } = useI18n()
 const clock=ref(Date.now())
 const copiedIDs=ref(new Set<string>())
 let timer:number
-onMounted(()=>{timer=window.setInterval(()=>{if(!document.hidden)clock.value=Date.now()},1000)})
-onBeforeUnmount(()=>window.clearInterval(timer))
+function refreshClock(){if(!document.hidden)clock.value=Math.max(clock.value,Date.now())}
+onMounted(()=>{
+ timer=window.setInterval(refreshClock,1000)
+ document.addEventListener('visibilitychange',refreshClock)
+ window.addEventListener('pageshow',refreshClock)
+})
+onBeforeUnmount(()=>{
+ window.clearInterval(timer)
+ document.removeEventListener('visibilitychange',refreshClock)
+ window.removeEventListener('pageshow',refreshClock)
+})
 const expanded = ref(false)
 const scanCancelled = ref(false)
 function closeHistory(): void {

@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,6 +99,30 @@ func (api *API) sampleForward(ctx context.Context, p forwardPolicy, settings hom
 		out.Paused = api.pausedForLine(m.LineID, false, time.Now())
 	}
 	return out
+}
+
+// Inactive installations should not rewrite the entire encrypted forward
+// journal for every SMS. Mark only the exact, newly ingested message.
+// This describes rule-based channels, not separate push subscriptions.
+func (api *API) noForwardChannel(m messageevents.IncomingSMS) {
+	repo, ok := api.repository.(interface {
+		MarkNoForwardChannel(context.Context, int64, string) error
+	})
+	id, err := strconv.ParseInt(m.MessageID, 10, 64)
+	if !ok || err != nil || id < 1 {
+		return
+	}
+	if q := api.forwardRuntime.journal; q != nil {
+		key := forwardEventKey(m)
+		for _, seen := range q.Seen {
+			if seen == key {
+				return
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)
+	defer cancel()
+	_ = repo.MarkNoForwardChannel(ctx, id, m.LineID)
 }
 
 type attemptTrace struct {

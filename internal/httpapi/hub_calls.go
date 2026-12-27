@@ -167,7 +167,7 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 			valid = true
 		}
 	}
-	if !valid || live.Mailbox != opt.Mailbox || live.LocalVoiceASR != opt.LocalVoiceASR || live.Greeting != opt.Greeting || (action == "answer" && api.pausedForLine(c.LineID, true, time.Now())) {
+	if !valid || live.Assistant != opt.Assistant || live.Mailbox != opt.Mailbox || live.LocalVoiceASR != opt.LocalVoiceASR || live.Greeting != opt.Greeting || (action == "answer" && api.pausedForLine(c.LineID, true, time.Now())) {
 		return
 	}
 	owner := calllease.Owner{HolderID: "assistant-" + uuid.NewString(), SubjectID: "nas-assistant"}
@@ -205,9 +205,7 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 	api.storeVoicemail(ctx, c.ID, hubWave(rate, samples), opt)
 }
 func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, opt hubOptions, speech []byte) ([]byte, int) {
-	deadline, cancel := context.WithTimeout(ctx, time.Duration(opt.Duration)*time.Second)
-	defer cancel()
-	start, stop := context.WithTimeout(deadline, 8*time.Second)
+	start, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
 	var link *callmedia.PCMLink
 	for start.Err() == nil {
@@ -237,14 +235,37 @@ func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, 
 	if len(voice) == 0 {
 		return nil, 0
 	}
+	keep := func(live context.Context) bool {
+		if v := api.hub.config(); !v.answering() || v.Mailbox != opt.Mailbox || v.Assistant != opt.Assistant {
+			return false
+		}
+		_, err := api.callLeases.Renew(live, id, owner)
+		return err == nil
+	}
+	return api.recordAfterGreeting(ctx, link, format, voice, opt.Duration, keep), format.SampleRate
+}
+
+type voicemailStream interface {
+	ReadDownlink(context.Context) ([]byte, error)
+	WriteUplink([]byte) (bool, error)
+}
+
+// The configured duration belongs to the caller's message. Negotiation and
+// greeting playback have separate limits. Backpressure cannot eat recording
+// time, replay the accepted part of the greeting, or retain premature audio.
+func (api *API) recordAfterGreeting(ctx context.Context, link voicemailStream, format callmedia.PCMFormat, voice []byte, seconds int, keep func(context.Context) bool) []byte {
+	if seconds <= 0 || seconds > 300 || len(voice) == 0 || format.Validate() != nil || len(voice) > format.SampleRate*2*25 {
+		return nil
+	}
+	budget := format.SampleRate * 2 * seconds
+	intro, cancelIntro := context.WithTimeout(ctx, time.Duration(len(voice))*time.Second/time.Duration(format.SampleRate*2)+5*time.Second)
+	defer cancelIntro()
+	deadline := intro
 	var out []byte
-	renewed := time.Now()
-	for deadline.Err() == nil {
+	renewed := time.Time{}
+	for deadline.Err() == nil && len(out) < budget {
 		if time.Since(renewed) > 3*time.Second {
-			if v := api.hub.config(); !v.answering() || v.Mailbox != opt.Mailbox {
-				break
-			}
-			if _, err := api.callLeases.Renew(deadline, id, owner); err != nil {
+			if !keep(deadline) {
 				break
 			}
 			renewed = time.Now()
@@ -267,10 +288,19 @@ func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, 
 			}
 			if sent {
 				voice = voice[n:]
+				if len(voice) == 0 {
+					cancelIntro()
+					record, cancelRecord := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+					defer cancelRecord()
+					deadline = record
+				}
 			}
-		} else if len(out) < format.SampleRate*2*opt.Duration {
-			out = append(out, data...)
+		} else {
+			if len(data) != format.FrameBytes() {
+				break
+			}
+			out = append(out, data[:min(len(data), budget-len(out))]...)
 		}
 	}
-	return out, format.SampleRate
+	return out
 }

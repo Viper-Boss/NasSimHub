@@ -398,6 +398,9 @@ func (api *API) callsBatch(response http.ResponseWriter, request *http.Request) 
 			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call history deletion is unavailable", "")
 			return
 		}
+		if !api.checkCallDeletion(response, request, ids) {
+			return
+		}
 		for _, id := range ids {
 			if err := api.recordings.DeleteCall(request.Context(), id); err != nil {
 				api.writeRecordingError(response, request, "delete call history", err, nil)
@@ -408,6 +411,26 @@ func (api *API) callsBatch(response http.ResponseWriter, request *http.Request) 
 	}
 	response.Header().Set("Cache-Control", "no-store")
 	response.WriteHeader(http.StatusNoContent)
+}
+
+// Callers validate the complete line scope before this preflight.
+func (api *API) checkCallDeletion(w http.ResponseWriter, r *http.Request, ids []string) bool {
+	guard, ok := api.repository.(interface {
+		CallDeletionProtected(context.Context, []string) (bool, error)
+	})
+	if !ok {
+		return true
+	}
+	protected, err := guard.CallDeletionProtected(r.Context(), ids)
+	if err != nil {
+		api.writeInternalError(w, r, "check call deletion", err)
+		return false
+	}
+	if protected {
+		writeError(w, http.StatusConflict, "recording_protected", "Selected calls contain protected recordings", "")
+		return false
+	}
+	return true
 }
 
 func (api *API) callRecordResource(
@@ -427,6 +450,9 @@ func (api *API) callRecordResource(
 		}
 		if api.recordings == nil {
 			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call history deletion is unavailable", "")
+			return
+		}
+		if !api.checkCallDeletion(response, request, []string{resource.ID}) {
 			return
 		}
 		if err := api.recordings.DeleteCall(request.Context(), resource.ID); err != nil {

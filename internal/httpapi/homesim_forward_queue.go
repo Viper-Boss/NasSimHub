@@ -171,6 +171,7 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 	defer api.homeSIMForwarderMu.Unlock()
 	settings := api.loadHomeSIMForwarderSettings()
 	if len(settings.Forwarders) == 0 {
+		api.noForwardChannel(m)
 		return nil
 	}
 	p, err := api.readForwardPolicy()
@@ -185,6 +186,7 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 		plan.Backup = ""
 	}
 	if plan.Rule == 0 && plan.Action == "full" && len(plan.Targets) == 0 {
+		api.noForwardChannel(m)
 		return nil
 	}
 	q, err := api.journalLocked()

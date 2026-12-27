@@ -9,7 +9,7 @@ func ensureCommunications(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS sms_dispatch_trace(
    sms_id INTEGER PRIMARY KEY REFERENCES sms(id) ON DELETE CASCADE,
-   gate TEXT NOT NULL DEFAULT '' CHECK(gate IN ('','nas','node_gated','otp_gated')),
+   gate TEXT NOT NULL DEFAULT '' CHECK(gate IN ('','nas','node_gated','otp_gated','no_channel')),
    gate_at INTEGER NOT NULL DEFAULT 0,
    node BLOB, node_at INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0
  );

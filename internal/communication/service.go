@@ -898,6 +898,9 @@ func (s *Service) publishIncomingMessages(messages []store.Message, observedAt t
 	if len(messages) == 0 {
 		return
 	}
+	// Bound the total cost of optional diagnostics for an entire catch-up
+	// batch. A locked journal cannot add one timeout per received message.
+	decisions := make([]store.ForwardDecision, 0, len(messages))
 	for _, message := range messages {
 		decision := "nas"
 		if s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID) {
@@ -905,14 +908,17 @@ func (s *Service) publishIncomingMessages(messages []store.Message, observedAt t
 		} else if !s.allowOTPForward(message) {
 			decision = "otp_gated"
 		}
-		if tracer, ok := s.repository.(interface {
-			RecordForwardDecision(context.Context, int64, string, string) error
-		}); ok && message.ID > 0 {
-			traceCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-			_ = tracer.RecordForwardDecision(traceCtx, message.ID, message.LineID, decision)
-			cancel()
-		}
-		if decision != "nas" {
+		decisions = append(decisions, store.ForwardDecision{ID: message.ID, Line: message.LineID, Gate: decision})
+	}
+	if tracer, ok := s.repository.(interface {
+		RecordForwardDecisions(context.Context, []store.ForwardDecision) error
+	}); ok {
+		traceCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		_ = tracer.RecordForwardDecisions(traceCtx, decisions)
+		cancel()
+	}
+	for i, message := range messages {
+		if decisions[i].Gate != "nas" {
 			continue
 		}
 		messageID := strconv.FormatInt(message.ID, 10)

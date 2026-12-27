@@ -38,6 +38,12 @@ const clock = (at:string) => new Date(at).toLocaleString(locale.value,{hour12:fa
       </div>
     </div>
     <p>{{ hint }}</p>
+    <p v-if="layers.network==='registered'">
+      <span v-if="layers.registration">{{layers.registration.startsWith('roaming')?tr("Roaming"):tr("Home network")}} · </span>
+      {{tr("Data roaming on device")}} ·
+      <strong v-if="layers.data_roaming_policy==='allowed'" class="roaming-cost">{{tr("Allowed, charges may apply")}}</strong>
+      <span v-else>{{layers.data_roaming_policy==='home_only'?tr("Home network only"):tr("Not verified")}}</span>
+    </p>
     <p v-if="layers.score!=null">
       <b>{{ tr("Health") }} {{layers.score}} / 100</b>
       <span v-for="d in layers.deductions" :key="d.code"> · {{label(d.code)}} −{{d.points}}</span>
@@ -65,6 +71,7 @@ const clock = (at:string) => new Date(at).toLocaleString(locale.value,{hour12:fa
 </template>
 
 <style scoped>
+.roaming-cost{color:var(--warning,#d99025)}
 .evidence {margin-block:.8rem;line-height:1.55;overflow-wrap:anywhere}
 .stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,6.3rem),1fr));gap:.4rem}
 .stages div{padding:.5rem .6rem;background:color-mix(in srgb,currentColor 5%,transparent);border-radius:.65rem}

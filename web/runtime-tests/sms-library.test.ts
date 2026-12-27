@@ -1,5 +1,5 @@
 import { it,expect } from 'vitest'
-import { archiveFields,batches,dayBoundary,exportMessages,importMessages,countdown,groupMessages,type ArchiveRecord,type LibraryRow } from '../src/utils/smsLibrary'
+import { expireCodes,archiveFields,batches,dayBoundary,exportMessages,importMessages,countdown,groupMessages,type ArchiveRecord,type LibraryRow } from '../src/utils/smsLibrary'
 import { codeExpiry,liveCode } from '../src/utils/otpLifetime'
 import { analyzeSms } from '../src/utils/smsInsight'
 
@@ -48,4 +48,16 @@ it('groups by claim in the vault and only by a nonempty template for similar tex
  expect(groupMessages(rows,'vault',false).map(g=>g.length)).toEqual([2,1,1])
  expect(groupMessages(rows,'all',false).length).toBe(4)
  expect(groupMessages(rows,'junk',true).map(g=>g.length)).toEqual([2,1,1])
+})
+
+it('expires vault copies on resume without deleting the original SMS or reviving a code',()=>{
+ const active={id:'1',expires:'2026-01-01T12:00:00Z',details:{code:'883344',platform:'Example'}} as LibraryRow
+ const now=Date.parse(active.expires!)
+ const rows=[active]
+ expect(expireCodes(rows,now-1,true)).toBe(rows)
+ const kept=expireCodes(rows,now,false)
+ expect(kept[0]?.details).toEqual({platform:'Example'})
+ expect(expireCodes(kept,now-5000,false)[0]?.details.code).toBeUndefined()
+ expect(expireCodes(rows,now+600000,true)).toEqual([])
+ expect(active.details.code).toBe('883344')
 })
