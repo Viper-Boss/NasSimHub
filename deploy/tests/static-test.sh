@@ -309,10 +309,20 @@ cloudflare_redirect_target_count=$(
 # HTTPS has an exact, size-limited stick upload location in addition to
 # /api/ and /sim-nodes/setting/. Cloudflare keeps its two paths per listener.
 stick_upload=$(sed -n '/location = \/api\/v1\/nodes\/rustsimhub-transport {/,/^        }/p' "${repo_dir}/web/nginx.conf")
-for directive in 'client_max_body_size 25m;' 'proxy_request_buffering off;' 'proxy_set_header X-Forwarded-Proto https;' 'proxy_set_header X-ModemDeck-Edge direct;'; do
+for directive in 'client_max_body_size 25m;' 'proxy_set_header X-Forwarded-Proto https;' 'proxy_set_header X-ModemDeck-Edge direct;'; do
     printf '%s\n' "$stick_upload" | grep -Fq "$directive" ||
         fail "Stick upload location is missing $directive"
 done
+# Nginx expands the include in each location. A second declaration, even
+# with the same value, prevents the entire web service from starting.
+upload_includes=$(printf '%s\n' "$stick_upload" |
+    awk '$1 == "include" && $2 == "/etc/nginx/modemdeck-proxy-common.conf;" { n++ } END { print n+0 }')
+[ "$upload_includes" -eq 1 ] ||
+    fail "Stick upload must include the shared proxy config exactly once"
+buffering=$(printf '%s\n' "$stick_upload" |
+    awk '$1 == "proxy_request_buffering" { print $2 }' - "${repo_dir}/web/nginx-proxy-common.conf")
+[ "$buffering" = 'off;' ] ||
+    fail "Stick upload and its shared config must disable request buffering exactly once"
 nginx_count() {
     grep -Fc -- "$1" "${repo_dir}/web/nginx.conf" || true
 }
