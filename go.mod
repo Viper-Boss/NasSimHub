@@ -5,6 +5,7 @@ go 1.26.5
 require (
 	filippo.io/age v1.4.0
 	github.com/google/uuid v1.6.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/human-agent65535/nassimhub-node/core v0.0.0
 	github.com/human-agent65535/nassimhub-node/proto v0.0.0
 	github.com/nknorg/nkn-sdk-go v1.4.8
@@ -15,7 +16,7 @@ require (
 	github.com/pion/rtp v1.10.6
 	github.com/pion/sdp/v3 v3.0.20
 	github.com/pion/webrtc/v4 v4.2.30
-	github.com/quic-go/quic-go v0.64.1
+	github.com/quic-go/quic-go v0.67.0
 	go.bug.st/serial v1.8.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
@@ -27,7 +28,6 @@ require (
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/golang/protobuf v1.5.2 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/hashicorp/errwrap v1.0.0 // indirect
 	github.com/hashicorp/go-multierror v1.0.0 // indirect
 	github.com/imdario/mergo v0.3.13 // indirect
