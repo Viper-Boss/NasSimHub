@@ -2,6 +2,7 @@ import {computed, ref, watch, type Ref} from 'vue'
 import {fixtureMode,writeJSON} from '../api/client'
 import {sessionState} from './session'
 import {showBrowserNotification} from './browserNotifications'
+import {stableAlerts} from './stableAlerts'
 import {issues,fleetWord} from '../i18n/fleetHealth'
 
 export function alertCodes(data:unknown){
@@ -23,20 +24,24 @@ export function useFleetAlerts(locale:Ref<string>,open:()=>void){
     current.value={}
     if(fixtureMode||status!=='authenticated'||role!=='admin'||!id)return
     const ctrl=new AbortController()
-    let active=false,lastSent=0
+    let active=false
+    const update=stableAlerts()
     async function poll(){
       if(active||ctrl.signal.aborted)return
       active=true
       try{
         const result=await writeJSON('/api/v1/nodes/rustsimhub-transport','POST',{action:'alert_counts'},200,ctrl.signal,12000)
         if(ctrl.signal.aborted)return
-        const next=alertCodes(result)
-        const increased=Object.entries(next).some(([k,n])=>n>(current.value[k]??0))
-        current.value=next
-        if(increased&&Date.now()-lastSent>60000){
-          if(showBrowserNotification({title:'NasSimHub',tag:'fleet-alert',body:fleetWord(locale.value,'deviceAlert')+text.value,onClick:()=>{
+        if(!result||typeof result!=='object'||!('alerts' in result)||!result.alerts||typeof result.alerts!=='object'||Array.isArray(result.alerts))return
+        const change=update(alertCodes(result),Date.now())
+        current.value=change.active
+        if(change.raised.length||change.cleared.length){
+          const zh=locale.value.startsWith('zh')
+          const body=[change.raised.length?fleetWord(locale.value,'deviceAlert')+text.value:'',
+            ...change.cleared.map(k=>(issues[k]?.[zh?0:1]??'')+(change.active[k]?(zh?' · 数量减少':' · fewer affected'):(zh?' · 已恢复':' · recovered')))].filter(Boolean).join('\n')
+          showBrowserNotification({title:'NasSimHub',tag:'fleet-alert',body,onClick:()=>{
             if(!ctrl.signal.aborted){window.focus();open()}
-          }}))lastSent=Date.now()
+          }})
         }
       }catch{/* Unavailable or older NAS: never convert transport errors into hardware alerts. */}
       finally{active=false}

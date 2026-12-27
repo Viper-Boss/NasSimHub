@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RadioEvidence from './RadioEvidence.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HeartPulse } from '@lucide/vue'
@@ -23,9 +24,10 @@ const alert = computed(() => link.value?.state==='offline' || link.value?.state=
     <summary class="ui-disclosure-summary">
       <HeartPulse :size="16" aria-hidden="true" />
       <strong>{{words.title}}</strong>
-      <span :class="{warn:alert}">{{ label(link.state) }}</span>
+      <span :class="{warn:alert}">{{ label(diagnostics.layers?.management || link.state) }}</span>
       <span v-if="health">{{words.boot}} · {{label(health.boot)}} · {{words.storage}} · {{label(health.storage)}}</span>
     </summary>
+    <RadioEvidence v-if="diagnostics.layers" :layers="diagnostics.layers" :incidents="diagnostics.incidents" :health="health" />
     <p v-if="link.reason && link.state!=='updating'" role="status">
       {{label(link.reason)}} {{words.failed}} {{link.failures}}
       <template v-if="link.since"> · {{clock(link.since)}}</template>

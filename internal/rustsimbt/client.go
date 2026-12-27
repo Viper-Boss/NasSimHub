@@ -289,6 +289,8 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
+	Registration string        `json:"registration,omitempty"`
+	Stages       BootStages    `json:"boot_stages,omitempty"`
 	SystemHealth *SystemHealth `json:"system_health,omitempty"`
 	IMS          *IMSSample    `json:"ims,omitempty"`
 	PhoneNumber  string        `json:"phone_number"`

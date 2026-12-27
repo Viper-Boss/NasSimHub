@@ -18,6 +18,8 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
+	Layers         LineLayers    `json:"layers"`
+	Incidents      []Incident    `json:"incidents,omitempty"`
 	Availability   Availability  `json:"availability"`
 	SystemHealth   *SystemHealth `json:"system_health,omitempty"`
 	VoiceAt        *time.Time    `json:"voice_at,omitempty"`
@@ -122,6 +124,20 @@ func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
 }
 
 func (d Diagnostics) view(p *managedPeer) Diagnostics {
+	d = d.serviceView(p)
+	d.Layers = p.layers(d, time.Now())
+	d.Incidents = slices.Clone(p.observed.changes)
+	if !p.online && d.Layers.Management == "online" {
+		d.Alerts = []string{"line_pending"}
+	} else if p.online && d.Availability.State == "online" {
+		if d.Layers.IMS == "unregistered" || d.Layers.IMS == "no_imsa" {
+			d.Alerts = append(d.Alerts, "ims_pending")
+		}
+	}
+	return d
+}
+
+func (d Diagnostics) serviceView(p *managedPeer) Diagnostics {
 	d.History = append([]HealthPoint(nil), d.History...)
 	d.Alerts = append([]string{}, d.Alerts...)
 	d.Voice = "unknown"
@@ -134,6 +150,9 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 		copyHealth.Age += uint64(now.Sub(p.last) / time.Second)
 		d.SystemHealth = &copyHealth
 		d.Alerts = append(d.Alerts, d.SystemHealth.alerts()...)
+		if r := d.SystemHealth.Radio; r != nil && r.Last != nil && p.resources.Uptime >= *r.Last && p.resources.Uptime-*r.Last <= 300 {
+			d.Alerts = append(d.Alerts, "modem_reset")
+		}
 	}
 	if d.Availability.State == "stale" {
 		d.Alerts = append(d.Alerts, "stale_link")

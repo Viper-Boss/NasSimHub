@@ -59,6 +59,7 @@ type DeviceView struct {
 	LineEpoch        uint64         `json:"line_epoch"`
 }
 type managedPeer struct {
+	observed                          observation
 	upload                            rustsimlan.UploadSession
 	readSync                          bool
 	afterSMS, afterCall, missedBefore int64
@@ -342,6 +343,8 @@ func (f *Fleet) replacePaths(ctx context.Context, id string, paths Paths, revisi
 	if e = f.save(append(f.profiles(id), profile)); e != nil {
 		return DeviceView{}, e
 	}
+	replacement.observed = p.observed
+	replacement.observed.heartbeat = time.Time{}
 	f.mu.Lock()
 	f.peers[id] = replacement
 	f.mu.Unlock()
@@ -405,7 +408,7 @@ func applyRadioStatus(line *agentclient.Line, status LineStatus) {
 	}
 }
 
-func (p *managedPeer) poll(ctx context.Context) error {
+func (p *managedPeer) poll(ctx context.Context) (pollErr error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// The update path performs its own authenticated status and call reads.
@@ -413,12 +416,33 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	if p.updating {
 		return nil
 	}
+	stage := "status"
+	var latest LineStatus
+	defer func() { p.observed.observe(p, latest, stage, pollErr, time.Now()) }()
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
+		p.observed.heartbeat = time.Time{}
+		// The modem can be unavailable while the authenticated controller is
+		// healthy. Probe the controller within the original poll deadline.
+		if !errors.Is(err, ErrDenied) && ctx.Err() == nil {
+			probe, cancel := context.WithTimeout(ctx, 650*time.Millisecond)
+			_, identityErr := p.client.Device(probe)
+			cancel()
+			if identityErr == nil {
+				p.observed.heartbeat = time.Now()
+			} else if errors.Is(identityErr, ErrDenied) {
+				err = identityErr
+				stage = "identity"
+			}
+		}
+		if err == nil {
+			err = ErrInvalid
+		}
 		p.diagnostics.Availability.failed(classifyFailure(err), time.Now())
 		p.online = false
 		return errors.Join(ErrInvalid, err)
 	}
+	stage = "identity"
 	if !p.online || p.epoch != status.LineEpoch || time.Since(p.deviceTime) > time.Minute {
 		d, err := p.client.Device(ctx)
 		if err != nil {
@@ -429,6 +453,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		p.device = d
 		p.deviceTime = time.Now()
 	}
+	p.observed.heartbeat = time.Now()
 	d := p.device
 	id := endpointID(p.profile.Credential.Agent, status.LineEpoch)
 	if p.epoch != status.LineEpoch {
@@ -474,12 +499,14 @@ func (p *managedPeer) poll(ctx context.Context) error {
 	var calls []agentclient.Call
 	var codec string
 	if status.CallsSupported {
+		stage = "catalogue"
 		active, _, callErr := p.client.Calls(ctx)
 		if callErr != nil {
 			p.diagnostics.Availability.failed(classifyFailure(callErr), time.Now())
 			p.online = false
 			return callErr
 		}
+		stage = "lease"
 		owned := p.client.OwnedCall()
 		if active == nil || active.ID != owned {
 			p.client.ForgetCall(owned)
@@ -536,7 +563,9 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		}
 	}
 	// Verify SIM epoch again before exposing the combined snapshot.
-	latest, e := p.client.Status(ctx)
+	stage = "fence"
+	var e error
+	latest, e = p.client.Status(ctx)
 	if e != nil || latest.LineEpoch != p.epoch {
 		reason := "line_changed"
 		if e != nil {
@@ -546,6 +575,7 @@ func (p *managedPeer) poll(ctx context.Context) error {
 		p.online = false
 		return errors.Join(ErrUnknown, e)
 	}
+	stage = "registration"
 	if ready != (latest.CellularState == "registered") {
 		p.diagnostics.Availability.failed("registration_changed", time.Now())
 		p.online = false
@@ -778,6 +808,9 @@ func (f *Fleet) reconnectAddresses(ctx context.Context) {
 }
 
 func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
+	for _, p := range f.all() {
+		f.restoreObservations(p)
+	}
 	// A paired listener admits 120 connections per minute. Four snapshot
 	// requests every four seconds leave headroom for identity probes, ACKs,
 	// live call renewal and user actions, even during an active call.
@@ -833,6 +866,9 @@ func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
 				readCtx, cancelRead := context.WithTimeout(ctx, 1800*time.Millisecond)
 				defer cancelRead()
 				f.synchronizeReads(readCtx, p)
+				journal, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+				f.persistObservations(journal, p, time.Now())
+				stop()
 			}()
 		}
 		wg.Wait()

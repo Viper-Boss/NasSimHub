@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,20 +202,9 @@ func (api *API) hubWatch(ctx context.Context) {
 			// Reuse the NAS notification queue, quiet hours and recovery
 			// debounce even when no browser is open. No subscriber data in notices.
 			if api.rustTransport != nil {
-				checkStickSIMs(api.rustTransport.List(), check)
-				counts := api.rustTransport.AlertCounts()
-				for _, item := range []struct{ code, label string }{
-					{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
-
-					{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
-					{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
-					{"storage_error", "SIM 节点存储写入异常"},
-					{"boot_fault", "SIM 节点启动异常"}, {"disk_risk", "SIM 节点存储健康异常"},
-					{"disk_warning", "SIM 节点存储预警"}, {"slow_stop", "SIM 节点上次关机缓慢或未完成"},
-					{"recovery_paused", "SIM 节点自动恢复已退避"}, {"stale_link", "SIM 节点状态已过期"},
-				} {
-					check("rustsimhub:"+item.code, item.label, counts[item.code] > 0)
-				}
+				nodes := api.rustTransport.List()
+				checkStickSIMs(nodes, check)
+				checkStickIncidents(nodes, check)
 			}
 			if desc := api.hubForwardFailures(now); desc != "" {
 				h.event("warning", desc)
@@ -417,5 +407,72 @@ func (api *API) hubRepair(ctx context.Context, l store.LineSummary, limit int) {
 		h.event("warning", "故障恢复请求失败或被设备拒绝")
 	} else {
 		h.event("info", "已请求重启故障模组，等待下次采样确认")
+	}
+}
+
+// A fault on one SIM must not suppress an alert or recovery on another.
+// Missing readings never establish recovery after the link disappears.
+func checkStickIncidents(nodes []rustsimbt.DeviceView, check func(string, string, bool)) {
+	for i, d := range nodes {
+		if d.ID == "" {
+			continue
+		}
+		v := d.Diagnostics
+		if v.Availability.State == "updating" || v.Availability.State == "retrying" || v.Availability.State == "waiting" {
+			continue
+		}
+		for _, item := range []struct{ code, label string }{
+			{"line_pending", "SIM 节点管理在线，业务采样持续中断"}, {"modem_reset", "调制解调器近期出现复位"},
+			{"ims_pending", "IMS 语音注册持续未确认"},
+			{"offline", "SIM 节点离线"}, {"network", "SIM 节点未驻网"},
+
+			{"space", "SIM 节点应用空间不足"}, {"data", "SIM 节点数据空间不足"},
+			{"hot", "SIM 节点温度偏高"}, {"sms", "SIM 节点短信同步异常"},
+			{"storage_error", "SIM 节点存储写入异常"},
+			{"boot_fault", "SIM 节点启动异常"}, {"disk_risk", "SIM 节点存储健康异常"},
+			{"disk_warning", "SIM 节点存储预警"}, {"slow_stop", "SIM 节点上次关机缓慢或未完成"},
+			{"recovery_paused", "SIM 节点自动恢复已退避"}, {"stale_link", "SIM 节点状态已过期"},
+		} {
+			present := slices.Contains(v.Alerts, item.code)
+			if !present {
+				if item.code == "offline" && v.Layers.Management != "online" {
+					continue
+				}
+				if item.code != "offline" && item.code != "line_pending" && item.code != "stale_link" && v.Availability.State != "online" {
+					continue
+				}
+				switch item.code {
+				case "ims_pending":
+					if v.Layers.IMS != "volte" && v.Layers.IMS != "vowifi" {
+						continue
+					}
+				case "hot":
+					if d.Resources.Temperature == nil {
+						continue
+					}
+				case "modem_reset":
+					if v.SystemHealth == nil || v.SystemHealth.Radio == nil || v.SystemHealth.Radio.Resets == nil {
+						continue
+					}
+				case "disk_risk", "disk_warning", "slow_stop", "recovery_paused", "boot_fault":
+					if v.SystemHealth == nil {
+						continue
+					}
+				case "space":
+					if d.Resources.AppFree == nil {
+						continue
+					}
+				case "data":
+					if d.Resources.DataFree == nil {
+						continue
+					}
+				case "sms":
+					if !d.Registered || !d.Policy.Sync {
+						continue
+					}
+				}
+			}
+			check("rustsimhub:"+shortIdentity(d.ID)+":"+item.code, fmt.Sprintf("节点 %d · %s", i+1, item.label), present)
+		}
 	}
 }

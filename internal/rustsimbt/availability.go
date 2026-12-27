@@ -98,22 +98,24 @@ func (a Availability) snapshot(p *managedPeer, now time.Time) Availability {
 }
 
 type SystemHealth struct {
-	Schema   int    `json:"schema"`
-	Age      uint64 `json:"age_seconds"`
-	Boot     string `json:"boot"`
-	Storage  string `json:"storage"`
-	LifeA    uint8  `json:"life_time_a"`
-	LifeB    uint8  `json:"life_time_b"`
-	PreEOL   uint8  `json:"pre_eol"`
-	FreeMB   uint64 `json:"free_mb"`
-	WriteMB  uint64 `json:"write_mb"`
-	ReadOnly bool   `json:"read_only"`
-	IOErrors uint32 `json:"io_errors"`
-	Shutdown string `json:"last_shutdown"`
-	Seconds  uint32 `json:"shutdown_seconds"`
-	Unit     string `json:"blocked_unit"`
-	Recovery string `json:"recovery"`
-	Attempts uint8  `json:"attempts"`
+	Radio         *RadioBoot `json:"radio_boot,omitempty"`
+	PreviousRadio *RadioBoot `json:"previous_radio_boot,omitempty"`
+	Schema        int        `json:"schema"`
+	Age           uint64     `json:"age_seconds"`
+	Boot          string     `json:"boot"`
+	Storage       string     `json:"storage"`
+	LifeA         uint8      `json:"life_time_a"`
+	LifeB         uint8      `json:"life_time_b"`
+	PreEOL        uint8      `json:"pre_eol"`
+	FreeMB        uint64     `json:"free_mb"`
+	WriteMB       uint64     `json:"write_mb"`
+	ReadOnly      bool       `json:"read_only"`
+	IOErrors      uint32     `json:"io_errors"`
+	Shutdown      string     `json:"last_shutdown"`
+	Seconds       uint32     `json:"shutdown_seconds"`
+	Unit          string     `json:"blocked_unit"`
+	Recovery      string     `json:"recovery"`
+	Attempts      uint8      `json:"attempts"`
 }
 
 var systemUnit = regexp.MustCompile("^(unknown|(serial-getty@ttyMSM0|ssh|cron|systemd-logind|systemd-random-seed|NetworkManager|ModemManager|user@0|rustsimhub-(core|edge|media|ab-storage|network-agent|carrier-voice|speech|web-update|forwarder))[.]service)$")

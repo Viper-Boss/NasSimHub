@@ -63,6 +63,7 @@ async function migrate(d:Device,source:string){
     if(!disposed && !stale.value && devices.value.find(item=>item.id===d.id)?.line_epoch===d.line_epoch)await run('policy',{id:d.id,policy:next})
   }
 }
+const reachable=(d:Device)=>d.diagnostics?.layers ? d.diagnostics.layers.management==='online' : d.online
 const alerts=(d:Device)=>d.diagnostics?.alerts||(!d.online?['offline']:[])
 const issueText=(d:Device)=>alerts(d).map(k=>issues[k]?.[zh.value?0:1]||'—').join(' · ')
 const visible=computed(()=>devices.value.filter(d=>{
@@ -72,7 +73,7 @@ const visible=computed(()=>devices.value.filter(d=>{
   const match = [deviceLabel(d), networkIP(d), d.id, d.operator, d.transport, installedVersion(d), stickVersion(installedVersion(d))]
     .join(' ').toLowerCase().includes(term) ||
     (digits !== '' && lineDisplayNumber(line).replace(/\D/g, '').includes(digits))
-  return match && (filter.value==='all'||(filter.value==='online'?d.online:filter.value==='calls'?d.in_call:alerts(d).length>0))
+  return match && (filter.value==='all'||(filter.value==='online'?reachable(d):filter.value==='calls'?d.in_call:alerts(d).length>0))
 }).sort((a,b)=>{
   if(sort.value==='temperature')return (b.resources?.temperature_c??-100)-(a.resources?.temperature_c??-100)
   if(sort.value==='ip')return (networkIP(a)||'').localeCompare(networkIP(b)||'',undefined,{numeric:true})
@@ -657,7 +658,7 @@ onUnmounted(() => {
     <div class="rsh-row"><h3>{{ words.devices }}</h3><button type="button" :disabled="busy || upgrading || fixtureMode" @click="run('list')"><RefreshCw :size="14"/>{{ words.refresh }}</button></div>
     <p v-if="stale" role="alert" class="rsh-error">{{ fleetWord(locale,'showingLastKnownStateRefresh') }}</p>
     <div v-if="devices.length" class="fleet-controls">
-      <strong>{{devices.filter(d=>d.online).length}} / {{devices.length}} {{words.online}} · {{alertCount}} {{fleetWord(locale,'alerts')}}</strong>
+      <strong>{{devices.filter(reachable).length}} / {{devices.length}} {{words.online}} · {{alertCount}} {{fleetWord(locale,'alerts')}}</strong>
       <button class="fleet-inspect" type="button" :disabled="busy||upgrading||fixtureMode||microphone==='micWaiting'" :title="words.checkHint" @click="runChecks">{{fleetWord(locale,'inspect')}} · {{words.microphone}}</button>
       <input v-model="query" type="search" :aria-label="fleetWord(locale,'searchDevices')" :placeholder="fleetWord(locale,'ipCarrierVersionId')"/>
       <SelectControl v-model="filter" compact :label="fleetWord(locale,'filter')" :options="[{value:'all',label:fleetWord(locale,'all')},{value:'online',label:words.online},{value:'calls',label:words.talking},{value:'alert',label:fleetWord(locale,'alerts')}]"/>
@@ -669,8 +670,8 @@ onUnmounted(() => {
     <p v-if="devices.length&&!visible.length">{{fleetWord(locale,'noMatchingDevices')}}</p>
     <ul class="rsh-list" :class="{compact}">
       <li v-for="device in visible" :key="device.id">
-        <div class="rsh-row"><h3><Activity :size="17"/>{{ deviceLabel(device) }}</h3><span :class="device.online ? 'rsh-online' : ''">{{ device.online ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
-        <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ stickVersion(installedVersion(device)) }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : words.offlineLabel}}</small>
+        <div class="rsh-row"><h3><Activity :size="17"/>{{ deviceLabel(device) }}</h3><span :class="reachable(device) ? 'rsh-online' : ''">{{ reachable(device) ? words.online : words.offline }} · {{ words.links[device.transport] || '—' }}</span></div>
+        <small>{{ networkIP(device) || device.id }} · {{ words.version }} {{ stickVersion(installedVersion(device)) }} · {{device.online ? (device.in_call ? words.talking : device.registered ? words.registered : words.waiting) : reachable(device) ? words.waiting : words.offlineLabel}}</small>
         <p v-if="alerts(device).length" role="status" class="fleet-warn">{{issueText(device)}}</p>
         <NodeStability v-if="device.diagnostics?.availability" :diagnostics="device.diagnostics" />
         <div v-if="device.online && device.resources" class="stats">
