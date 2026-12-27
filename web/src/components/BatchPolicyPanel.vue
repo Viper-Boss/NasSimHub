@@ -61,9 +61,13 @@ const locked = computed(() => busy.value || props.disabled)
 const signature = computed(() =>
   JSON.stringify([selected.value, edits.value, payload.value, invalid.value])
 )
+// A disconnect, stale poll or SIM swap must cancel a pending confirmation,
+// even if a later refresh returns the same visible values.
+let generation = 0
 watch(
-  signature,
+  [signature, () => props.disabled],
   () => {
+    generation++
     if (state.value !== 'done') state.value = 'draft'
   },
   { flush: 'sync' }
@@ -92,7 +96,7 @@ function download() {
 async function run(apply: boolean) {
   if (locked.value || invalid.value || !payload.value.length || (apply && state.value !== 'checked'))
     return
-  const original = signature.value
+  const original = generation
   busy.value = true
   try {
     if (
@@ -103,7 +107,7 @@ async function run(apply: boolean) {
       }))
     )
       return
-    if (props.disabled || signature.value !== original) return
+    if (props.disabled || generation !== original || (apply && state.value !== 'checked')) return
     const result = (await writeJSON(
       props.endpoint,
       'POST',
@@ -113,7 +117,7 @@ async function run(apply: boolean) {
       32000
     )) as { count: number }
     if (apply) emit('refresh')
-    if (result.count !== payload.value.length || signature.value !== original) {
+    if (result.count !== payload.value.length || generation !== original) {
       state.value = 'error'
       return
     }

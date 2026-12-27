@@ -15,6 +15,21 @@ test('short flaps, missed pulls and sustained outage recovery', () => {
   assert.deepEqual(update({}, 240000).cleared, [])
 })
 
+test('loss of telemetry cannot resolve an alert or consume its eventual recovery', () => {
+  const update = stableAlerts()
+  const missing = new Set()
+  const available = new Set(['hot'])
+  update({ hot: 1 }, 1000, missing)
+  assert.deepEqual(update({ hot: 1 }, 21000, missing).raised, ['hot'])
+  update({ offline: 1 }, 41000, missing)
+  const lost = update({ offline: 1 }, 61000, missing)
+  assert.deepEqual(lost.cleared, [])
+  assert.deepEqual(lost.active, { offline: 1 })
+  assert.deepEqual(update({}, 81000, available).cleared, [])
+  assert.deepEqual(update({}, 101000, available).cleared, ['hot'])
+  assert.deepEqual(update({}, 121000, available).cleared, [])
+})
+
 test('authenticated management does not promote unavailable service to registered', () => {
   const layers = { management: 'online', network: 'checking', voice: 'waiting' }
   const v = readModuleRoutes(

@@ -444,43 +444,8 @@ func checkStickIncidents(nodes []rustsimbt.DeviceView, check func(string, string
 			{"recovery_paused", "SIM 节点自动恢复已退避"}, {"stale_link", "SIM 节点状态已过期"},
 		} {
 			present := slices.Contains(v.Alerts, item.code)
-			if !present {
-				if item.code == "offline" && v.Layers.Management != "online" {
-					continue
-				}
-				if item.code != "offline" && item.code != "line_pending" && item.code != "stale_link" && v.Availability.State != "online" {
-					continue
-				}
-				switch item.code {
-				case "ims_pending":
-					if v.Layers.IMS != "volte" && v.Layers.IMS != "vowifi" {
-						continue
-					}
-				case "hot":
-					if d.Resources.Temperature == nil {
-						continue
-					}
-				case "modem_reset":
-					if v.SystemHealth == nil || v.SystemHealth.Radio == nil || v.SystemHealth.Radio.Resets == nil {
-						continue
-					}
-				case "disk_risk", "disk_warning", "slow_stop", "recovery_paused", "boot_fault":
-					if v.SystemHealth == nil {
-						continue
-					}
-				case "space":
-					if d.Resources.AppFree == nil {
-						continue
-					}
-				case "data":
-					if d.Resources.DataFree == nil {
-						continue
-					}
-				case "sms":
-					if !d.Registered || !d.Policy.Sync {
-						continue
-					}
-				}
+			if !present && !d.ConfirmedClear(item.code) {
+				continue
 			}
 			check("rustsimhub:"+shortIdentity(d.ID)+":"+item.code, fmt.Sprintf("节点 %d · %s", i+1, item.label), present)
 		}

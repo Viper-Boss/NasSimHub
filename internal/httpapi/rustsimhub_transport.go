@@ -165,7 +165,8 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]bool{"saved": true})
 	case "alert_counts":
-		writeJSON(w, 200, map[string]any{"alerts": api.rustTransport.AlertCounts()})
+		counts, verified := api.rustTransport.AlertSummary()
+		writeJSON(w, 200, map[string]any{"alerts": counts, "verified_clear": verified})
 	case "list":
 		writeJSON(w, 200, map[string]any{"devices": api.rustTransport.List(), "pilot": stickPilot{State: "off"}})
 	case "discover":

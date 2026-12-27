@@ -212,12 +212,24 @@ func (d Diagnostics) serviceView(p *managedPeer) Diagnostics {
 
 // AlertCounts never exports a device identifier, SIM, path or message.
 func (f *Fleet) AlertCounts() map[string]int {
+	counts, _ := f.AlertSummary()
+	return counts
+}
+
+func (f *Fleet) AlertSummary() (map[string]int, []string) {
 	counts := make(map[string]int)
-	for _, p := range f.all() {
+	peers := f.all()
+	if len(peers) == 0 {
+		return counts, []string{}
+	}
+	verified := clearCandidates()
+	for _, p := range peers {
 		p.mu.Lock()
 		d := p.diagnostics
 		d.History = nil
 		view := d.view(p)
+		device := DeviceView{Diagnostics: view, Resources: p.resources, Policy: p.profile.settings(), Online: p.online, Registered: p.online && p.line.State == "registered"}
+		verified = slices.DeleteFunc(verified, func(code string) bool { return !device.ConfirmedClear(code) })
 		alerts := view.Alerts
 		// Status stays immediately unavailable for call control. Suppress
 		// notification noise during short retries and planned maintenance.
@@ -229,5 +241,5 @@ func (f *Fleet) AlertCounts() map[string]int {
 			counts[code]++
 		}
 	}
-	return counts
+	return counts, verified
 }
