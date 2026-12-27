@@ -6,7 +6,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/insomniacslk/dhcp v0.0.0-20260728151720-c308df0fdcef
 	github.com/mdlayher/ndp v1.1.0
-	github.com/things-go/go-socks5 v0.1.1
+	github.com/things-go/go-socks5 v0.1.4
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
