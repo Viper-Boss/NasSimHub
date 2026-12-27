@@ -19,6 +19,9 @@ type hubDocument struct {
 }
 
 type hubOptions struct {
+	Mailbox         bool     `json:"mailbox"`
+	VoiceNotify     bool     `json:"voiceNotify"`
+	LocalVoiceASR   bool     `json:"localVoiceASR"`
 	Maintenance     bool     `json:"maintenance"`
 	MaintenanceFrom string   `json:"maintenanceFrom"`
 	MaintenanceTo   string   `json:"maintenanceTo"`
@@ -59,7 +62,7 @@ func hubParse(data []byte) (hubOptions, error) {
 	if err := dec.Decode(&v); err != nil {
 		return v, err
 	}
-	if !v.validWindow() || v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
+	if v.Mailbox && v.Assistant || v.VoiceNotify && v.Channel == "" || v.LocalVoiceASR && !v.Mailbox || !v.validWindow() || v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
 		return v, errors.New("invalid hub settings")
 	}
 	if _, err := time.LoadLocation(v.Zone); err != nil {
@@ -77,23 +80,24 @@ func hubParse(data []byte) (hubOptions, error) {
 }
 
 type hubRuntime struct {
-	carrier      sync.Mutex
-	upgrades     upgradeLog
-	mu           sync.Mutex
-	fleet        sync.Mutex
-	fs           sync.Mutex
-	save         sync.Mutex
-	options      hubOptions
-	journal      hubJournal
-	busy         bool
-	ready        bool
-	dir          string
-	inbox        sync.Mutex
-	recordings   string
-	greeting     []byte
-	greetingText string
-	failures     map[string]int
-	jobs         map[string]bool
+	customGreeting []byte
+	carrier        sync.Mutex
+	upgrades       upgradeLog
+	mu             sync.Mutex
+	fleet          sync.Mutex
+	fs             sync.Mutex
+	save           sync.Mutex
+	options        hubOptions
+	journal        hubJournal
+	busy           bool
+	ready          bool
+	dir            string
+	inbox          sync.Mutex
+	recordings     string
+	greeting       []byte
+	greetingText   string
+	failures       map[string]int
+	jobs           map[string]bool
 }
 
 // Keep request values out of filesystem paths, including for internal callers.
@@ -182,6 +186,15 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			opts = v
+			if opts.Mailbox {
+				api.hub.mu.Lock()
+				available := len(api.hub.customGreeting) > 0
+				api.hub.mu.Unlock()
+				if !available || api.settingsSecrets == nil || opts.LocalVoiceASR && localRecordingBase() == "" {
+					writeError(w, 409, "not_configured", "请先上传问候语并检查本地转写服务", "")
+					return
+				}
+			}
 			if opts.Assistant && !hubAIReady() {
 				writeError(w, 409, "not_configured", "请先在服务器配置语音服务", "")
 				return
@@ -268,6 +281,9 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 			h.options = opt
 		}
 	}
+	if wav, readErr := api.readVoice(greetingID); readErr == nil {
+		h.customGreeting, _ = greetingPCM(wav)
+	}
 	h.load()
 	if err != nil {
 		h.options.Enabled = false
@@ -294,7 +310,7 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	public.ForwardSeen = nil
 	public.Pending = nil
 	snapshot, _ := json.Marshal(public)
-	state := map[string]any{"ready": h.ready, "assistantReady": hubAIReady(), "voiceReady": len(h.greeting) > 0, "heartbeatReady": hubHeartbeatURL() != "", "busy": h.busy, "journal": json.RawMessage(snapshot)}
+	state := map[string]any{"greetingReady": len(h.customGreeting) > 0, "localVoiceReady": localRecordingBase() != "" && api.settingsSecrets != nil, "ready": h.ready, "assistantReady": hubAIReady(), "voiceReady": len(h.greeting) > 0, "heartbeatReady": hubHeartbeatURL() != "", "busy": h.busy, "journal": json.RawMessage(snapshot)}
 	h.mu.Unlock()
 	backups := h.archives()
 	state["backups"] = backups

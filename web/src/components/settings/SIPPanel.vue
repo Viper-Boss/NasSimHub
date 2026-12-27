@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { bindGroup, syncGroup, routeStages } from '../../utils/householdCalls'
 import { sipText } from '../../i18n/sipMessages'
 import SelectControl from '../SelectControl.vue'
 import { Copy, Network, Phone, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
@@ -35,6 +36,7 @@ function apply(next: SIPStatus) {
   const nextConfig = structuredClone(next.configuration)
   nextConfig.extensions ||= []
   nextConfig.lines ||= []
+  nextConfig.groups ||= []
   for (const phone of nextConfig.extensions) phone.allowed_lines ||= []
   for (const route of nextConfig.lines) {
     route.ring ||= []
@@ -66,6 +68,7 @@ function addPhone() {
 
 function removePhone(number: string) {
   if (!config.value) return
+  for(const group of config.value.groups||[])group.members=group.members.filter(n=>n!==number)
   config.value.extensions = config.value.extensions.filter(phone => phone.number !== number)
   for (const route of config.value.lines) {
     route.ring = route.ring.filter(extension => extension !== number)
@@ -83,6 +86,7 @@ function renamePhone(phone: SIPExtension, event: Event) {
     route.ring = route.ring.map(value => value === phone.number ? number : value)
     route.fallback = route.fallback?.map(value => value === phone.number ? number : value)
   }
+  for(const group of config.value.groups||[])group.members=group.members.map(n=>n===phone.number?number:n)
   phone.number = number
   phone.password = ''
 }
@@ -91,6 +95,7 @@ function ensurePrimary(route: SIPLineRoute) {
   if (!route.ring.length) {
     route.fallback = []
     route.allow_transfer = false
+    route.no_answer = undefined
   }
 }
 
@@ -132,8 +137,28 @@ function phoneState(number: string) {
   return w('Registration unknown')
 }
 
+const groupChoices=computed(()=>[{value:'',label:w('Choose individual extensions')},...(config.value?.groups||[]).map(g=>({value:g.id,label:g.name||w('New group')}))])
+const onMiss=computed(()=>[{value:'',label:w('Follow the global assistant')},{value:'manual',label:w('Keep ringing on other devices')},{value:'mailbox',label:w('Send to voicemail')}])
+function addGroup(){
+ const groups=config.value?.groups
+ if(!groups||groups.length>=32)return
+ let i=1
+ while(groups.some(g=>g.id==='group-'+i))i++
+ groups.push({id:'group-'+i,name:w('New group')+' '+i,members:[]})
+}
+function moveMember(id:string,index:number){
+ const group=config.value?.groups?.find(g=>g.id===id)
+ if(!config.value||!group||index<1)return
+ const [member]=group.members.splice(index,1)
+ if(member)group.members.splice(index-1,0,member)
+ syncGroup(config.value,id)
+}
 async function save() {
   if (!config.value || !status.value || saving.value) return
+  if(config.value.groups?.some(g=>!g.members.length||!g.name.trim())){
+    error.value=w('Give each group a name and at least one extension.')
+    return
+  }
   if (config.value.lines.some(route => route.ring_seconds != null && (!Number.isInteger(route.ring_seconds) || route.ring_seconds < 4 || route.ring_seconds > 30))) {
     error.value = w('Use a ring duration of 4 to 30 whole seconds.')
     return
@@ -221,6 +246,26 @@ onMounted(() => void load())
           </div>
         </article>
       </div>
+      <div class="sip-card" v-if="config.extensions.length">
+        <div class="sip-card-title"><h3>{{w('Intercom and groups')}}</h3>
+          <button type="button" class="secondary-button" :disabled="(config.groups?.length||0)>=32" @click="addGroup"><Plus :size="15"/>{{w('New group')}}</button>
+        </div>
+        <p>{{w('Dial the extension directly for an internal call. No SIM or outside prefix is used.')}}</p>
+        <div class="sip-directory"><div v-for="e in config.extensions" :key="e.number">
+          <strong>{{e.number}}</strong><span>{{e.name||w('Extension')}}</span><small>{{phoneState(e.number)}}</small>
+        </div></div>
+        <article v-for="group in config.groups" :key="group.id" class="sip-extension">
+          <div class="sip-row"><input v-model.trim="group.name" :aria-label="w('Group name')" maxlength="32"/>
+            <button class="icon-button" type="button" :disabled="config.lines.some(r=>r.group_id===group.id)" :aria-label="w('Remove group')" @click="config.groups=config.groups?.filter(g=>g!==group)"><Trash2 :size="15"/></button>
+          </div>
+          <div class="sip-checks"><label v-for="e in config.extensions" :key="e.number">
+            <input type="checkbox" class="ui-check" v-model="group.members" :value="e.number" @change="syncGroup(config,group.id)"/>
+            {{e.number}} {{e.name}}
+          </label></div>
+          <div class="sip-checks"><button v-for="(number,index) in group.members" :key="number" type="button" class="secondary-button" :disabled="!index" @click="moveMember(group.id,index)">{{index+1}} · {{number}} ↑</button></div>
+          <p>{{ w('Used by') }} · {{ config.lines.filter(r=>r.group_id===group.id).map(r=>label(r.line_id)).join(' / ') || '—' }}</p>
+        </article>
+      </div>
       <div class="sip-card">
         <div class="sip-card-title"><h3>{{ w('SIM routes and ringing') }}</h3></div>
         <div class="sip-row"><SelectControl v-model="lineToAdd" :label="w('Select a SIM line')" :options="[{value: '', label: w('Select a SIM line')}, ...remaining.map(line => ({value: line.id, label: line.label}))]" /><button class="secondary-button" :disabled="!lineToAdd" @click="addLine"><Plus :size="16" />{{ w('Add line') }}</button></div>
@@ -232,10 +277,11 @@ onMounted(() => void load())
               <input :value="route.ring_seconds || ''" type="number" min="4" max="30" step="1" :placeholder="w('Auto')" @input="route.ring_seconds = Number(($event.target as HTMLInputElement).value) || undefined" />
             </label>
           </div>
+          <SelectControl :model-value="route.group_id||''" :label="w('First group')" :options="groupChoices" @update:model-value="bindGroup(config,route,$event)"/>
           <div class="sip-mode">
             <button v-for="mode in [false, true]" :key="String(mode)" type="button" :aria-pressed="!!route.sequential === mode" @click="route.sequential = mode">{{ mode ? w('Ring in order') : w('Ring together') }}</button>
           </div>
-          <div>
+          <div v-if="!route.group_id">
             <small>{{ w('First group') }}</small>
             <div class="sip-checks">
               <label v-for="phone in config.extensions" :key="phone.number">
@@ -246,7 +292,7 @@ onMounted(() => void load())
             <p v-if="!config.extensions.length" class="sip-info">{{ w('Add an extension first.') }}</p>
           </div>
           <template v-if="route.ring.length">
-            <div v-if="route.sequential" class="sip-checks">
+            <div v-if="route.sequential && !route.group_id" class="sip-checks">
               <button v-for="(ext, index) in route.ring" :key="ext" type="button" class="secondary-button" :disabled="index === 0" :aria-label="w('Move earlier') + ' ' + ext" @click="moveEarlier(route, index)">{{ index + 1 }} · {{ ext }} {{ index ? '↑' : '' }}</button>
             </div>
             <div>
@@ -259,7 +305,14 @@ onMounted(() => void load())
               </div>
               <p class="sip-info">{{ w('Later groups ring only if the caller is still waiting. Auto shares 30 seconds across stages, with at least 4 seconds each.') }}</p>
             </div>
+            <div class="sip-grid"><label>{{w('After the last stage')}}<SelectControl :model-value="route.no_answer||''" :label="w('After the last stage')" :options="onMiss" @update:model-value="route.no_answer=$event" /></label></div>
+            <p v-if="route.no_answer==='mailbox'">{{w('Enable voicemail and prepare a greeting in Gateway health. If unavailable, manual answering stays active.')}}</p>
+            <ol class="sip-flow"><li v-for="(stage,i) in routeStages(route)" :key="i">
+              <small>{{stage.start}}–{{stage.end}} s</small>
+              <b>{{stage.members.map(n=>config?.extensions.find(e=>e.number===n)?.name||n).join(' + ')}}</b>
+            </li><li><small>{{w('No answer')}}</small><b>{{onMiss.find(o=>o.value===(route.no_answer||''))?.label}}</b></li></ol>
             <label class="sip-toggle"><input v-model="route.allow_transfer" type="checkbox" class="ui-check" />{{ w('Allow transfers during SIM calls') }}</label>
+            <p v-if="route.allow_transfer" class="sip-info">{{ w('Private consultation: ***extension#. When answered press # to transfer, or * to return. No confirmation in 60 s returns to the original phone.') }}</p>
             <p v-if="route.allow_transfer" class="sip-info">{{ w('On the desk phone dial **, the extension or six-digit code, then #. Get a code from the active call in the web or iOS client. Keep the desk phone connected until the other device accepts.') }}</p>
           </template>
         </article>
@@ -270,6 +323,13 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
+.sip-directory,.sip-flow{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0}
+.sip-flow li,.sip-directory>div{display:grid;align-content:center;gap:4px;padding:10px 14px;border-radius:10px;background:var(--accent-soft);overflow-wrap:anywhere;max-width:100%}
+.sip-directory>div{flex:1 0 min(140px,100%);border:1px solid var(--border);background:var(--surface)}
+.sip-directory strong{font-size:20px;color:var(--accent);font-variant-numeric:tabular-nums}
+.sip-directory small,.sip-flow small{color:var(--muted)}
+.sip-flow li{font-size:13px;border-left:2px solid var(--accent)}
+.sip-flow li:last-child{background:var(--surface);border:1px dashed var(--border)}
 .sip-panel{display:grid;gap:16px;max-width:1080px;margin:auto}
 .sip-header,.sip-card-title,.sip-row,.sip-footer,.sip-extension-name{display:flex;gap:12px;align-items:center}
 .sip-header h2,.sip-card h3{margin:0;font-size:17px}

@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package httpapi
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/human-agent65535/modemdeck/internal/siphub"
+	"github.com/human-agent65535/modemdeck/internal/store"
+)
+
+var errVoice = errors.New("voice clip unavailable")
+
+func (opt hubOptions) answering() bool { return opt.Assistant || opt.Mailbox }
+
+// The per-line choice never enables answering or transcription on its own.
+func homeAnswer(opt hubOptions, c store.Call, elapsed time.Duration, prepared bool, p siphub.IncomingPlan) string {
+	if action := hubCallRule(opt, c, elapsed, false); action == "reject" {
+		return action
+	}
+	if p.Busy || p.Action == "manual" || !opt.answering() {
+		return ""
+	}
+	delay := time.Duration(opt.Delay) * time.Second
+	if p.RingTime > 0 {
+		if p.Action == "mailbox" {
+			delay = p.RingTime
+		} else {
+			delay = max(delay, p.RingTime)
+		}
+	}
+	if elapsed < delay {
+		return ""
+	}
+	opt.Assistant = true
+	return hubCallRule(opt, c, delay+time.Minute, prepared)
+}
+
+// Restrict uploaded prompts to uncompressed mono WAV, strip all metadata
+// and normalize once to the 24 kHz PCM input used by the media link.
+func greetingPCM(wav []byte) ([]byte, error) {
+	if len(wav) < 44 || len(wav) > 2500000 || string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" || uint64(binary.LittleEndian.Uint32(wav[4:]))+8 != uint64(len(wav)) {
+		return nil, errVoice
+	}
+	var audio []byte
+	rate := 0
+	for b := wav[12:]; len(b) > 0; {
+		if len(b) < 8 {
+			return nil, errVoice
+		}
+		size := int64(binary.LittleEndian.Uint32(b[4:]))
+		if size+8+size%2 > int64(len(b)) {
+			return nil, errVoice
+		}
+		part := b[8 : 8+size]
+		switch string(b[:4]) {
+		case "fmt ":
+			if rate != 0 || size < 16 || binary.LittleEndian.Uint16(part) != 1 || binary.LittleEndian.Uint16(part[2:]) != 1 || binary.LittleEndian.Uint16(part[12:]) != 2 || binary.LittleEndian.Uint16(part[14:]) != 16 {
+				return nil, errVoice
+			}
+			rate = int(binary.LittleEndian.Uint32(part[4:]))
+			if rate != 8000 && rate != 16000 && rate != 24000 && rate != 44100 && rate != 48000 {
+				return nil, errVoice
+			}
+		case "data":
+			if audio != nil {
+				return nil, errVoice
+			}
+			audio = part
+		}
+		b = b[8+size+size%2:]
+	}
+	if rate == 0 || len(audio) < 2*rate || len(audio) > rate*2*25 || len(audio)%2 != 0 {
+		return nil, errVoice
+	}
+	out := make([]byte, int(int64(len(audio)/2)*24000/int64(rate))*2)
+	voiced := 0
+	for i := 0; i < len(out)/2; i++ {
+		offset := int64(i) * int64(rate)
+		a := int(offset / 24000)
+		b := min(a+1, len(audio)/2-1)
+		fraction := int(offset % 24000)
+		left := int(int16(binary.LittleEndian.Uint16(audio[a*2:])))
+		right := int(int16(binary.LittleEndian.Uint16(audio[b*2:])))
+		v := (left*(24000-fraction) + right*fraction) / 24000
+		if v > 64 || v < -64 {
+			voiced++
+		}
+		binary.LittleEndian.PutUint16(out[i*2:], uint16(int16(v)))
+	}
+	if voiced < 1200 {
+		return nil, errVoice
+	}
+	return out, nil
+}
+
+const greetingID = "greeting"
+
+func (api *API) voicePath(id string) string {
+	if api.hub.dir == "" || id != greetingID && (len(id) != 36 || uuid.Validate(id) != nil) {
+		return ""
+	}
+	return filepath.Join(api.hub.dir, "voicemail", id+".json")
+}
+func (api *API) writeVoice(id string, data []byte) error {
+	path := api.voicePath(id)
+	if path == "" || api.settingsSecrets == nil || len(data) == 0 || len(data) > 10<<20 {
+		return errVoice
+	}
+	nonce, body, e := api.settingsSecrets.Seal(data, []byte("voice/v1/"+id))
+	if e != nil {
+		return e
+	}
+	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return e
+	}
+	return writeHomeSIMJSON(path, hubEnvelope{nonce, body})
+}
+func (api *API) readVoice(id string) ([]byte, error) {
+	path := api.voicePath(id)
+	if path == "" || api.settingsSecrets == nil {
+		return nil, errVoice
+	}
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Size() > 15<<20 {
+		return nil, errVoice
+	}
+	data, e := os.ReadFile(path)
+	var enc hubEnvelope
+	if e != nil || json.Unmarshal(data, &enc) != nil {
+		return nil, errVoice
+	}
+	return api.settingsSecrets.Open(enc.Nonce, enc.Payload, []byte("voice/v1/"+id))
+}
+
+func (api *API) removeVoice(id string) error {
+	path := api.voicePath(id)
+	if path == "" || id == greetingID {
+		return errVoice
+	}
+	e := os.Remove(path)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	return e
+}
+func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Action string `json:"action"`
+		ID     string `json:"id"`
+		WAV    []byte `json:"wav"`
+		Notice bool   `json:"notice"`
+	}
+	if !decodeJSONBodyWithLimit(w, r, &req, 3500000) {
+		return
+	}
+	h := &api.hub
+	if !h.initialized() || api.settingsSecrets == nil {
+		writeError(w, 409, "not_ready", "留言存储未就绪", "")
+		return
+	}
+	switch req.Action {
+	case "greeting":
+		pcm, e := greetingPCM(req.WAV)
+		if !req.Notice || e != nil {
+			writeError(w, 400, "invalid_audio", "请使用已告知录音的单声道 16 位 PCM WAV，时长 1 至 25 秒", "")
+			return
+		}
+		h.fs.Lock()
+		defer h.fs.Unlock()
+		if api.writeVoice(greetingID, hubWave(24000, pcm)) != nil {
+			writeError(w, 503, "storage_error", "问候语保存失败", "")
+			return
+		}
+		h.mu.Lock()
+		h.customGreeting = pcm
+		h.mu.Unlock()
+	case "listen":
+		if req.ID != greetingID {
+			found := false
+			for _, n := range api.hubInbox() {
+				if n.VoiceID == req.ID && req.ID != "" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				writeError(w, 404, "not_found", "未找到留言", "")
+				return
+			}
+		}
+		audio, e := api.readVoice(req.ID)
+		if e != nil {
+			writeError(w, 404, "not_found", "音频不存在或无法解密", "")
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(audio)
+		return
+	case "delete":
+		if req.ID == greetingID || req.ID == "" || api.deleteVoiceNote(req.ID) != nil {
+			writeError(w, 409, "not_found", "留言不存在或删除失败", "")
+			return
+		}
+	default:
+		writeError(w, 400, "invalid_argument", "操作不可用", "")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+func (api *API) deleteVoiceNote(id string) error {
+	h := &api.hub
+	h.inbox.Lock()
+	defer h.inbox.Unlock()
+	notes, e := api.readNotes()
+	if e != nil {
+		return e
+	}
+	for i, n := range notes {
+		if n.VoiceID == id {
+			if err := api.writeNotesLocked(append(notes[:i], notes[i+1:]...)); err != nil {
+				return err
+			}
+			return api.removeVoice(id)
+		}
+	}
+	return errVoice
+}
+func (api *API) finishVoice(n hubNote) error {
+	api.hub.inbox.Lock()
+	defer api.hub.inbox.Unlock()
+	notes, err := api.readNotes()
+	if err != nil {
+		return err
+	}
+	for i, old := range notes {
+		if n.VoiceID != "" && n.VoiceID == old.VoiceID && n.Call == old.Call {
+			notes[i] = n
+			return api.writeNotesLocked(notes)
+		}
+	}
+	return errVoice
+}
+
+func (api *API) storeVoicemail(ctx context.Context, call string, wav []byte, opt hubOptions) {
+	h := &api.hub
+	id := uuid.NewString()
+	n := hubNote{At: time.Now().UnixMilli(), Call: call, VoiceID: id, Source: "来电留言"}
+	if err := api.writeVoice(id, wav); err != nil {
+		h.event("warning", "留言音频未能写入，请检查存储")
+		return
+	}
+	if err := api.saveNote(n); err != nil {
+		_ = api.removeVoice(id)
+		h.event("warning", "语音留言保存失败")
+		return
+	}
+	h.event("ok", "新语音留言已保存")
+	live := h.config()
+	if !live.answering() || live.Assistant != opt.Assistant || live.LocalVoiceASR != opt.LocalVoiceASR {
+		return
+	}
+	if opt.Assistant || opt.LocalVoiceASR {
+		h.mu.Lock()
+		h.jobs[id] = true
+		h.mu.Unlock()
+		defer func() { h.mu.Lock(); delete(h.jobs, id); h.mu.Unlock() }()
+		result, e := analyzeRecording(ctx, call, n.Source, "message.wav", wav, opt.LocalVoiceASR)
+		if e == nil {
+			result.VoiceID = id
+			result.At = n.At
+			if api.finishVoice(result) != nil {
+				return
+			}
+			n = result
+		} else {
+			h.event("warning", "转写未完成，可直接收听原始留言")
+		}
+	}
+	live = h.config()
+	if !live.answering() || live.Channel != opt.Channel || opt.Channel == "" {
+		return
+	}
+	if opt.PushSummary && live.PushSummary && opt.Assistant && live.Assistant && strings.TrimSpace(n.Summary) != "" && !live.quiet(time.Now()) {
+		api.hubPush(ctx, opt.Channel, "NasSimHub 来电摘要", safeBrief(n.Summary))
+	} else if opt.VoiceNotify && live.VoiceNotify {
+		h.enqueueNotice(live, []string{"收到一条新语音留言，请在语音信箱收听。"}, time.Now())
+	}
+}

@@ -435,6 +435,7 @@ export type CallRecording = {
 export type RecordingStatus = Exclude<CallRecordingStatus, 'off'>
 
 export type RecordingEntry = {
+  protected?: boolean
   id: string
   call_id: string
   segment_index: number
@@ -793,7 +794,7 @@ export type CallBatchAction =
   | 'unfavorite'
   | 'delete'
 
-export type RecordingBatchAction = 'favorite' | 'unfavorite' | 'delete'
+export type RecordingBatchAction = 'protect' | 'unprotect' | 'favorite' | 'unfavorite' | 'delete'
 
 export type ContactRevision = {
   id: string

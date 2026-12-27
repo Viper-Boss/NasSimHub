@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { audioWord } from '../i18n/audioReview'
+import VoiceMeter from './VoiceMeter.vue'
 import CallReplay from './CallReplay.vue'
 import {fleetWord} from '../i18n/fleetHealth'
 import { readTiming } from '../utils/callReplay'
@@ -67,6 +68,7 @@ function metrics(row:Metrics,live=false){
       <dl class="quality-metrics" :title="hubWord('qualityScope')+' '+hubWord('audioScope')">
         <div v-for="[label,value] in metrics(q,true)" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
       </dl>
+      <VoiceMeter v-if="q.sound" :sound="q.sound" :down-loss="q.loss" :down-jitter="q.jitter"/>
       <small v-if="rating(q)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(q)}} / 100</small>
       <p v-if="q.issue" role="status">{{issueName(q.issue)}}</p>
     </div>
@@ -88,6 +90,7 @@ function metrics(row:Metrics,live=false){
             <div v-for="[label,value] in metrics(r)" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
           </dl>
           <small v-if="rating(r)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(r)}} / 100</small>
+          <VoiceMeter v-if="r.sound?.up && r.sound?.down" :sound="r.sound" :down-loss="r.loss" :down-jitter="r.jitter" history/>
           <div v-if="r.history" class="history">
             <small>{{fleetWord(locale,'peakSpan')}} {{r.history.span}}</small>
             <div v-for="(series,i) in [r.history.up,r.history.down]" :key="i" class="history-channel">

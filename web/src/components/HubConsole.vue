@@ -10,6 +10,7 @@ import { getHubData, putHubData } from '../api/hubExtras'
 import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
 import { requestConfirmation } from '../state/confirmation'
+import MailboxClip from './MailboxClip.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
 defineProps<{tab:string}>()
@@ -77,8 +78,8 @@ async function save(){
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
-  if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
-  if((p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary||p.voiceNotify)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
+  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
   finally{working.value=false}
@@ -225,14 +226,18 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <h3><Headphones :size="19"/>{{t.voice}}</h3>
           <b class="badge">{{!status?.assistantReady?t.noProvider:status.voiceReady?t.ready:form.assistant?t.waiting:t.provider}}</b>
           <p>{{ t.voiceHint }}</p><p v-if="!status?.assistantReady">{{t.config}}</p>
-          <label class="check"><input v-model="form.assistant" class="ui-check" type="checkbox" :disabled="!status?.assistantReady&&!form.assistant">{{t.autoAnswer}}</label>
+          <MailboxClip id="greeting" :ready="!!status?.greetingReady" @refresh="refreshJournal"/>
+          <label class="check"><input v-model="form.mailbox" class="ui-check" type="checkbox" :disabled="!status?.greetingReady&&!form.mailbox" @change="form.mailbox?(form.assistant=form.pushSummary=false):(form.localVoiceASR=false)">{{t.customClip}}</label>
+          <label v-if="form.mailbox" class="check"><input v-model="form.localVoiceASR" class="ui-check" type="checkbox" :disabled="!status?.localVoiceReady&&!form.localVoiceASR">{{t.localOnly}}</label>
+          <label class="check"><input v-model="form.assistant" @change="form.assistant&&(form.mailbox=form.localVoiceASR=false)" class="ui-check" type="checkbox" :disabled="!status?.assistantReady&&!form.assistant">{{t.autoAnswer}}</label>
           <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
           <div class="row">
             <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
             <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
           </div>
-          <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
-          <label class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
+          <label v-if="!form.mailbox">{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
+          <label class="check"><input v-model="form.voiceNotify" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.voiceNotify">{{t.pushNotice}}</label>
+          <label v-if="!form.mailbox" class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
           <SelectControl v-model="form.channel" :label="t.channel" :options="channels"/>
           <p>{{ t.channelHint }}</p>
         </section>
@@ -255,10 +260,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
       <section class="box"><h3><Voicemail :size="18"/>{{t.inbox}}<button v-if="status?.inbox?.length" type="button" class="text-button" @click="action('clear-inbox')">{{t.clear}}</button></h3>
         <p>{{t.noteHint}}</p>
         <div v-if="!status?.inbox?.length" class="empty">{{t.noNotes}}</div>
-        <article v-for="item in status?.inbox" :key="item.at">
-          <b>{{item.source}} · {{date(item.at)}}</b><p>{{item.summary||t.noSummary}}</p>
-          <details><summary class="ui-disclosure-summary">{{t.text}}</summary><p>{{item.transcript}}</p></details>
-          <RouterLink to="/recordings"><ChevronRight :size="15"/>{{t.asr}}</RouterLink>
+        <article v-for="item in status?.inbox" :key="item.voice_id||item.call+item.at">
+          <b>{{item.source}} · {{date(item.at)}}</b><p>{{item.summary||(item.transcript?t.noSummary:t.audioOnly)}}</p>
+          <MailboxClip v-if="item.voice_id" :id="item.voice_id" ready @refresh="refreshJournal"/>
+          <div v-if="item.tasks?.length"><strong>{{t.actions}}</strong><ul><li v-for="task in item.tasks" :key="task">{{task}}</li></ul></div>
+          <details v-if="item.transcript"><summary class="ui-disclosure-summary">{{t.text}}</summary><p>{{item.transcript}}</p></details>
+          <RouterLink v-if="item.segment" to="/recordings"><ChevronRight :size="15"/>{{t.asr}}</RouterLink>
         </article>
       </section>
     </template>

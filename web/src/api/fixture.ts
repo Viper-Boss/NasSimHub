@@ -346,6 +346,7 @@ const calls: CallRecord[] = [
   }
 ]
 const deletedRecordingIDs = new Set<string>()
+const protectedRecordings = new Set<string>()
 const favoriteRecordingCallIDs = new Set<string>(['call-1'])
 
 const diagnosticLogFixtures: DiagnosticLogEntry[] = [
@@ -2569,6 +2570,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
               size_bytes: 16044,
               playable: true,
               favorite: favoriteRecordingCallIDs.has(call.id),
+              protected: protectedRecordings.has(`recording-${call.id}`),
               content_type: 'audio/wav',
               download_url: recordingFixtureURL(),
               call
@@ -2709,7 +2711,10 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         if (!calls.some(call => call.id === recording.call_id)) {
           throw new ApiError('通话记录不存在', 404)
         }
-        if (action === 'delete') {
+        if (action==='protect')protectedRecordings.add(recording.id)
+        else if(action==='unprotect')protectedRecordings.delete(recording.id)
+        else if (action === 'delete') {
+          if(protectedRecordings.has(recording.id))throw new ApiError('录音受保护',409)
           deletedRecordingIDs.add(recording.id)
         } else if (action === 'favorite') {
           favoriteRecordingCallIDs.add(recording.call_id)

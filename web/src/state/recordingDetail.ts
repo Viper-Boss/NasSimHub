@@ -48,6 +48,15 @@ export async function reconcileDetail(hasMore: boolean, isCurrent: () => boolean
   }
 }
 
+export async function protectRecording(recording:{call_id:string;id:string},enabled:boolean){
+  const owner=recordingCatalogOwner()
+  await gateway.updateRecordings(enabled?'protect':'unprotect',[recording])
+  if(owner!==recordingCatalogOwner())return
+  for(const item of [recordingCatalogState.detail,...recordingCatalogState.data]){
+    if(item&&recordingKey(item)===recordingKey(recording))item.protected=enabled
+  }
+}
+
 export async function setRecordingsFavorite(
   recordings: Array<{ call_id: string; id: string }>,
   favorite: boolean

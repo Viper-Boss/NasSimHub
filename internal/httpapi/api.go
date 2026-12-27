@@ -772,6 +772,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.hubStatus)
 	case "/api/v1/settings/hub/action":
 		api.postOnly(response, request, api.hubAction)
+	case "/api/v1/settings/hub/voicemail":
+		api.postOnly(response, request, api.voicemailRequest)
 	case "/api/v1/settings/hub/assistant":
 		api.postOnly(response, request, api.hubAssistantAction)
 	case "/api/v1/settings/homesim/forwarders":

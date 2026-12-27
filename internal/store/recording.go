@@ -116,10 +116,11 @@ type RecordingCall struct {
 }
 
 type RecordingEntry struct {
-	Segment  RecordingSegment `json:"segment"`
-	Call     RecordingCall    `json:"call"`
-	Playable bool             `json:"playable"`
-	Favorite bool             `json:"favorite"`
+	Protected bool             `json:"protected"`
+	Segment   RecordingSegment `json:"segment"`
+	Call      RecordingCall    `json:"call"`
+	Playable  bool             `json:"playable"`
+	Favorite  bool             `json:"favorite"`
 }
 
 type RecordingIdentity struct {
@@ -792,7 +793,7 @@ func (s *Store) RecordingEntries(
 		recording.size_bytes, recording.relative_path, recording.failure_code,
 		recording.created_at, recording.updated_at,
 		CAST(COALESCE(recording.started_at, recording.created_at) AS TEXT),
-		%s,
+		%s, EXISTS(SELECT 1 FROM recording_protection lock WHERE lock.segment=recording.id),
 		call.line_id, call.endpoint_line_id, call.local_phone, call.line_imsi, call.line_iccid,
 		call.direction, call.remote_number,
 		%s, %s,
@@ -1054,7 +1055,8 @@ func (s *Store) DeleteRecordingSegment(
 	result, err := transaction.ExecContext(
 		ctx,
 		`DELETE FROM modemdeck_call_recordings
-		 WHERE call_id = ? AND id = ? AND status NOT IN (?, ?)`,
+		 WHERE call_id = ? AND id = ? AND status NOT IN (?, ?)
+         AND NOT EXISTS(SELECT 1 FROM recording_protection WHERE segment=modemdeck_call_recordings.id)`,
 		callID,
 		segmentID,
 		RecordingSegmentPending,
@@ -1425,7 +1427,7 @@ func scanRecordingEntry(scanner recordingSegmentScanner) (RecordingEntry, error)
 		&segmentCreated,
 		&segmentUpdate,
 		&sortRecordedAt,
-		&favorite,
+		&favorite, &entry.Protected,
 		&lineID,
 		&endpointLineID,
 		&localPhone,

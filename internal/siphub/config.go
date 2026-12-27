@@ -25,14 +25,20 @@ var (
 // Configuration represents a private household PBX. AdministratorID binds
 // cellular access to an existing NasSimHub user; the user must still have
 // permission to access a line at the instant a command is executed.
+type ExtensionGroup struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+}
 type Configuration struct {
-	Enabled         bool        `json:"enabled"`
-	AdministratorID string      `json:"administrator_id"`
-	ListenIP        string      `json:"listen_ip"`
-	Port            int         `json:"port"`
-	PhoneNetwork    string      `json:"phone_network"`
-	Extensions      []Extension `json:"extensions"`
-	Lines           []LineRoute `json:"lines"`
+	Groups          []ExtensionGroup `json:"groups,omitempty"`
+	Enabled         bool             `json:"enabled"`
+	AdministratorID string           `json:"administrator_id"`
+	ListenIP        string           `json:"listen_ip"`
+	Port            int              `json:"port"`
+	PhoneNetwork    string           `json:"phone_network"`
+	Extensions      []Extension      `json:"extensions"`
+	Lines           []LineRoute      `json:"lines"`
 }
 
 type Extension struct {
@@ -44,6 +50,8 @@ type Extension struct {
 }
 
 type LineRoute struct {
+	GroupID       string   `json:"group_id,omitempty"`
+	NoAnswer      string   `json:"no_answer,omitempty"`
 	LineID        string   `json:"line_id"`
 	Selector      int      `json:"selector"`
 	Ring          []string `json:"ring"`
@@ -113,7 +121,30 @@ func (c Configuration) Validate() error {
 			return bad("default line must be allowed")
 		}
 	}
+	if len(c.Groups) > 32 {
+		return bad("too many extension groups")
+	}
+	groups := map[string][]string{}
+	for _, group := range c.Groups {
+		if !simLineID.MatchString(group.ID) || groups[group.ID] != nil || len(group.Members) == 0 || len(group.Name) > 128 || strings.TrimSpace(group.Name) == "" || strings.ContainsAny(group.Name, "\r\n\x00") {
+			return bad("invalid extension group")
+		}
+		seen := map[string]bool{}
+		for _, n := range group.Members {
+			if !extensions[n] || seen[n] {
+				return bad("invalid extension member")
+			}
+			seen[n] = true
+		}
+		groups[group.ID] = group.Members
+	}
 	for _, route := range c.Lines {
+		if route.GroupID != "" && (groups[route.GroupID] == nil || !slices.Equal(groups[route.GroupID], route.Ring)) {
+			return bad("group has changed")
+		}
+		if (route.NoAnswer != "" && route.NoAnswer != "manual" && route.NoAnswer != "mailbox") || (len(route.Ring) == 0 && route.NoAnswer != "") {
+			return bad("invalid unanswered action")
+		}
 		seen := make(map[string]bool, len(route.Ring))
 		if (route.RingSeconds != 0 && (route.RingSeconds < 4 || route.RingSeconds > 30)) ||
 			(len(route.Ring) == 0 && (len(route.Fallback) != 0 || route.AllowTransfer)) {
@@ -183,6 +214,10 @@ func (c Configuration) RingGroup(lineID string) []string {
 }
 
 func (c Configuration) clone() Configuration {
+	c.Groups = slices.Clone(c.Groups)
+	for i := range c.Groups {
+		c.Groups[i].Members = slices.Clone(c.Groups[i].Members)
+	}
 	c.Extensions = slices.Clone(c.Extensions)
 	c.Lines = slices.Clone(c.Lines)
 	for i := range c.Extensions {

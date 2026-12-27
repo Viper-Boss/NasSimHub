@@ -154,6 +154,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/hub/data":                    advAdmin,
 	"/api/v1/settings/hub/status":                  advAdmin,
 	"/api/v1/settings/hub/action":                  advAdmin,
+	"/api/v1/settings/hub/voicemail":               advAdmin,
 	"/api/v1/settings/hub/assistant":               advAdmin,
 	"/api/v1/settings/homesim/forwarders":          advAdmin,
 

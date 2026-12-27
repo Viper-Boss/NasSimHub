@@ -129,6 +129,9 @@ func (d *featureDigits) input(digit string) (forward, target string) {
 	if digit == "#" {
 		number := strings.TrimPrefix(d.value, "**")
 		*d = featureDigits{}
+		if strings.HasPrefix(number, "*") && extensionNumber.MatchString(number[1:]) {
+			return "", number
+		}
 		if extensionNumber.MatchString(number) || handoffCode.MatchString(number) {
 			return "", number
 		}
@@ -185,10 +188,12 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 	var handoffDone <-chan struct{}
 	var handoffExpiry <-chan time.Time
 	var pending *ringPhone
+	var consulting bool
 	var answered, ended <-chan struct{}
 	var expires <-chan time.Time
 	clear := func() {
 		pending = nil
+		consulting = false
 		answered, ended, expires = nil, nil, nil
 	}
 	defer func() {
@@ -263,7 +268,9 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 					handoff, handoffDone = h, h.Done()
 					handoffExpiry = time.After(90 * time.Second)
 				}
-			} else if route.canTransfer(current.extension, target) {
+			} else if route.canTransfer(current.extension, strings.TrimPrefix(target, "*")) {
+				consulting = strings.HasPrefix(target, "*")
+				target = strings.TrimPrefix(target, "*")
 				pending = g.ringOne(ctx, target, current.extension)
 				if pending != nil {
 					answered, ended = pending.leg.answered, pending.leg.ended
@@ -295,7 +302,14 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 			if err := g.backend.Authorize(ctx, identity); err != nil {
 				return err
 			}
-			moved, err := g.replacePhone(ctx, bridge, current.id, pending.id)
+			var moved bool
+			var err error
+			if consulting {
+				feature = featureDigits{}
+				moved, err = g.consult(ctx, identity, callID, bridge, current, pending, fail)
+			} else {
+				moved, err = g.replacePhone(ctx, bridge, current.id, pending.id)
+			}
 			if err != nil {
 				return err
 			}

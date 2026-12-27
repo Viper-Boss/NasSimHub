@@ -508,7 +508,7 @@ function handleConnectionState(
     if(!endQuality)void import('./quality').then(({observeQuality})=>{
       if(token===generation&&peer===connection&&!endQuality) {
         endQuality=observeQuality(()=>peer, callMediaState,
-          ()=>[microphonePipeline?.context, remoteStream, remoteAudio], activeObservedAt)
+          ()=>[microphonePipeline?.context, remoteStream, remoteAudio,microphonePipeline?.meter], activeObservedAt)
       }
     }).catch(()=>{ /* An unavailable diagnostic chunk must never interrupt audio. */ })
     callMediaState.error = ''

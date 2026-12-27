@@ -19,12 +19,16 @@ import (
 )
 
 type hubNote struct {
-	Segment    string `json:"segment,omitempty"`
-	At         int64  `json:"at"`
-	Call       string `json:"call"`
-	Transcript string `json:"transcript"`
-	Summary    string `json:"summary"`
-	Source     string `json:"source"`
+	VoiceID    string      `json:"voice_id,omitempty"`
+	Cues       []speechCue `json:"cues,omitempty"`
+	Tasks      []string    `json:"tasks,omitempty"`
+	Local      bool        `json:"local,omitempty"`
+	Segment    string      `json:"segment,omitempty"`
+	At         int64       `json:"at"`
+	Call       string      `json:"call"`
+	Transcript string      `json:"transcript"`
+	Summary    string      `json:"summary"`
+	Source     string      `json:"source"`
 }
 type hubEnvelope struct{ Nonce, Payload []byte }
 
@@ -65,6 +69,17 @@ func (api *API) clearHubInbox() error {
 	if h.dir == "" {
 		return errors.New("no inbox")
 	}
+	notes, readErr := api.readNotes()
+	if readErr != nil {
+		return readErr
+	}
+	for _, n := range notes {
+		if n.VoiceID != "" {
+			if err := api.removeVoice(n.VoiceID); err != nil {
+				return err
+			}
+		}
+	}
 	e := os.Remove(filepath.Join(h.dir, "hub-inbox.json"))
 	if os.IsNotExist(e) {
 		return nil
@@ -86,9 +101,21 @@ func (api *API) saveNote(note hubNote) error {
 		}
 		next = append(next, old)
 	}
-	if len(next) > 30 {
-		next = next[:30]
+	if len(next) <= 30 {
+		return api.writeNotesLocked(next)
 	}
+	if err := api.writeNotesLocked(next[:30]); err != nil {
+		return err
+	}
+	for _, expired := range next[30:] {
+		if expired.VoiceID != "" {
+			_ = api.removeVoice(expired.VoiceID)
+		}
+	}
+	return nil
+}
+func (api *API) writeNotesLocked(next []hubNote) error {
+	h := &api.hub
 	data, e := json.Marshal(next)
 	if e != nil {
 		return e
@@ -196,6 +223,10 @@ func analyzeRecording(ctx context.Context, call, source, filename string, audio 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	_ = mw.WriteField("model", hubModel("ASR_MODEL", "whisper-1"))
+	if hubModel("ASR_FORMAT", "json") == "verbose_json" {
+		_ = mw.WriteField("response_format", "verbose_json")
+		_ = mw.WriteField("timestamp_granularities[]", "segment")
+	}
 	part, e := mw.CreateFormFile("file", filename)
 	if e != nil {
 		return n, e
@@ -208,13 +239,18 @@ func analyzeRecording(ctx context.Context, call, source, filename string, audio 
 	}
 	b, e := hubPostTo(ctx, base, key, "/audio/transcriptions", mw.FormDataContentType(), buf.Bytes(), 256<<10)
 	var t struct {
-		Text string `json:"text"`
+		Text     string      `json:"text"`
+		Segments []speechCue `json:"segments"`
 	}
 	if e != nil || json.Unmarshal(b, &t) != nil || strings.TrimSpace(t.Text) == "" {
 		return n, errors.New("transcription failed")
 	}
 	n.Transcript = string([]rune(strings.TrimSpace(t.Text))[:min(len([]rune(strings.TrimSpace(t.Text))), 12000)])
+	n.Local = localOnly
+	n.Cues = verifiedCues(t.Segments)
+	n.Tasks = extractTodos(n.Transcript)
 	if localOnly {
+		n.Summary = localBrief(n.Transcript)
 		return n, nil
 	}
 	req, _ := json.Marshal(map[string]any{"model": hubModel("SUMMARY_MODEL", "gpt-4o-mini"), "messages": []map[string]string{
@@ -232,6 +268,9 @@ func analyzeRecording(ctx context.Context, call, source, filename string, audio 
 	if e == nil && json.Unmarshal(b, &result) == nil && len(result.Choices) > 0 {
 		runes := []rune(strings.TrimSpace(result.Choices[0].Message.Content))
 		n.Summary = string(runes[:min(1000, len(runes))])
+	}
+	if n.Summary == "" {
+		n.Summary = localBrief(n.Transcript)
 	}
 	return n, nil
 }
