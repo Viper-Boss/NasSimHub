@@ -14,6 +14,17 @@ export interface CarrierReading extends AssetReading {
 }
 export interface SimRecord {
   id: string
+  phone?: string
+  origin?: string
+  note?: string
+  lastTopUp?: string
+  blockRoamingCalls?: boolean
+  blockRoamingSMS?: boolean
+  preferHomeCarrier?: boolean
+  preferredPrefixes?: string
+  backupLine?: string
+  routeFrom?: number | null
+  routeTo?: number | null
   name: string
   carrier: string
   plan: string
@@ -57,19 +68,46 @@ export function validStation(point: Station): boolean {
     typeof point.lon === 'number' && Math.abs(point.lon) <= 180
 }
 
+export function validRouting(card:SimRecord):boolean {
+  const {routeFrom:a,routeTo:b} = card
+  return (card.phone===undefined || typeof card.phone==='string' && (!card.phone || /^\+?[0-9 ()-]{3,26}$/.test(card.phone))) &&
+    [card.origin,card.note,card.backupLine].every(v => v===undefined || (typeof v==='string' && v.length<=256)) &&
+    [card.blockRoamingCalls,card.blockRoamingSMS,card.preferHomeCarrier].every(v => v===undefined || typeof v==='boolean') &&
+    (!card.backupLine || card.id!=='line:'+card.backupLine) &&
+    (!card.lastTopUp || /^\d{4}-\d{2}-\d{2}$/.test(card.lastTopUp) && Number.isFinite(Date.parse(card.lastTopUp))) &&
+    (card.preferredPrefixes===undefined || typeof card.preferredPrefixes==='string' && (!card.preferredPrefixes ||
+      card.preferredPrefixes.length<=180 && card.preferredPrefixes.split(/[,，]/).every(p=>/^\+?\d{1,15}$/.test(p.trim())))) &&
+    ((a==null && b==null) || (a!=null && b!=null && a!==b && [a,b].every(v=>Number.isInteger(v)&&v>=0&&v<=23)))
+}
+
+// A node intentionally omits the ICCID. Never join SIMs by a phone number,
+// share history automatically or silently overwrite a destination profile.
+export function moveProfile(book:AssetBook, profile:SimRecord, to:string, active:Set<string>, confirmed:boolean):AssetBook|null {
+  if(!confirmed||!to.startsWith('line:')||profile.id===to||active.has(profile.id)||!active.has(to)||
+    book.cards.some(c=>c.id===to)||!book.cards.some(c=>c.id===profile.id)) return null
+  const cards=book.cards.map(c=>{
+    const moved=c.id===profile.id?{...profile,id:to,station:''}:c
+    const backup=moved.backupLine && 'line:'+moved.backupLine===profile.id ? to.slice(5):moved.backupLine
+    return {...moved,backupLine:backup && 'line:'+backup===moved.id?'':backup}
+  })
+  const next={...book,cards}
+  return validBook(next)?next:null
+}
+
 export function validBook(value: AssetBook): boolean {
   return Array.isArray(value?.cards) && Array.isArray(value.stations) &&
     value.cards.every(card => card && typeof card.id === 'string' && card.id &&
       [card.name, card.carrier, card.tag, card.plan, card.expires, card.lastUse, card.station].every(v => typeof v === 'string') &&
       (card.threshold === null || Number.isFinite(card.threshold)) &&
-      validRenewals(card) &&
+      validRouting(card) && validRenewals(card) &&
       (card.idleDays === null || Number.isInteger(card.idleDays)) &&
       (card.monthlyFee==null || (Number.isFinite(card.monthlyFee) && card.monthlyFee>=0)) &&
       ((card.quietStart==null && card.quietEnd==null) || (card.quietStart!=null && card.quietEnd!=null &&
         [card.quietStart,card.quietEnd].every(v=>Number.isInteger(v)&&v>=0&&v<=23) && card.quietStart!==card.quietEnd)) &&
       Array.isArray(card.history) && card.history.every(item => item &&
         Number.isFinite(Date.parse(item.at)) && (item.balance === undefined || Number.isFinite(item.balance)) &&
-        (item.gb === undefined || Number.isFinite(item.gb)))) &&
+        (item.gb === undefined || Number.isFinite(item.gb) && item.gb>=0) &&
+        [item.minutes,item.bill,item.sms].every(v=>v===undefined||Number.isFinite(v)&&v>=0))) &&
     value.stations.every(s => s && typeof s.id === 'string' && s.id && typeof s.name === 'string' &&
       typeof s.place === 'string' && validStation(s)) &&
     new Set(value.cards.map(card => card.id)).size === value.cards.length &&
@@ -179,6 +217,7 @@ export function sortedReadings(card: SimRecord, sms: CarrierReading[]): CarrierR
 export interface AssetScan {
   history: Map<string, CarrierReading[]>
   lastDay: Map<string, string>
+  activity?: Map<string, { call?:string; sms?:string; topup?:string }>
   partial: boolean
 }
 
@@ -193,12 +232,18 @@ interface Source {
 export async function scanAssets(source: Source, cancelled: () => boolean, calendar?: Intl.DateTimeFormat): Promise<AssetScan> {
   const history = new Map<string, CarrierReading[]>()
   const lastDay = new Map<string, string>()
+  const activity = new Map<string,{ call?:string; sms?:string; topup?:string }>()
   const targets = new Map<string, MessageThread>()
   const seen = new Set<string>()
   let partial = false
-  function record(id: string, raw: string) {
+  function record(id: string, raw: string, kind: "call"|"sms"|"topup") {
     if (!Number.isFinite(Date.parse(raw))) { partial = true; return }
     const day = localDay(new Date(raw), calendar)
+    if(Date.parse(raw)>Date.now()+60000){partial=true;return}
+    const recent=activity.get(id)??{}
+    if(day>(recent[kind]??'')) recent[kind]=day
+    activity.set(id,recent)
+    if(kind==='topup')return
     if (day > (lastDay.get(id) || '')) lastDay.set(id, day)
   }
   async function pages<T>(fetch: (q: ListQuery) => Promise<Page<T>>, consume: (item: T) => void, cap: number) {
@@ -220,11 +265,11 @@ export async function scanAssets(source: Source, cancelled: () => boolean, calen
   }
   await Promise.all([
     pages(q => source.listThreads(q), thread => {
-      record(thread.line_id, thread.last_timestamp)
+      record(thread.line_id, thread.last_timestamp,'sms')
       if (carrierNumber(thread.peer)) targets.set(thread.key, thread)
     }, 5),
     pages(q => source.listCalls('all', q), call => {
-      if (!call.missed && call.duration_seconds > 0) record(call.line_id, call.started_at)
+      if (!call.missed && call.duration_seconds > 0) record(call.line_id, call.started_at,'call')
     }, 5)
   ])
   let count = 0
@@ -232,6 +277,9 @@ export async function scanAssets(source: Source, cancelled: () => boolean, calen
     if (cancelled()) break
     if (++count > 24) { partial = true; break }
     await pages(q => source.listMessages({ ...q, line_id: target.line_id, peer: target.peer }), message => {
+      if (message.line_id===target.line_id && message.direction==='incoming' && carrierNumber(message.peer)===carrierNumber(target.peer) &&
+        /(?:充值成功|缴费成功|已成功充值|已成功缴费|话费已到账)/.test(message.content) &&
+        !/验证码|退订|将于|如未|若未|如已|失败|http|优惠|赠送/.test(message.content))record(message.line_id,message.timestamp,'topup')
       const parsed = readingFor(message, target.line_id, target.peer)
       const key = target.line_id + '/' + message.id
       if (!parsed || seen.has(key)) return
@@ -240,5 +288,5 @@ export async function scanAssets(source: Source, cancelled: () => boolean, calen
       history.get(target.line_id)!.push(parsed)
     }, 2)
   }
-  return { history, lastDay, partial }
+  return { history, lastDay, partial, activity }
 }

@@ -1,4 +1,6 @@
 export const rolloutLabels = {
+  maintenanceWindow: ['等待自动维护时段', 'Waiting for maintenance window'],
+  maintenanceBusy: ['等待通话或后台任务结束', 'Waiting for calls or jobs to finish'],
   off: ["已关闭", "Off"],
   waitingForAStableRelease: ["等待稳定版", "Waiting for a stable release"],
   waitingForAnIdleDevice: ["等待设备空闲", "Waiting for an idle device"],

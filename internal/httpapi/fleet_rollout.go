@@ -101,12 +101,13 @@ type fleetRollout struct {
 	history       *upgradeLog
 	send          func(context.Context, string, []byte, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
 	receipt       func(context.Context, string, rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error)
+	maintenance   func(time.Time) string
 	nativePending func() bool
 	lastSeen      time.Time
 }
 
 func newFleetRollout(api *API, m *autoupdate.Manager, path string) *fleetRollout {
-	f := &fleetRollout{nativePending: api.nativePending, path: path, wake: make(chan struct{}, 1), list: api.rustTransport.List, source: m, busy: &api.updateBusy, history: &api.hub.upgrades,
+	f := &fleetRollout{maintenance: api.automaticWorkHold, nativePending: api.nativePending, path: path, wake: make(chan struct{}, 1), list: api.rustTransport.List, source: m, busy: &api.updateBusy, history: &api.hub.upgrades,
 		receipt: api.rustTransport.UpdateReceipt, send: func(ctx context.Context, id string, pkg []byte, manifest string, t rustsimbt.UpdateTarget) (rustsimlan.UpdateReceipt, error) {
 			return api.submitStick(ctx, "background", "fleet-rollout-v1", id, "", "", pkg, manifest, t)
 		}}
@@ -319,6 +320,13 @@ func (f *fleetRollout) tick(parent context.Context, now time.Time) {
 		f.save(s)
 		return
 	}
+	if f.deferAutomatic(&s, now) {
+		// A long wait does not consume the in-window device timeout.
+		if f.snapshot().Reason != s.Reason {
+			f.save(s)
+		}
+		return
+	}
 	// Do not block the settings page while fetching a release listing.
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
@@ -408,6 +416,9 @@ func (f *fleetRollout) tick(parent context.Context, now time.Time) {
 }
 
 func (f *fleetRollout) ready(s *rolloutState, now time.Time) bool {
+	if f.deferAutomatic(s, now) {
+		return false
+	}
 	devices := f.list()
 	for i := 0; i <= s.Index; i++ {
 		_, t, why := s.target(devices, i, now)

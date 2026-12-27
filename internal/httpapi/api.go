@@ -569,6 +569,11 @@ func New(repository Repository, options Options) (*API, error) {
 			api.airsim.SetBackend(backend)
 		}
 	}
+	if svc, ok := api.communications.(interface {
+		SetCostPolicy(func(string, bool) (bool, error))
+	}); ok {
+		svc.SetCostPolicy(api.outboundCost)
+	}
 	return api, nil
 }
 

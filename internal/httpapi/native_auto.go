@@ -124,11 +124,17 @@ func (api *API) nativeStep(ctx context.Context, m *autoupdate.Manager) string {
 	if !ok || !autoCandidate(status, tag, current, time.Now()) {
 		return "watching"
 	}
+	if hold := api.automaticWorkHold(time.Now()); hold != "" {
+		return hold
+	}
 	guard := filepath.Join(api.hub.dir, "updates", "native-attempt.json")
 	if blockedNative(guard, tag, nativeRoot()) {
 		return "held"
 	}
 	valid := func() bool {
+		if api.automaticWorkHold(time.Now()) != "" {
+			return false
+		}
 		ready, ok := m.HubReady()
 		f := api.rollout.Load()
 		if !ok || ready != tag || ctx.Err() != nil || api.nativePending() || api.nativeCurrent() != current ||

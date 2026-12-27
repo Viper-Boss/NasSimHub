@@ -372,6 +372,16 @@ func (api *API) hubRepair(ctx context.Context, l store.LineSummary, limit int) {
 	if api.communications == nil || api.deviceConfigurations == nil || !l.RadioDesiredEnabledKnown || !l.RadioDesiredEnabled {
 		return
 	}
+	if !api.updateBusy.TryLock() {
+		return
+	}
+	defer api.updateBusy.Unlock()
+	if f := api.rollout.Load(); api.nativePending() || f != nil && f.snapshot().active() {
+		return
+	}
+	if api.automaticWorkHold(time.Now()) != "" {
+		return
+	}
 	h := &api.hub
 	h.mu.Lock()
 	now := time.Now()
@@ -395,7 +405,7 @@ func (api *API) hubRepair(ctx context.Context, l store.LineSummary, limit int) {
 	if calls, err := api.communications.ActiveCalls(c); err != nil || len(calls) > 0 {
 		return
 	}
-	if api.hub.config().Repair != limit {
+	if api.hub.config().Repair != limit || api.automaticWorkHold(time.Now()) != "" {
 		return
 	}
 	h.mu.Lock()

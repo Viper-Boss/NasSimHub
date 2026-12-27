@@ -13,40 +13,44 @@ import (
 )
 
 type hubDocument struct {
+	Transfer *simTransfer    `json:"transfer,omitempty"`
 	Revision int64           `json:"revision"`
 	Value    json.RawMessage `json:"value"`
 }
 
 type hubOptions struct {
-	Fallback    string   `json:"fallback"`
-	Enabled     bool     `json:"enabled"`
-	Temp        int      `json:"temp"`
-	RAM         int      `json:"ram"`
-	Disk        int      `json:"disk"`
-	Channel     string   `json:"channel"`
-	Daily       bool     `json:"daily"`
-	Heartbeat   bool     `json:"heartbeat"`
-	Repair      int      `json:"repair"`
-	Backup      bool     `json:"backup"`
-	Recordings  bool     `json:"recordings"`
-	Keep        int      `json:"keep"`
-	Quiet       bool     `json:"quiet"`
-	From        int      `json:"from"`
-	To          int      `json:"to"`
-	Zone        string   `json:"zone"`
-	VIP         []string `json:"vip"`
-	Filter      bool     `json:"filter"`
-	Deny        []string `json:"deny"`
-	Assistant   bool     `json:"assistant"`
-	UnknownOnly bool     `json:"unknownOnly"`
-	Delay       int      `json:"delay"`
-	Duration    int      `json:"duration"`
-	Greeting    string   `json:"greeting"`
-	PushSummary bool     `json:"pushSummary"`
+	Maintenance     bool     `json:"maintenance"`
+	MaintenanceFrom string   `json:"maintenanceFrom"`
+	MaintenanceTo   string   `json:"maintenanceTo"`
+	Fallback        string   `json:"fallback"`
+	Enabled         bool     `json:"enabled"`
+	Temp            int      `json:"temp"`
+	RAM             int      `json:"ram"`
+	Disk            int      `json:"disk"`
+	Channel         string   `json:"channel"`
+	Daily           bool     `json:"daily"`
+	Heartbeat       bool     `json:"heartbeat"`
+	Repair          int      `json:"repair"`
+	Backup          bool     `json:"backup"`
+	Recordings      bool     `json:"recordings"`
+	Keep            int      `json:"keep"`
+	Quiet           bool     `json:"quiet"`
+	From            int      `json:"from"`
+	To              int      `json:"to"`
+	Zone            string   `json:"zone"`
+	VIP             []string `json:"vip"`
+	Filter          bool     `json:"filter"`
+	Deny            []string `json:"deny"`
+	Assistant       bool     `json:"assistant"`
+	UnknownOnly     bool     `json:"unknownOnly"`
+	Delay           int      `json:"delay"`
+	Duration        int      `json:"duration"`
+	Greeting        string   `json:"greeting"`
+	PushSummary     bool     `json:"pushSummary"`
 }
 
 func hubDefaults() hubOptions {
-	return hubOptions{Enabled: true, Temp: 80, RAM: 90, Disk: 90, Keep: 3, Zone: "Asia/Shanghai", From: 23, To: 7, Delay: 20, Duration: 120, Greeting: "您好，机主暂时不方便接听，请说明来意和回电时间。", VIP: []string{}, Deny: []string{}, UnknownOnly: true}
+	return hubOptions{MaintenanceFrom: "03:00", MaintenanceTo: "05:00", Enabled: true, Temp: 80, RAM: 90, Disk: 90, Keep: 3, Zone: "Asia/Shanghai", From: 23, To: 7, Delay: 20, Duration: 120, Greeting: "您好，机主暂时不方便接听，请说明来意和回电时间。", VIP: []string{}, Deny: []string{}, UnknownOnly: true}
 }
 func hubParse(data []byte) (hubOptions, error) {
 	v := hubDefaults()
@@ -55,7 +59,7 @@ func hubParse(data []byte) (hubOptions, error) {
 	if err := dec.Decode(&v); err != nil {
 		return v, err
 	}
-	if v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
+	if !v.validWindow() || v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
 		return v, errors.New("invalid hub settings")
 	}
 	if _, err := time.LoadLocation(v.Zone); err != nil {
@@ -141,7 +145,7 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 	var next hubDocument
 	var opts hubOptions
 	if r.Method == "PUT" {
-		if !decodeJSONBodyWithLimit(w, r, &next, (1<<20)+128) {
+		if !decodeJSONBodyWithLimit(w, r, &next, (1<<20)+1024) {
 			return
 		}
 		if len(next.Value) == 0 || len(next.Value) > 1<<20 || next.Value[0] != '{' {
@@ -154,7 +158,13 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 400, "invalid_argument", "请检查 SIM 档案数据", "value")
 				return
 			}
+			seen := map[string]bool{}
 			for _, c := range book.Cards {
+				if c.ID == "" || seen[c.ID] || !c.validRoute() {
+					writeError(w, 400, "invalid_argument", "请核对 SIM 档案和选路规则", "value")
+					return
+				}
+				seen[c.ID] = true
 				if !c.validRenewals() {
 					writeError(w, 400, "invalid_argument", "请核对保号周期和重计日期", "value")
 					return
@@ -211,7 +221,14 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 	}
 	next.Revision++
 	d, available := api.homeSIMDataDirectory()
-	if !available || writeHomeSIMJSON(filepath.Join(d, hubFile(key)), next) != nil {
+	if next.Transfer != nil {
+		move := *next.Transfer
+		next.Transfer = nil
+		if !available || key != "sim-assets" || api.moveSIM(r.Context(), move, cur, next, filepath.Join(d, hubFile(key))) != nil {
+			writeError(w, 409, "transfer_conflict", "请核对目标线路、SIM 身份、转发规则或设备状态后重试", "transfer")
+			return
+		}
+	} else if !available || writeHomeSIMJSON(filepath.Join(d, hubFile(key)), next) != nil {
 		writeError(w, 503, "save_failed", "保存失败，请检查磁盘", "")
 		return
 	}

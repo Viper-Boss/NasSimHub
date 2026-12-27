@@ -249,6 +249,7 @@ type runtimeProjection struct {
 }
 
 type Service struct {
+	homeOnly                func(string, bool) (bool, error)
 	allowNodeForward        func(string) bool
 	agent                   Agent
 	repository              Repository
@@ -1854,6 +1855,10 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%s: %w", operation, err)
 	}
+	ctx, err = s.outboundContext(ctx, line, true)
+	if err != nil {
+		return store.Message{}, err
+	}
 	if expected, ok := ctx.Value(expectedSMSCardKey{}).(string); ok && (expected == "" || line.ICCID != expected || line.Roaming || line.EmergencyOnly) {
 		return store.Message{}, operationError(CodeUnavailable, operation, "scheduled SMS card changed", nil)
 	}
@@ -2002,6 +2007,10 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 	})
 	if err != nil {
 		return store.Call{}, fmt.Errorf("%s: %w", operation, err)
+	}
+	ctx, err = s.outboundContext(ctx, line, false)
+	if err != nil {
+		return store.Call{}, err
 	}
 	address, err := phone.ParseDestination(input.Number, line.HomeCountryISO)
 	if err != nil {

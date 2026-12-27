@@ -99,8 +99,14 @@ func (f *Fleet) changePolicy(id string, policy Policy, revision int64) (DeviceVi
 	if e := f.save(append(others, profile)); e != nil {
 		return DeviceView{}, e
 	}
-	p.profile.Policy = &policy
+	p.installPolicy(profile)
+	return p.viewLocked(), nil
+}
+
+func (p *managedPeer) installPolicy(profile Profile) {
+	p.profile.Policy = profile.Policy
 	p.profile.Backups = profile.Backups
+	policy := profile.settings()
 	if !policy.Sync {
 		p.messages = nil
 		p.ids = nil
@@ -119,7 +125,6 @@ func (f *Fleet) changePolicy(id string, policy Policy, revision int64) (DeviceVi
 		caps.Media = false
 		p.line.AudioPort = ""
 	}
-	return p.viewLocked(), nil
 }
 
 type PolicyBackup struct {

@@ -35,31 +35,50 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		IMSEpoch        uint64                 `json:"ims_epoch"`
-		PackageBytes    uint64                 `json:"package_bytes"`
-		AllowUpdate     bool                   `json:"allow_update"`
-		Revision        int64                  `json:"revision"`
-		Address         string                 `json:"address"`
-		Username        string                 `json:"username"`
-		Password        string                 `json:"password"`
-		Policy          *rustsimbt.Policy      `json:"policy"`
-		Action          string                 `json:"action"`
-		Rollout         *rolloutChange         `json:"rollout"`
-		ID              string                 `json:"id"`
-		Code            string                 `json:"code"`
-		Paths           rustsimbt.Paths        `json:"paths"`
-		ImportBluetooth bool                   `json:"import_bluetooth"`
-		VoiceCheck      *rustsimbt.VoiceCheck  `json:"voice_check"`
-		Manifest        string                 `json:"manifest"`
-		Board           string                 `json:"board"`
-		Target          rustsimbt.UpdateTarget `json:"target"`
+		Changes         []rustsimbt.PolicyChange `json:"changes"`
+		IMSEpoch        uint64                   `json:"ims_epoch"`
+		PackageBytes    uint64                   `json:"package_bytes"`
+		AllowUpdate     bool                     `json:"allow_update"`
+		Revision        int64                    `json:"revision"`
+		Address         string                   `json:"address"`
+		Username        string                   `json:"username"`
+		Password        string                   `json:"password"`
+		Policy          *rustsimbt.Policy        `json:"policy"`
+		Action          string                   `json:"action"`
+		Rollout         *rolloutChange           `json:"rollout"`
+		ID              string                   `json:"id"`
+		Code            string                   `json:"code"`
+		Paths           rustsimbt.Paths          `json:"paths"`
+		ImportBluetooth bool                     `json:"import_bluetooth"`
+		VoiceCheck      *rustsimbt.VoiceCheck    `json:"voice_check"`
+		Manifest        string                   `json:"manifest"`
+		Board           string                   `json:"board"`
+		Target          rustsimbt.UpdateTarget   `json:"target"`
 	}
-	if !decodeJSONBodyWithLimit(w, r, &in, 4096) {
+	if !decodeJSONBodyWithLimit(w, r, &in, 8192) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 	switch in.Action {
+	case "batch_policy_preview", "batch_policy_apply":
+		if !secureManagementRequest(r) {
+			writeError(w, 403, "rsh_https", "HTTPS required", "")
+			return
+		}
+		if !api.updateBusy.TryLock() {
+			writeError(w, 409, "rsh_busy", "Update busy", "")
+			return
+		}
+		defer api.updateBusy.Unlock()
+		if api.blockManualRollout(w) {
+			return
+		}
+		if err := api.rustTransport.BatchPolicy(in.Changes, in.Action == "batch_policy_apply"); err != nil {
+			writeError(w, 409, "rsh_policy_changed", "Refresh policy and try again", "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"count": len(in.Changes)})
 	case "rollout_status", "rollout_save", "rollout_pause", "rollout_check":
 		api.manageRollout(w, r, in.Action, in.Rollout)
 	case "configure_pilot":

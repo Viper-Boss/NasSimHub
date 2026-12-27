@@ -582,6 +582,20 @@ func (p *managedPeer) poll(ctx context.Context) (pollErr error) {
 		return ErrUnknown
 	}
 	applyRadioStatus(&line, latest)
+	if ready {
+		switch latest.Registration {
+		case "home", "roaming", "home-sms-only", "roaming-sms-only", "home-csfb-not-preferred", "roaming-csfb-not-preferred":
+			line.RegistrationStateKnown = true
+			line.RegistrationState = latest.Registration
+			line.RegistrationStateCode = map[string]uint32{"home": 1, "roaming": 5, "home-sms-only": 6, "roaming-sms-only": 7, "home-csfb-not-preferred": 9, "roaming-csfb-not-preferred": 10}[latest.Registration]
+			line.Roaming = strings.HasPrefix(latest.Registration, "roaming")
+			if strings.HasSuffix(latest.Registration, "sms-only") {
+				line.Capabilities.Dial = false
+				line.Capabilities.AnswerCall = false
+				line.Capabilities.Media = false
+			}
+		}
+	}
 	p.readSync = ready && latest.ReadSync == 1
 	if ready {
 		if number := currentNumber(status, latest, d.Number); number != "" {
@@ -659,6 +673,9 @@ func (p *managedPeer) guard(ctx context.Context, id string, needRegistration boo
 	}
 	if id != endpointID(p.profile.Credential.Agent, status.LineEpoch) || (needRegistration && status.CellularState != "registered") {
 		return &agentclient.OperationError{Code: "not_available", Message: "RustSimHub SIM or registration changed"}
+	}
+	if agentclient.NeedsHome(ctx) && !agentclient.ExplicitHome(status.Registration, sms) {
+		return &agentclient.OperationError{Code: "not_available", Message: "home registration required by SIM policy"}
 	}
 	p.client.expectedEpoch.Store(status.LineEpoch)
 	return nil

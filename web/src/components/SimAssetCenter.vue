@@ -15,7 +15,7 @@ import { isNodeLine } from '../state/dashboardDevices'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { assetLabels } from '../i18n/simAssets'
 import {
-  assetCalendar, saveCard, emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
+  assetCalendar, moveProfile, validRouting, saveCard, emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
   validBook, validStation, warnings, keepUntil, dayDelta, renew, validRenewals,
   type AssetBook, type AssetScan, type CarrierReading, type SimRecord, type Station
 } from '../utils/simAssets'
@@ -218,10 +218,12 @@ const rows = computed(() => {
     const alerts = warnings(card, money?.balance, auto && (scanning.value || scan.value.partial) ? '' : last, today.value)
     const name = card.name || (line ? lineLabel(line) : t.value.detached + ' · ' + card.id.slice(-4))
     const carrier = card.carrier || line?.home_operator_name || line?.operator || line?.serving_operator_name || ''
-    const suffix = line?.phone_number?.trim() || ''
-    const subtitle = [suffix && '•••• ' + suffix.slice(-4), carrier, card.plan, card.tag].filter(Boolean).join(' · ')
+    const suffix = card.phone?.trim() || line?.phone_number?.trim() || ''
+    const subtitle = [suffix && '•••• ' + suffix.slice(-4), carrier, card.plan, card.tag,card.origin].filter(Boolean).join(' · ')
     const monthly=readings.find(r=>r.bill!=null && localDay(new Date(r.at), calendar.value).slice(0,7)===month.value)
-    return { card, name, subtitle, stationID, station, alerts, money, data, last, readings, remaining, online, state,
+    const activity=scan.value.activity?.get(lineID)
+    const topup=[card.lastTopUp||'',activity?.topup||''].sort().pop()
+    return { card, name, subtitle, activity, topup, stationID, station, alerts, money, data, last, readings, remaining, online, state,
       minutes:readings.find(r=>r.minutes!=null)?.minutes,sms:readings.find(r=>r.sms!=null)?.sms,monthly }
   }).sort((a, b) => b.alerts.length - a.alerts.length || a.name.localeCompare(b.name, locale.value))
 })
@@ -232,7 +234,7 @@ const totals=computed(()=>{
 })
 const alerted = computed(() => rows.value.filter(r => r.alerts.length))
 const visible = computed(() => (attention.value ? alerted.value : rows.value)
-  .filter(r => [r.name, r.subtitle, r.station?.name].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
+  .filter(r => [r.name, r.subtitle, r.station?.name,r.card.phone,r.card.note].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
 const mapped = computed(() => stations.value.filter(s => s.profile.lat !== null && s.profile.lon !== null))
 const landPath = computed(() => {
   let path = ''
@@ -260,7 +262,16 @@ function numeric(event: Event) {
   const value = (event.target as HTMLInputElement).valueAsNumber
   return Number.isFinite(value) ? value : null
 }
+const destination = ref('')
+const agreed = ref(false)
+const options = computed(()=>[{value:'',label:t.value.none},...Array.from(active.value)
+  .filter(([id])=>'line:'+id!==draft.value?.id).map(([id,line])=>({value:id,label:lineLabel(line)}))])
+const moveOptions=computed(()=>options.value.filter(o=>!o.value||!book.value.cards.some(c=>c.id==='line:'+o.value)))
+const movable=computed(()=>!!draft.value && existing.value && !active.value.has(draft.value.id.slice(5)) && moveOptions.value.length>1)
+watch(destination,()=>{ agreed.value=false })
 function edit(card?: SimRecord) {
+  destination.value=''
+  agreed.value=false
   renewalStart.value = today.value
   isNew.value = !card
   draft.value = card ? { ...card, history: card.history.slice() } : emptyRecord(newID())
@@ -301,12 +312,18 @@ async function save(remove = false) {
       if (card.keepDays != null && !card.renewals?.length && renewalStart.value <= today.value) renew(card, renewalStart.value)
       if (!validRenewals(card)) { failure.value = t.value.keepError; return }
       const history = card.history.slice()
+      if(!validRouting(card)){failure.value=t.value.badRoute;return}
       if(!validBook({cards:[card],stations:[]})){failure.value=hubWord('k180');return}
       if ([balance,gb,minutes,sms,bill].some(v=>v.value!==null)) {
         if (history.length >= 100) { failure.value = t.value.limit; return }
         history.unshift({ at: new Date().toISOString(), balance: balance.value ?? undefined, gb: gb.value ?? undefined, minutes: minutes.value??undefined,sms:sms.value??undefined,bill:bill.value??undefined })
       }
-      next.cards = saveCard(next.cards, { ...card, name: card.name.trim(), history })
+      const changed={ ...card, name:card.name.trim(), history }
+      if (destination.value) {
+        const result=movable.value && hostReady.value && moveProfile(book.value,changed,'line:'+destination.value,new Set([...active.value.keys()].map(id=>'line:'+id)),agreed.value)
+        if(!result){failure.value=t.value.moveFail;return}
+        next.cards=result.cards
+      } else next.cards=saveCard(next.cards,changed)
     }
   } else if (point) {
     next.stations = next.stations.filter(item => item.id !== point.id)
@@ -319,11 +336,14 @@ async function save(remove = false) {
   const token = generation
   saving.value = true
   try {
-    const result = await putHubData<AssetBook>('sim-assets', next, revision.value)
+    const result = card && destination.value && !remove
+      ? await putHubData<AssetBook>('sim-assets', next, revision.value, {source:card.id,target:'line:'+destination.value,confirmed:agreed.value})
+      : await putHubData<AssetBook>('sim-assets', next, revision.value)
     if (token !== generation) return
     if (!validBook(result.value)) throw new Error('Invalid asset data')
     book.value = result.value
     revision.value = result.revision
+    if(card&&destination.value)void refreshDeviceWorkspace().catch(()=>undefined)
     saving.value = false
     close()
   } catch {
@@ -397,6 +417,7 @@ async function save(remove = false) {
           <div class="sim-name">
             <div><strong>{{ row.name }}</strong><span class="sim-pill" :class="{ live: row.online }">{{ row.state }}</span></div>
             <small v-if="row.subtitle">{{ row.subtitle }}</small>
+            <small v-if="row.card.note">{{row.card.note}}</small>
             <small v-if="row.station">{{ row.station.name }}</small>
           </div>
           <div class="sim-number">
@@ -415,6 +436,9 @@ async function save(remove = false) {
         <footer class="sim-meta">
           <small v-if="keepUntil(row.card)">{{ t.keep }} · {{ keepUntil(row.card) }} · {{ t.left }} {{ Math.max(0,dayDelta(keepUntil(row.card),today)) }}</small>
           <small>{{ t.last }} {{ row.last || '—' }}</small>
+          <small v-if="row.activity?.call">{{t.callAt}} {{row.activity.call}}</small>
+          <small v-if="row.activity?.sms">{{t.smsAt}} {{row.activity.sms}}</small>
+          <small v-if="row.topup">{{t.topUp}} {{row.topup}}</small>
           <small>{{ t.expires }} {{ row.card.expires || '—' }}</small>
           <span v-for="alert in row.alerts" :key="alert" class="sim-pill caution">{{ t[alert] }}</span>
           <button class="sim-link" :aria-expanded="expanded === row.card.id" @click="expanded = expanded === row.card.id ? '' : row.card.id">
@@ -482,6 +506,14 @@ async function save(remove = false) {
           <template v-if="draft">
             <label>{{ t.label }}<input v-model.trim="draft.name" data-overlay-initial maxlength="64" :required="isManual(draft.id)" /></label>
             <label>{{ t.carrier }}<input v-model.trim="draft.carrier" maxlength="48" /></label>
+            <label>{{t.phone}}<input v-model.trim="draft.phone" type="tel" maxlength="26" :placeholder="active.get(draft.id.slice(5))?.phone_number" /></label>
+            <label>{{t.origin}}<input v-model.trim="draft.origin" maxlength="96" /></label>
+            <label class="span-all">{{t.notes}}<input v-model.trim="draft.note" maxlength="256" /></label>
+            <template v-if="movable">
+              <div class="span-all"><small>{{t.move}}</small><SelectControl v-model="destination" :options="moveOptions" :label="t.move" /></div>
+              <small class="span-all">{{t.moveHint}}</small>
+              <label v-if="destination" class="span-all"><input type="checkbox" class="ui-check" v-model="agreed" required /> {{t.confirmMove}}</label>
+            </template>
             <label>{{ t.plan }}<input v-model.trim="draft.plan" maxlength="80" /></label>
             <label>{{hubWord('k198')}}<input type="number" min="0" step="0.01" :value="draft.monthlyFee??''" @input="draft.monthlyFee=numeric($event)" /></label>
             <template v-if="!isManual(draft.id)">
@@ -497,6 +529,20 @@ async function save(remove = false) {
               <SelectControl v-model="draft.station" :options="stationOptions" :label="t.station" :disabled="saving" />
             </div>
             <label>{{ t.expires }}<input v-model="draft.expires" type="date" /></label>
+            <label>{{t.topUp}}<input v-model="draft.lastTopUp" type="date" :max="today" /></label>
+            <small>{{t.topUpHint}}</small>
+            <template v-if="!isManual(draft.id)">
+              <strong class="span-all">{{t.manageRoute}}</strong>
+              <label>{{t.prefixes}}<input v-model.trim="draft.preferredPrefixes" maxlength="180" placeholder="+86, 021" /></label>
+              <div><small>{{t.backup}}</small><SelectControl :model-value="draft.backupLine||''" @update:model-value="draft.backupLine=$event" :options="options" :label="t.backup" /></div>
+              <label>{{t.preferFrom}}<input type="number" min="0" max="23" :value="draft.routeFrom??''" @input="draft.routeFrom=numeric($event)" /></label>
+              <label>{{t.preferTo}}<input type="number" min="0" max="23" :value="draft.routeTo??''" @input="draft.routeTo=numeric($event)" /></label>
+              <label class="span-all"><input type="checkbox" class="ui-check" v-model="draft.preferHomeCarrier" /> {{t.preferHomeCarrier}}</label>
+              <small class="span-all">{{t.routeHint}}</small>
+              <label><input class="ui-check" type="checkbox" v-model="draft.blockRoamingCalls" /> {{t.blockCalls}}</label>
+              <label><input class="ui-check" type="checkbox" v-model="draft.blockRoamingSMS" /> {{t.blockSMS}}</label>
+              <small class="span-all">{{t.roamHint}}</small>
+            </template>
             <label>{{ t.manualUse }}<input v-model="draft.lastUse" type="date" :max="today" /></label>
             <label>{{ t.threshold }}<input type="number" min="0" step="0.01" :value="draft.threshold ?? ''" @input="draft.threshold = numeric($event)" /></label>
             <label>{{ t.idleDays }}<input type="number" min="1" max="36500" :value="draft.idleDays ?? ''" @input="draft.idleDays = numeric($event)" /></label>
@@ -509,7 +555,7 @@ async function save(remove = false) {
             <small v-if="draft.renewals?.length" class="span-all">{{ t.resets }} · {{ draft.renewals.join(' · ') }}</small>
             <div class="sim-toolbar span-all">
               <strong>{{ t.invoice }}</strong>
-              <button class="sim-link" type="button" :disabled="!note" @click="extract">{{ t.capture }}</button>
+              <button class="sim-link" type="button" :disabled="!note" data-capture-reading @click="extract">{{ t.capture }}</button>
             </div>
             <textarea v-model="note" class="span-all" :aria-label="t.paste" :placeholder="t.paste" rows="2" maxlength="8192" />
             <label>{{ t.balance }} (¥)<input type="number" step="any" :value="balance ?? ''" @input="balance = numeric($event)" /></label>

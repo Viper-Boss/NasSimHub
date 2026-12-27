@@ -32,7 +32,7 @@ export type UpdateStatus = {
   cached_worker: boolean
   automatic?: {
     supported: boolean
-    phase: 'watching' | 'submitted' | 'workerMissing' | 'held' | 'source' | 'waitingIdle' | 'backup'
+    phase: 'watching' | 'submitted' | 'workerMissing' | 'held' | 'source' | 'waitingIdle' | 'maintenanceWindow' | 'maintenanceBusy' | 'backup'
     previous: string[]
   }
 }

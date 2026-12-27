@@ -49,6 +49,7 @@ type simStick struct {
 	key          [32]byte
 	epoch        uint64
 	registered   bool
+	registration string
 	online       bool
 	operator     string
 	pcmRate      int
@@ -223,6 +224,7 @@ func (s *simStick) serveControl(conn net.Conn) {
 		resp := map[string]any{
 			"sim_state":       map[bool]string{true: "ready", false: "observing"}[s.registered],
 			"cellular_state":  state,
+			"registration":    s.registration,
 			"operator":        s.operator,
 			"line_epoch":      s.epoch,
 			"calls_supported": true,

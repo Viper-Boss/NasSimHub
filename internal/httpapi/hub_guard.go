@@ -18,18 +18,68 @@ import (
 )
 
 type hubSIM struct {
-	ID                        string
-	ManualCalls, PauseForward bool
-	QuietStart, QuietEnd      *int
-	Expires, LastUse          string
-	IdleDays                  *int
-	KeepDays                  *int
-	Renewals                  []string
-	Threshold                 *float64
-	History                   []struct {
+	BlockRoamingSMS, BlockRoamingCalls                            bool
+	Phone, Origin, Note, LastTopUp, BackupLine, PreferredPrefixes string
+	RouteFrom, RouteTo                                            *int
+	ID                                                            string
+	ManualCalls, PauseForward                                     bool
+	QuietStart, QuietEnd                                          *int
+	Expires, LastUse                                              string
+	IdleDays                                                      *int
+	KeepDays                                                      *int
+	Renewals                                                      []string
+	Threshold                                                     *float64
+	History                                                       []struct {
 		At      string
 		Balance *float64
 	}
+}
+
+func (api *API) outboundCost(line string, sms bool) (bool, error) {
+	api.hub.fs.Lock()
+	defer api.hub.fs.Unlock()
+	if _, ok := api.homeSIMDataDirectory(); !ok {
+		return false, nil
+	}
+	data, err := api.hubRead("sim-assets")
+	if err != nil || data.Revision == 0 {
+		return false, err
+	}
+	var book struct{ Cards []hubSIM }
+	if err = json.Unmarshal(data.Value, &book); err != nil {
+		return false, err
+	}
+	for _, c := range book.Cards {
+		if c.ID != "line:"+line {
+			continue
+		}
+		if sms {
+			return c.BlockRoamingSMS, nil
+		}
+		return c.BlockRoamingCalls, nil
+	}
+	return false, nil
+}
+
+func (c hubSIM) validRoute() bool {
+	if len(c.Phone) > 26 || len(c.Note) > 1024 || len(c.Origin) > 384 || len(c.BackupLine) > 256 || len(c.PreferredPrefixes) > 512 ||
+		(c.BackupLine != "" && "line:"+c.BackupLine == c.ID) {
+		return false
+	}
+	if c.LastTopUp != "" {
+		if _, err := time.Parse(time.DateOnly, c.LastTopUp); err != nil {
+			return false
+		}
+	}
+	if c.PreferredPrefixes != "" {
+		for _, p := range strings.Split(strings.ReplaceAll(c.PreferredPrefixes, "，", ","), ",") {
+			p = strings.TrimPrefix(strings.TrimSpace(p), "+")
+			if len(p) < 1 || len(p) > 15 || strings.Trim(p, "0123456789") != "" {
+				return false
+			}
+		}
+	}
+	return c.RouteFrom == nil && c.RouteTo == nil || c.RouteFrom != nil && c.RouteTo != nil && *c.RouteFrom >= 0 && *c.RouteFrom <= 23 && *c.RouteTo >= 0 && *c.RouteTo <= 23 && *c.RouteFrom != *c.RouteTo
 }
 
 func (c hubSIM) silent(now time.Time) bool {
@@ -212,7 +262,7 @@ func (api *API) checkSIMs(ctx context.Context, now time.Time, check func(string,
 		calls, err := api.repository.Calls(ctx, store.CallQuery{Kind: store.CallKindAll, Limit: 100})
 		if err == nil {
 			for _, c := range calls {
-				if t, e := time.Parse(time.RFC3339, c.StartedAt); e == nil {
+				if t, e := time.Parse(time.RFC3339, c.StartedAt); e == nil && !t.After(now) && !c.Missed && c.DurationSeconds > 0 {
 					d := t.In(now.Location()).Format("2006-01-02")
 					if lastCalls[c.LineID] < d {
 						lastCalls[c.LineID] = d
@@ -251,7 +301,7 @@ func (api *API) checkSIMs(ctx context.Context, now time.Time, check func(string,
 			}
 			for _, m := range messages {
 				t, e := time.Parse(time.RFC3339, m.Timestamp)
-				if e != nil || m.LineID != line {
+				if e != nil || m.LineID != line || t.After(now) {
 					continue
 				}
 				if d := t.In(now.Location()).Format("2006-01-02"); last < d {

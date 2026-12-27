@@ -77,7 +77,7 @@ async function save(){
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
-  if((p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
+  if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
   if((p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
@@ -171,6 +171,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <label>{{t.from}}<input v-model.number="form.from" type="number" min="0" max="23" required></label>
             <label>{{t.to}}<input v-model.number="form.to" type="number" min="0" max="23" required></label>
           </div>
+          <label class="check"><input v-model="form.maintenance" type="checkbox" class="ui-check">{{t.maintenanceWindow}}</label>
+          <div v-if="form.maintenance" class="row">
+            <label>{{t.windowStart}}<input v-model="form.maintenanceFrom" type="time" required></label>
+            <label>{{t.windowEnd}}<input v-model="form.maintenanceTo" type="time" required></label>
+          </div>
+          <p>{{t.windowHint}}</p>
           <div class="row"><label>{{ t.zone }}<input v-model.trim="form.zone" type="text" required maxlength="80"></label><button type="button" class="secondary-button" @click="currentZone">{{ t.localZone }}</button></div>
           <p>{{ t.quietHint }}</p>
         </section>

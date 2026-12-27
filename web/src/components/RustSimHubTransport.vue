@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BatchPolicyPanel from './BatchPolicyPanel.vue'
 import NodeStability from './NodeStability.vue'
 import { stickVersion, packageLabel } from '../firmwareVersion'
 import { automaticCatalogEnabled, setAutomaticCatalog, reserveCatalogCheck, probeMicrophone, type MicResult } from '../state/fleetCheck'
@@ -656,6 +657,8 @@ onUnmounted(() => {
     </details>
     <p v-if="error" role="alert" class="rsh-error">{{ error }}</p>
     <div class="rsh-row"><h3>{{ words.devices }}</h3><button type="button" :disabled="busy || upgrading || fixtureMode" @click="run('list')"><RefreshCw :size="14"/>{{ words.refresh }}</button></div>
+    <BatchPolicyPanel v-if="devices.length>1" :disabled="fixtureMode||stale||upgrading||busy" :endpoint="endpoint"
+      :items="devices.filter(d=>d.policy).map(d=>({id:d.id,label:deviceLabel(d),available:d.online&&!d.in_call&&Number.isSafeInteger(d.line_epoch)&&d.line_epoch>0,epoch:d.line_epoch,policy:d.policy}))" @refresh="run('list')"/>
     <p v-if="stale" role="alert" class="rsh-error">{{ fleetWord(locale,'showingLastKnownStateRefresh') }}</p>
     <div v-if="devices.length" class="fleet-controls">
       <strong>{{devices.filter(reachable).length}} / {{devices.length}} {{words.online}} · {{alertCount}} {{fleetWord(locale,'alerts')}}</strong>

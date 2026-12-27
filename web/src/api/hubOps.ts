@@ -2,11 +2,13 @@ import { fixtureMode, get, writeJSON } from './client'
 import { hubBase } from './hubExtras'
 
 export type HubOptions = {
+  maintenance:boolean; maintenanceFrom:string; maintenanceTo:string
   enabled:boolean; temp:number; ram:number; disk:number; channel:string; fallback?:string; daily:boolean; heartbeat:boolean; repair:number
   backup:boolean; recordings:boolean; keep:number; quiet:boolean; from:number; to:number; zone:string
   vip:string[]; filter:boolean; deny:string[]; assistant:boolean; unknownOnly:boolean; delay:number; duration:number; greeting:string; pushSummary:boolean
 }
 export const defaults = ():HubOptions => ({
+  maintenance:false,maintenanceFrom:'03:00',maintenanceTo:'05:00',
   enabled:true,temp:80,ram:90,disk:90,channel:'',daily:false,heartbeat:false,repair:0,
   backup:false,recordings:false,keep:3,quiet:false,from:23,to:7,zone:'Asia/Shanghai',
   vip:[],filter:false,deny:[],assistant:false,unknownOnly:true,delay:20,duration:120,greeting:'您好，机主暂时不方便接听，请说明来意和回电时间。',pushSummary:false
