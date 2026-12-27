@@ -3,7 +3,9 @@
 from contextlib import closing
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -11,7 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from fnos_layout import FnOS, WEB, SIP
+from fnos_layout import DOCKER_RESERVE, FnOS, WEB, SIP
 
 spec = importlib.util.spec_from_file_location('native_fixture', Path(__file__).with_name('nsh-native.py'))
 native = importlib.util.module_from_spec(spec)
@@ -23,6 +25,8 @@ class Fixture(FnOS):
         super().__init__(native, 'https://192.168.0.2:7577')
         self.operations = []
         self.containers = {}
+        self.docker_root = root / 'docker data volume'
+        self.docker_root.mkdir()
         self.fail_candidate = False
         self.fail_after_rename = False
         self.busy = False
@@ -32,13 +36,14 @@ class Fixture(FnOS):
 
     def run(self, *args, timeout=55):
         self.operations.append(args)
+        if args == ('docker', 'info', '--format', '{{.DockerRootDir}}'):
+            return os.fsencode(self.docker_root) + b'\n'
         if args[:3] == ('docker', 'exec', SIP):
             return b'1 active channels\n1 active calls\n' if self.busy else b'0 active channels\n0 active calls\n'
         if args[0] == 'systemctl':
             return b''
-        if args[:3] == ('docker', 'update', '--restart=no'):
-            return b''
         if args[:2] == ('docker', 'update'):
+            self.containers[args[3]]['HostConfig']['RestartPolicy']['Name'] = args[2].split('=')[1]
             return b''
         if args[:2] in (('docker', 'stop'), ('docker', 'start')):
             self.containers[args[2]]['State']['Running'] = args[1] == 'start'
@@ -49,6 +54,7 @@ class Fixture(FnOS):
                 raise subprocess.CalledProcessError(1, args)
             marker = args[args.index('--label') + 1].split('=', 1)[1]
             self.containers[WEB] = {'Id': 'next', 'State': {'Running': True},
+                                    'HostConfig': {'RestartPolicy': {'Name': 'unless-stopped'}},
                                     'Config': {'Labels': {'nassimhub.native': marker}}}
         elif args[0] == 'curl':
             if args[-1].endswith('/api/v1/health/ready'):
@@ -93,6 +99,7 @@ class FnOSTest(unittest.TestCase):
     def check_backup(self):
         (backup,) = (self.root / 'rollback').iterdir()
         self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup / 'modemdeck.db').stat().st_mode & 0o777, 0o600)
         self.assertEqual((backup / 'sip/config.json').read_text(), 'unchanged SIP configuration')
         self.assertEqual((backup / 'config/nginx.conf').read_text(), 'existing nginx')
         with closing(sqlite3.connect(backup / 'modemdeck.db')) as db:
@@ -142,6 +149,84 @@ class FnOSTest(unittest.TestCase):
         self.assertEqual(self.adapter.inspect(SIP)['Id'], 'sip-original')
         self.assertFalse(self.adapter.journal.exists())
         self.check_backup()
+
+    def test_docker_disk_checked_separately_before_and_after_backup(self):
+        original = shutil.disk_usage
+        for remaining in ([65536], [DOCKER_RESERVE, DOCKER_RESERVE - 1]):
+            with self.subTest(remaining=remaining):
+                free = iter(remaining)
+                def usage(path):
+                    result = original(path)
+                    if path == self.adapter.docker_root:
+                        return result._replace(free=next(free))
+                    return result._replace(free=2 << 30)
+                with patch.object(shutil, 'disk_usage', side_effect=usage):
+                    with self.assertRaisesRegex(OSError, 'Docker data volume'):
+                        self.activate()
+                self.assertEqual((self.root / 'rollback').exists(), len(remaining) == 2)
+                self.assertFalse(self.adapter.journal.exists())
+                self.assertEqual((self.root / 'current').resolve(), self.old)
+                self.assertFalse(any(cmd[:2] in (('systemctl', 'stop'), ('docker', 'update'))
+                                     for cmd in self.adapter.operations))
+
+    def test_no_docker_root_does_not_fall_back_to_app_volume(self):
+        for value in (b'', b'.', os.fsencode(self.root / 'absent')):
+            with patch.object(self.adapter, 'run', return_value=value):
+                with self.assertRaises(ValueError):
+                    self.adapter.require_docker_space()
+
+    def test_docker_metadata_write_fails_with_original_web_unchanged(self):
+        calls = []
+        old = self.adapter.run
+        def fail_update(*args, **kwargs):
+            if args[:2] == ('docker', 'update'):
+                calls.append(args)
+                raise subprocess.CalledProcessError(1, args)
+            return old(*args, **kwargs)
+        with patch.object(self.adapter, 'run', side_effect=fail_update):
+            self.assertEqual(self.activate(), 'rollback')
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(any(cmd[:2] == ('docker', 'start') for cmd in self.adapter.operations))
+        self.assert_rollback()
+
+    def test_journal_overrides_inherited_mode_and_still_recovers(self):
+        create = tempfile.NamedTemporaryFile
+        def shared(*args, **kwargs):
+            out = create(*args, **kwargs)
+            os.fchmod(out.fileno(), 0o750)
+            return out
+        with patch.object(tempfile, 'NamedTemporaryFile', side_effect=shared), \
+                patch.object(self.adapter, 'create_web', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.activate()
+        self.assertEqual(self.adapter.journal.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.adapter.recover())
+        self.assertEqual(self.adapter.inspect(WEB)['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+        self.assert_rollback()
+
+    def test_unfixable_journal_mode_never_stops_services(self):
+        chmod = os.fchmod
+        def inherited(fd, mode):
+            chmod(fd, 0o750)
+        with patch.object(os, 'fchmod', side_effect=inherited):
+            with self.assertRaises(ValueError):
+                self.adapter.write_journal({'tag': self.new.name})
+            with self.assertRaises(ValueError):
+                self.activate()
+        self.assertFalse(list(self.root.glob('.native-txn-*')))
+        self.assertFalse(self.adapter.journal.exists())
+        self.assertFalse(any(cmd[:2] == ('systemctl', 'stop') for cmd in self.adapter.operations))
+
+    def test_recovery_rejects_non_private_or_hardlinked_journal(self):
+        self.adapter.write_journal({'tag': self.new.name})
+        self.adapter.journal.chmod(0o750)
+        with self.assertRaises(ValueError):
+            self.adapter.recover()
+        self.adapter.journal.chmod(0o600)
+        os.link(self.adapter.journal, self.root / 'copy')
+        with self.assertRaises(ValueError):
+            self.adapter.recover()
+        self.assertTrue(self.adapter.journal.is_file())
 
     def test_failed_health_restores_old_service_container_and_keeps_data(self):
         self.adapter.fail_candidate = True

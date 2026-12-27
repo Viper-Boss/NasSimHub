@@ -145,7 +145,15 @@ def backup_and_guard(version_tag):
         require_idle(source)
         backup=ROOT/'rollback'/('native-'+version_tag+'-'+str(time.time_ns()))
         backup.mkdir(mode=0o700,parents=True)
-        with closing(sqlite3.connect(backup/'modemdeck.db')) as target:
+        # Some fnOS shares replace the requested creation modes with an
+        # inherited ACL. Check the private directory before copying any data.
+        backup.chmod(0o700)
+        require(stat.S_IMODE(backup.stat().st_mode)==0o700)
+        snapshot=backup/'modemdeck.db'
+        with snapshot.open('xb') as empty:
+            os.fchmod(empty.fileno(),0o600)
+            require(stat.S_IMODE(os.fstat(empty.fileno()).st_mode)==0o600)
+        with closing(sqlite3.connect(snapshot)) as target:
             source.backup(target)
             require(target.execute('PRAGMA quick_check').fetchone()==('ok',))
         require_idle(source)
@@ -298,6 +306,8 @@ def reclaim_native(staging=False):
         print(f'native retirement skipped: {type(error).__name__}', file=sys.stderr)
 
 def install(tag):
+    if FNOS:
+        FNOS.require_docker_space()
     reclaim_native(staging=True)
     require(ARCH and KEY.is_file() and shutil.disk_usage(ROOT).free>880*MIB)
     previous=(ROOT/'current').resolve(strict=True)

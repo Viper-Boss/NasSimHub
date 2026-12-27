@@ -15,10 +15,17 @@ SIP = 'nassimhub-sip'
 API = 'nassimhub-api'
 AGENT = 'nassimhub-agent'
 SIP_CONFIG = '/run/nassimhub-sip/etc/asterisk.conf'
+# Docker persists restart policies and creates the replacement container here.
+# The web assets are mounted read-only, so only metadata and logs need space.
+DOCKER_RESERVE = 64 << 20
 WEB_ENTRY = ('mkdir /tmp/nassimhub-web && chmod 0755 /tmp/nassimhub-web && '
              'cp -R /opt/nassimhub-web/. /tmp/nassimhub-web && '
              'exec /opt/nassimhub-config/nginx-entrypoint.sh '
              '-c /opt/nassimhub-config/nginx.conf -g "daemon off;"')
+
+
+class DockerVolumeFull(OSError):
+    """Report the failing volume in the worker's exception-type-only log."""
 
 
 class FnOS:
@@ -98,6 +105,14 @@ class FnOS:
         counts = output.splitlines()
         self.native.require(b'0 active calls' in counts and b'0 active channels' in counts)
 
+    def require_docker_space(self):
+        # The engine and the signed package can be on different volumes.
+        directory = Path(os.fsdecode(self.run(
+            'docker', 'info', '--format', '{{.DockerRootDir}}', timeout=12).strip()))
+        self.native.require(directory.is_absolute() and directory.is_dir())
+        if shutil.disk_usage(directory).free < DOCKER_RESERVE:
+            raise DockerVolumeFull('insufficient free space on Docker data volume')
+
     def fsync_root(self):
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -107,13 +122,23 @@ class FnOS:
 
     def write_journal(self, entry):
         self.native.require(not self.journal.exists() and not self.journal.is_symlink())
-        with tempfile.NamedTemporaryFile(mode='w', dir=self.root, prefix='.native-txn-', delete=False) as out:
-            path = Path(out.name)
-            json.dump(entry, out)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(path, self.journal)
-        self.fsync_root()
+        path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', dir=self.root, prefix='.native-txn-', delete=False) as out:
+                path = Path(out.name)
+                # fnOS shared-folder ACLs can override the create mode even
+                # with umask 077. Do not switch with an unrecoverable journal.
+                os.fchmod(out.fileno(), 0o600)
+                self.native.require(os.fstat(out.fileno()).st_mode & 0o777 == 0o600)
+                json.dump(entry, out)
+                out.flush()
+                os.fsync(out.fileno())
+                os.replace(path, self.journal)
+                path = None
+                self.fsync_root()
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
 
     def clear_journal(self):
         self.journal.unlink()
@@ -188,9 +213,14 @@ class FnOS:
         if backup:
             self.native.require(backup['Id'] == entry['web_id'])
             self.run('docker', 'rename', backup_name, WEB)
-        self.native.require(self.inspect(WEB)['Id'] == entry['web_id'])
-        self.run('docker', 'update', '--restart=' + entry['restart'], WEB)
-        self.run('docker', 'start', WEB)
+        original = self.inspect(WEB)
+        self.native.require(original and original['Id'] == entry['web_id'])
+        # A failed initial Docker metadata write may leave the original
+        # container entirely intact. Repeating that write could fail again.
+        if original['HostConfig']['RestartPolicy']['Name'] != entry['restart']:
+            self.run('docker', 'update', '--restart=' + entry['restart'], WEB)
+        if not original['State']['Running']:
+            self.run('docker', 'start', WEB)
         self.native.require(self.healthy(entry['old_tag'], entry['sip_id']))
         self.native.setstatus(entry['tag'], 'rollback')
         if recovering:
@@ -213,7 +243,8 @@ class FnOS:
             return False
         stat = self.journal.lstat()
         self.native.require(self.journal.is_file() and not self.journal.is_symlink() and
-                            stat.st_uid == os.geteuid() and not stat.st_mode & 0o077 and stat.st_size < 4096)
+                            stat.st_uid == os.geteuid() and stat.st_nlink == 1 and
+                            not stat.st_mode & 0o077 and stat.st_size < 4096)
         entry = json.loads(self.journal.read_bytes())
         self.rollback(entry, recovering=True)
         return True
@@ -235,11 +266,13 @@ class FnOS:
         old_tag = json.loads((previous / 'web/modemdeck-build.json').read_bytes())['version']
         self.native.version(old_tag)
         self.native.require(self.healthy(old_tag, sip['Id']))
+        self.require_docker_space()
         self.idle_sip()
         backup = self.native.backup_and_guard(tag)
         for source, name in ((self.data / 'sip', 'sip'), (self.root / 'config', 'config')):
             if source.is_dir():
                 shutil.copytree(source, backup / name, symlinks=True)
+        self.require_docker_space()
         self.idle_sip()
         # A new cellular call may have arrived while copying SIP and web files.
         with self.native.live_database() as db:
