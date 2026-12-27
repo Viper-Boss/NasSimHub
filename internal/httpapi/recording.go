@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"net/http"
 	"strings"
 	"time"
@@ -188,7 +190,7 @@ func (api *API) recordingsBatch(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	action := strings.TrimSpace(input.Action)
-	if action != "favorite" && action != "unfavorite" && action != "delete" {
+	if action != "protect" && action != "unprotect" && action != "favorite" && action != "unfavorite" && action != "delete" {
 		writeError(response, http.StatusBadRequest, "invalid_argument", "action is invalid", "action")
 		return
 	}
@@ -217,7 +219,21 @@ func (api *API) recordingsBatch(response http.ResponseWriter, request *http.Requ
 			return
 		}
 	}
+	locks, supported := api.repository.(interface {
+		SetRecordingProtection(context.Context, []store.RecordingIdentity, bool) error
+		CheckRecordingDeletion(context.Context, []store.RecordingIdentity) error
+	})
 	switch action {
+	case "protect", "unprotect":
+		principal, ok := auth.PrincipalFromContext(request.Context())
+		if !ok || principal.Role != auth.RoleAdmin {
+			writeError(response, 403, "admin_required", "Administrator required", "")
+			return
+		}
+		if !supported || locks.SetRecordingProtection(request.Context(), recordings, action == "protect") != nil {
+			writeError(response, 409, "recording_conflict", "Recording unavailable", "")
+			return
+		}
 	case "favorite", "unfavorite":
 		if err := api.repository.SetRecordingFavorites(
 			request.Context(),
@@ -235,6 +251,10 @@ func (api *API) recordingsBatch(response http.ResponseWriter, request *http.Requ
 			return
 		}
 	case "delete":
+		if supported && locks.CheckRecordingDeletion(request.Context(), recordings) != nil {
+			writeError(response, 409, "recording_protected", "Recording protected or unavailable", "")
+			return
+		}
 		if api.recordings == nil {
 			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
 			return

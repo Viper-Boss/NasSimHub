@@ -249,6 +249,7 @@ type runtimeProjection struct {
 }
 
 type Service struct {
+	homeOnly                func(string, bool) (bool, error)
 	allowNodeForward        func(string) bool
 	agent                   Agent
 	repository              Repository
@@ -897,8 +898,27 @@ func (s *Service) publishIncomingMessages(messages []store.Message, observedAt t
 	if len(messages) == 0 {
 		return
 	}
+	// Bound the total cost of optional diagnostics for an entire catch-up
+	// batch. A locked journal cannot add one timeout per received message.
+	decisions := make([]store.ForwardDecision, 0, len(messages))
 	for _, message := range messages {
-		if (s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID)) || !s.allowOTPForward(message) {
+		decision := "nas"
+		if s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID) {
+			decision = "node_gated"
+		} else if !s.allowOTPForward(message) {
+			decision = "otp_gated"
+		}
+		decisions = append(decisions, store.ForwardDecision{ID: message.ID, Line: message.LineID, Gate: decision})
+	}
+	if tracer, ok := s.repository.(interface {
+		RecordForwardDecisions(context.Context, []store.ForwardDecision) error
+	}); ok {
+		traceCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		_ = tracer.RecordForwardDecisions(traceCtx, decisions)
+		cancel()
+	}
+	for i, message := range messages {
+		if decisions[i].Gate != "nas" {
 			continue
 		}
 		messageID := strconv.FormatInt(message.ID, 10)
@@ -1854,6 +1874,10 @@ func (s *Service) SendMessage(ctx context.Context, input SendMessageInput) (stor
 	if err != nil {
 		return store.Message{}, fmt.Errorf("%s: %w", operation, err)
 	}
+	ctx, err = s.outboundContext(ctx, line, true)
+	if err != nil {
+		return store.Message{}, err
+	}
 	if expected, ok := ctx.Value(expectedSMSCardKey{}).(string); ok && (expected == "" || line.ICCID != expected || line.Roaming || line.EmergencyOnly) {
 		return store.Message{}, operationError(CodeUnavailable, operation, "scheduled SMS card changed", nil)
 	}
@@ -2002,6 +2026,10 @@ func (s *Service) StartCall(ctx context.Context, input StartCallInput) (store.Ca
 	})
 	if err != nil {
 		return store.Call{}, fmt.Errorf("%s: %w", operation, err)
+	}
+	ctx, err = s.outboundContext(ctx, line, false)
+	if err != nil {
+		return store.Call{}, err
 	}
 	address, err := phone.ParseDestination(input.Number, line.HomeCountryISO)
 	if err != nil {

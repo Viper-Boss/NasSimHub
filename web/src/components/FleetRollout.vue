@@ -39,6 +39,7 @@ const progress = computed(() => {
 })
 const detail = computed(() => {
   const reasons: Record<string, string> = {
+    maintenanceWindow:t('maintenanceWindow'),maintenanceBusy:t('maintenanceBusy'),
     unknown: t('unknownSubmissionCheckTheVersion'),
     changed: t('deviceBindingVersionOrRelease'),
     current: t('noNewerStableRelease'),

@@ -8,7 +8,18 @@ export type LinkReport = {
   outage_seconds: number
   reconnected_by?: string
 }
+export type RadioBoot = {wifi?: number | null; modem?: number | null; last?: number | null; recovery?: number | null; resets?: number | null; reason: string}
+export type Incident = {at: string; stage: string; reason?: string; uptime?: number; network: string; ims: string; signal?: number; temp?: number}
+export type Layers = {
+  management:string; sim:string; network:string; sms:string; voice:string; ims:string
+  data_roaming_policy?:'home_only'|'allowed'
+  bearer?:string; registration?:string; failure_at?:string; heartbeat?:string
+  score:number|null; deductions?: {code:string; points:number}[]
+  timeline?: {name:string; seconds:number}[]
+}
 export type SystemReport = {
+  radio_boot?: RadioBoot
+  previous_radio_boot?: RadioBoot
   schema: number
   age_seconds: number
   boot: string
@@ -26,7 +37,7 @@ export type SystemReport = {
   recovery: string
   attempts: number
 }
-export type Stability = { availability?: LinkReport; system_health?: SystemReport }
+export type Stability = { layers?: Layers; incidents?: Incident[]; availability?: LinkReport; system_health?: SystemReport }
 
 const labels: Record<string, [string, string]> = {
   waiting: ['等待采样', 'Waiting for data'], online:['在线','Online'], offline:['失联','Offline'],

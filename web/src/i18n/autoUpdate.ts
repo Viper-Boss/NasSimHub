@@ -56,6 +56,8 @@ const labels = {
   workerMissing: ['原生安装器不可用，已暂停', 'Native installer unavailable. Paused'],
   held: ['上次安装失败或未确认，已阻止重复安装，请查看升级记录', 'Previous attempt failed or is unconfirmed. Automatic retry blocked. Check update history'],
   source: ['等待正式版来源确认', 'Waiting for release confirmation'],
+  maintenanceWindow: ['等待自动维护时段', 'Waiting for maintenance window'],
+  maintenanceBusy: ['等待通话或后台任务结束', 'Waiting for calls or jobs to finish'],
   waitingIdle: ['等待通话或其他升级结束', 'Waiting for calls or updates to finish'],
   backup: ['备份或空闲检查未通过，稍后重试', 'Backup or idle check failed. Retrying later'],
   stableOnly: ['启用时会同时开启自动下载并切换到正式版。', 'Enabling this also enables downloads and selects the stable channel.'],

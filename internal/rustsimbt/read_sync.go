@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/human-agent65535/modemdeck/internal/smstrace"
 	"strings"
 	"time"
 
@@ -92,8 +93,11 @@ func (f *Fleet) ConfirmSMS(ctx context.Context, id int64, line string) error {
 
 const smsPage = `SELECT s.id,s.endpoint_message_id,r.sms_id IS NOT NULL
 	FROM sms s LEFT JOIN rustsimhub_sms_reads r ON r.sms_id=s.id
+ LEFT JOIN sms_dispatch_trace d ON d.sms_id=s.id
 	WHERE s.endpoint_line_id=? AND s.id>? AND s.type=1 AND s.deleted_at IS NULL
-	AND s.endpoint_message_id LIKE 'rsh-message:%' AND COALESCE(r.synced,0)=0
+	AND s.endpoint_message_id LIKE 'rsh-message:%' AND (COALESCE(r.synced,0)=0 OR
+    (d.pending=1 AND d.node_at>(unixepoch()-86400)*1000) OR
+    (d.node IS NULL AND d.gate_at>(unixepoch()-300)*1000))
 	ORDER BY s.id LIMIT 32`
 
 const missed = `direction='incoming' AND active_at IS NULL AND phase IN ('ended','failed')
@@ -126,6 +130,7 @@ func readPage(ctx context.Context, db *sql.DB, query, endpoint string, after int
 }
 
 type peerReads struct {
+	Delivery     map[string]smstrace.Delivery `json:"delivery"`
 	Epoch        uint64
 	SMS          map[string]bool
 	Calls        map[string]bool
@@ -158,7 +163,7 @@ func (f *Fleet) syncReads(ctx context.Context, p *managedPeer) error {
 	}
 	var envelope struct{ Proof, Payload string }
 	nonce, err := p.client.exchange(ctx, false, "POST", "/api/read-sync", map[string]any{
-		"expected_line_epoch": p.epoch, "sms": sms, "calls": calls, "include_missed": policy.Calls, "missed_before": p.missedBefore,
+		"expected_line_epoch": p.epoch, "sms": sms, "include_delivery": policy.Sync, "calls": calls, "include_missed": policy.Calls, "missed_before": p.missedBefore,
 	}, &envelope)
 	if err != nil {
 		return err
@@ -189,7 +194,8 @@ func (f *Fleet) applyReads(ctx context.Context, endpoint, sim string, sms, calls
 	}
 	defer tx.Rollback()
 	for key := range sms {
-		if !reply.SMS[key] {
+		delivery := reply.Delivery[key]
+		if !reply.SMS[key] && !delivery.Valid() {
 			continue
 		}
 		var id int64
@@ -200,6 +206,12 @@ func (f *Fleet) applyReads(ctx context.Context, endpoint, sim string, sms, calls
 		}
 		if err != nil {
 			return err
+		}
+		if err := smstrace.SaveDelivery(ctx, tx, id, delivery); err != nil {
+			return err
+		}
+		if !reply.SMS[key] {
+			continue
 		}
 		if err := markSMS(ctx, tx, id, true); err != nil {
 			return err

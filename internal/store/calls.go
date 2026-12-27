@@ -481,6 +481,8 @@ func (s *Store) DeleteCall(ctx context.Context, id string) error {
 		ctx,
 		`DELETE FROM call_history
 		 WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM modemdeck_call_recordings r
+          JOIN recording_protection lock ON lock.segment=r.id WHERE r.call_id=call_history.id)
 			AND (
 				phase IN ('ended', 'failed') OR
 				COALESCE(ended_at, '') <> ''

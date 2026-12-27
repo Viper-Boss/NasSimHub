@@ -141,6 +141,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/homesim/bark":                advAdmin,
 	"/api/v1/settings/homesim/bark/test":           advAdmin,
 	"/api/v1/settings/homesim/f50":                 advAdmin,
+	"/api/v1/messages/library":                     advMember,
 	"/api/v1/messages/scheduled":                   advMember,
 	"/api/v1/settings/homesim/forwarders/policy":   advAdmin,
 	"/api/v1/settings/homesim/forwarders/history":  advAdmin,
@@ -154,6 +155,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/hub/data":                    advAdmin,
 	"/api/v1/settings/hub/status":                  advAdmin,
 	"/api/v1/settings/hub/action":                  advAdmin,
+	"/api/v1/settings/hub/voicemail":               advAdmin,
 	"/api/v1/settings/hub/assistant":               advAdmin,
 	"/api/v1/settings/homesim/forwarders":          advAdmin,
 

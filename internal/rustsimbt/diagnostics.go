@@ -18,6 +18,8 @@ type HealthPoint struct {
 	Uptime      uint64    `json:"uptime"`
 }
 type Diagnostics struct {
+	Layers         LineLayers    `json:"layers"`
+	Incidents      []Incident    `json:"incidents,omitempty"`
 	Availability   Availability  `json:"availability"`
 	SystemHealth   *SystemHealth `json:"system_health,omitempty"`
 	VoiceAt        *time.Time    `json:"voice_at,omitempty"`
@@ -122,6 +124,20 @@ func (d *Diagnostics) record(p *managedPeer, s LineStatus, now time.Time) {
 }
 
 func (d Diagnostics) view(p *managedPeer) Diagnostics {
+	d = d.serviceView(p)
+	d.Layers = p.layers(d, time.Now())
+	d.Incidents = slices.Clone(p.observed.changes)
+	if !p.online && d.Layers.Management == "online" {
+		d.Alerts = []string{"line_pending"}
+	} else if p.online && d.Availability.State == "online" {
+		if d.Layers.IMS == "unregistered" || d.Layers.IMS == "no_imsa" {
+			d.Alerts = append(d.Alerts, "ims_pending")
+		}
+	}
+	return d
+}
+
+func (d Diagnostics) serviceView(p *managedPeer) Diagnostics {
 	d.History = append([]HealthPoint(nil), d.History...)
 	d.Alerts = append([]string{}, d.Alerts...)
 	d.Voice = "unknown"
@@ -134,6 +150,9 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 		copyHealth.Age += uint64(now.Sub(p.last) / time.Second)
 		d.SystemHealth = &copyHealth
 		d.Alerts = append(d.Alerts, d.SystemHealth.alerts()...)
+		if r := d.SystemHealth.Radio; r != nil && r.Last != nil && p.resources.Uptime >= *r.Last && p.resources.Uptime-*r.Last <= 300 {
+			d.Alerts = append(d.Alerts, "modem_reset")
+		}
 	}
 	if d.Availability.State == "stale" {
 		d.Alerts = append(d.Alerts, "stale_link")
@@ -193,12 +212,24 @@ func (d Diagnostics) view(p *managedPeer) Diagnostics {
 
 // AlertCounts never exports a device identifier, SIM, path or message.
 func (f *Fleet) AlertCounts() map[string]int {
+	counts, _ := f.AlertSummary()
+	return counts
+}
+
+func (f *Fleet) AlertSummary() (map[string]int, []string) {
 	counts := make(map[string]int)
-	for _, p := range f.all() {
+	peers := f.all()
+	if len(peers) == 0 {
+		return counts, []string{}
+	}
+	verified := clearCandidates()
+	for _, p := range peers {
 		p.mu.Lock()
 		d := p.diagnostics
 		d.History = nil
 		view := d.view(p)
+		device := DeviceView{Diagnostics: view, Resources: p.resources, Policy: p.profile.settings(), Online: p.online, Registered: p.online && p.line.State == "registered"}
+		verified = slices.DeleteFunc(verified, func(code string) bool { return !device.ConfirmedClear(code) })
 		alerts := view.Alerts
 		// Status stays immediately unavailable for call control. Suppress
 		// notification noise during short retries and planned maintenance.
@@ -210,5 +241,5 @@ func (f *Fleet) AlertCounts() map[string]int {
 			counts[code]++
 		}
 	}
-	return counts
+	return counts, verified
 }

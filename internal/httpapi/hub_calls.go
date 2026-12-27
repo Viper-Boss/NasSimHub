@@ -66,13 +66,16 @@ func (api *API) hubCalls(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			opt := h.config()
-			if !opt.Assistant && !opt.Filter {
+			if !opt.answering() && !opt.Filter {
 				clear(first)
 				clear(handled)
 				continue
 			}
 			h.mu.Lock()
 			greeting := h.greeting
+			if opt.Mailbox {
+				greeting = h.customGreeting
+			}
 			if opt.Assistant && len(greeting) == 0 && !h.jobs["speech"] && now.After(nextSpeech) && hubAIReady() && api.settingsSecrets != nil {
 				nextSpeech = now.Add(2 * time.Minute)
 				h.jobs["speech"] = true
@@ -112,12 +115,13 @@ func (api *API) hubCalls(ctx context.Context) {
 				if first[call.ID].IsZero() {
 					first[call.ID] = now
 				}
-				action := hubCallRule(opt, call, now.Sub(first[call.ID]), len(greeting) > 0)
+				elapsed := now.Sub(first[call.ID])
+				action := homeAnswer(opt, call, elapsed, len(greeting) > 0, api.sipManager.IncomingPlan(call.LineID))
 				if action == "" || (action == "answer" && api.pausedForLine(call.LineID, true, now)) {
 					continue
 				}
 				handled[call.ID] = true
-				go api.hubHandleCall(ctx, call, action, greeting, opt)
+				go api.hubHandleCall(ctx, call, action, greeting, opt, elapsed)
 			}
 			for id := range first {
 				if !current[id] {
@@ -128,13 +132,13 @@ func (api *API) hubCalls(ctx context.Context) {
 		}
 	}
 }
-func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, greeting []byte, opt hubOptions) {
+func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, greeting []byte, opt hubOptions, elapsed time.Duration) {
 	h := &api.hub
 	media, hasPCM := api.callMedia.(hubPCM)
 	check, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	if action == "answer" {
-		if !hasPCM || !hubAIReady() || api.settingsSecrets == nil || len(greeting) == 0 {
+		if !hasPCM || opt.Assistant && !hubAIReady() || api.settingsSecrets == nil || len(greeting) == 0 {
 			return
 		}
 		status, e := api.communications.Status(check)
@@ -159,11 +163,11 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 	valid := false
 	live := h.config()
 	for _, a := range active {
-		if a.ID == c.ID && a.LineID == c.LineID && hubCallRule(live, a, time.Second*time.Duration(opt.Delay), len(greeting) > 0) == action {
+		if a.ID == c.ID && a.LineID == c.LineID && homeAnswer(live, a, elapsed, len(greeting) > 0, api.sipManager.IncomingPlan(a.LineID)) == action {
 			valid = true
 		}
 	}
-	if !valid || live.Greeting != opt.Greeting || (action == "answer" && api.pausedForLine(c.LineID, true, time.Now())) {
+	if !valid || live.Assistant != opt.Assistant || live.Mailbox != opt.Mailbox || live.LocalVoiceASR != opt.LocalVoiceASR || live.Greeting != opt.Greeting || (action == "answer" && api.pausedForLine(c.LineID, true, time.Now())) {
 		return
 	}
 	owner := calllease.Owner{HolderID: "assistant-" + uuid.NewString(), SubjectID: "nas-assistant"}
@@ -195,28 +199,13 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 		h.event("warning", "留言为空或音频不可用，未发送转写请求")
 		return
 	}
-	if !h.config().Assistant {
+	if !h.config().answering() {
 		return
 	}
-	note, e := hubAnalyze(ctx, c.ID, "来电留言", "message.wav", hubWave(rate, samples))
-	if e != nil {
-		h.event("warning", "语音服务未能转写来电留言")
-		return
-	}
-	if api.saveNote(note) != nil {
-		h.event("warning", "语音留言保存失败")
-		return
-	}
-	h.event("ok", "新来电留言已转写")
-	live = h.config()
-	if opt.PushSummary && live.Assistant && live.PushSummary && live.Channel == opt.Channel && note.Summary != "" && !live.quiet(time.Now()) {
-		api.hubPush(ctx, opt.Channel, "NasSimHub 来电摘要", note.Summary)
-	}
+	api.storeVoicemail(ctx, c.ID, hubWave(rate, samples), opt)
 }
 func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, opt hubOptions, speech []byte) ([]byte, int) {
-	deadline, cancel := context.WithTimeout(ctx, time.Duration(opt.Duration)*time.Second)
-	defer cancel()
-	start, stop := context.WithTimeout(deadline, 8*time.Second)
+	start, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
 	var link *callmedia.PCMLink
 	for start.Err() == nil {
@@ -246,14 +235,37 @@ func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, 
 	if len(voice) == 0 {
 		return nil, 0
 	}
+	keep := func(live context.Context) bool {
+		if v := api.hub.config(); !v.answering() || v.Mailbox != opt.Mailbox || v.Assistant != opt.Assistant {
+			return false
+		}
+		_, err := api.callLeases.Renew(live, id, owner)
+		return err == nil
+	}
+	return api.recordAfterGreeting(ctx, link, format, voice, opt.Duration, keep), format.SampleRate
+}
+
+type voicemailStream interface {
+	ReadDownlink(context.Context) ([]byte, error)
+	WriteUplink([]byte) (bool, error)
+}
+
+// The configured duration belongs to the caller's message. Negotiation and
+// greeting playback have separate limits. Backpressure cannot eat recording
+// time, replay the accepted part of the greeting, or retain premature audio.
+func (api *API) recordAfterGreeting(ctx context.Context, link voicemailStream, format callmedia.PCMFormat, voice []byte, seconds int, keep func(context.Context) bool) []byte {
+	if seconds <= 0 || seconds > 300 || len(voice) == 0 || format.Validate() != nil || len(voice) > format.SampleRate*2*25 {
+		return nil
+	}
+	budget := format.SampleRate * 2 * seconds
+	intro, cancelIntro := context.WithTimeout(ctx, time.Duration(len(voice))*time.Second/time.Duration(format.SampleRate*2)+5*time.Second)
+	defer cancelIntro()
+	deadline := intro
 	var out []byte
-	renewed := time.Now()
-	for deadline.Err() == nil {
+	renewed := time.Time{}
+	for deadline.Err() == nil && len(out) < budget {
 		if time.Since(renewed) > 3*time.Second {
-			if !api.hub.config().Assistant {
-				break
-			}
-			if _, err := api.callLeases.Renew(deadline, id, owner); err != nil {
+			if !keep(deadline) {
 				break
 			}
 			renewed = time.Now()
@@ -276,10 +288,19 @@ func (api *API) hubCapture(ctx context.Context, media hubPCM, id, owner string, 
 			}
 			if sent {
 				voice = voice[n:]
+				if len(voice) == 0 {
+					cancelIntro()
+					record, cancelRecord := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+					defer cancelRecord()
+					deadline = record
+				}
 			}
-		} else if len(out) < format.SampleRate*2*opt.Duration {
-			out = append(out, data...)
+		} else {
+			if len(data) != format.FrameBytes() {
+				break
+			}
+			out = append(out, data[:min(len(data), budget-len(out))]...)
 		}
 	}
-	return out, format.SampleRate
+	return out
 }

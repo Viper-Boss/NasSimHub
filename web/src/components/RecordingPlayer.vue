@@ -15,6 +15,7 @@ import {
 
 const props = withDefaults(
   defineProps<{
+    cues?: {start:number;end:number;text:string}[]
     src: string
     expectedSeconds?: number
     label?: string
@@ -132,6 +133,22 @@ function resetPlayback(): void {
   playbackError.value = ''
 }
 
+const transcriptBox=ref<HTMLElement>()
+const currentCue=computed(()=>props.cues?.findIndex(c=>currentTime.value>=c.start&&currentTime.value<c.end)??-1)
+watch(currentCue,i=>{
+  const box=transcriptBox.value,item=box?.children[i] as HTMLElement|undefined
+  if(!box||!item||box.contains(document.activeElement))return
+  if(item.offsetTop<box.scrollTop||item.offsetTop+item.offsetHeight>box.scrollTop+box.clientHeight){
+    box.scrollTop=Math.max(0,item.offsetTop-box.clientHeight/3)
+  }
+},{flush:'post'})
+function seekCue(second:number){
+  const el=audio.value
+  if(!el||!duration.value||!Number.isFinite(second)||second<0||second>duration.value)return
+  el.currentTime=second
+  currentTime.value=second
+  if(el.paused)void togglePlayback()
+}
 function seek(event: Event): void {
   const element = audio.value
   if (!element || duration.value <= 0) return
@@ -259,6 +276,12 @@ onBeforeUnmount(() => {
       </span>
     </span>
 
+    <div v-if="!compact&&cues?.length" ref="transcriptBox" class="cue-list" :aria-label="words.cues">
+      <button v-for="(cue,i) in cues" :key="i" type="button" :disabled="!duration||cue.start>duration"
+        :aria-current="i===currentCue?'true':undefined" @click="seekCue(cue.start)">
+        <b>{{playbackTime(cue.start)}}</b><span>{{cue.text}}</span>
+      </button>
+    </div>
     <span
       v-if="playbackError"
       class="recording-audio-player__error"
@@ -280,6 +303,10 @@ onBeforeUnmount(() => {
 .peak-bars i {flex:1;background:var(--muted);min-height:1px;border-radius:4px;opacity:.6}
 .peak-bars .played {background:var(--accent-strong);opacity:1}
 
+.cue-list{grid-column:1/-1;position:relative;max-height:13rem;overflow:auto;overscroll-behavior:contain}
+.cue-list button{display:flex;gap:10px;align-items:baseline;width:100%;text-align:start;padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.cue-list button b{color:var(--accent);font-variant-numeric:tabular-nums}
+.cue-list button[aria-current=true],.cue-list button:hover{background:var(--accent-soft)}
 .recording-audio-player {
   display: grid;
   width: 100%;

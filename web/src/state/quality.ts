@@ -1,5 +1,6 @@
 import { callRecordingState } from './recording'
 import { readTiming, type MediaTiming } from '../utils/callReplay'
+import { soundMeter, type DuplexReadings } from '../utils/voiceLevels'
 import { adaptiveAudio, levelHistory, readHistory, type LevelHistory } from './linkQuality'
 import { reactive, ref } from 'vue'
 import { sessionState } from './session'
@@ -10,7 +11,7 @@ type Sample = {
   delay:number|null; jitter:number|null; codec:string; path:string
   concealed:number|null; samples:number|null
 }
-export type Report = { timing?:MediaTiming; history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
+export type Report = { sound?:DuplexReadings; timing?:MediaTiming; history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
 function blank():Sample { return { rx:null, tx:null, lost:null, level:null, delay:null, jitter:null, codec:'', path:'', concealed:null, samples:null } }
 const ms=(v?:number)=>Number.isFinite(v)&&v!>=0?Math.round(v!*1000):null
 const count=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null
@@ -70,7 +71,7 @@ export function decodeStats(stats:RTCStatsReport):Sample {
   return s
 }
 const emptyMetrics=()=>({loss:null as number|null,concealment:null as number|null,firstAudioMs:null as number|null})
-export const quality=reactive({ ...blank(),...emptyMetrics(),active:false,muted:false,recording:false,blocked:false,issue:'',seconds:0,up:[] as (number|null)[],down:[] as (number|null)[],interruptions:0 })
+export const quality=reactive({sound:undefined as DuplexReadings|undefined, ...blank(),...emptyMetrics(),active:false,muted:false,recording:false,blocked:false,issue:'',seconds:0,up:[] as (number|null)[],down:[] as (number|null)[],interruptions:0 })
 export const reports=ref<Report[]>([])
 let owner=''
 function key(){return 'nsh.quality.v1.'+sessionState.userID}
@@ -89,7 +90,7 @@ export function diagnose(s:Sample,m:AudioState,noRx:number,noTx:number,loss:numb
   if((loss??0)>3||(s.jitter??0)>40||(s.delay??0)>300)return '链路波动，建议检查网络'
   return ''
 }
-export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioState,remote:()=>[AudioContext|undefined,MediaStream|undefined,HTMLAudioElement?],activeAt?:number){
+export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioState,remote:()=>[AudioContext|undefined,MediaStream|undefined,HTMLAudioElement?,AnalyserNode?],activeAt?:number){
   loadReports()
   const user=owner, started=Date.now(), observed=performance.now()
   const callID = m.callID
@@ -117,7 +118,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   let statsLevel:number|null=null,statsAt=0,lastFeedback=0
   const packets=ratio(),samples=ratio()
   let noRx=0,noTx=0,delay=0,n=0,maxJitter:number|null=null
-  Object.assign(quality,blank(),emptyMetrics(),{active:true,muted:m.muted,recording:m.inputRunning,blocked:m.playbackBlocked,issue:'',up:[],down:[],seconds:0,interruptions:0})
+  Object.assign(quality,blank(),emptyMetrics(),{sound:undefined,active:true,muted:m.muted,recording:m.inputRunning,blocked:m.playbackBlocked,issue:'',up:[],down:[],seconds:0,interruptions:0})
   async function sample(){
     const pc=getPeer()
     if(stopped||busy||!pc||pc.connectionState!=='connected')return
@@ -163,9 +164,13 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   const timer=setInterval(sample,1000)
   let source:MediaStreamAudioSourceNode|undefined,meter:AnalyserNode|undefined
   const wave=new Float32Array(512)
+  const txWave=new Float32Array(1024)
+  const inputMeter=soundMeter(),outputMeter=soundMeter()
+  let upLoss:number|null=null,upJitter:number|null=null
   const levels=setInterval(()=>{
     milestones()
-    const [context,stream,audio]=remote()
+    const [context,stream,audio,localMeter]=remote()
+    let measured=false
     if(source&&(source.context!==context||source.mediaStream!==stream)){
       source.disconnect();source=undefined;meter=undefined
     }
@@ -184,6 +189,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     quality.level=connected&&Date.now()-statsAt<2000?statsLevel:null
     if(connected&&meter&&context?.state==='running'&&stream?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted)){
       meter.getFloatTimeDomainData(wave)
+      measured=true
       let peak=0
       for(const x of wave)peak=Math.max(peak,Math.abs(x))
       quality.level=Math.min(100,Math.round(peak*100))
@@ -200,6 +206,16 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     quality.blocked=m.playbackBlocked
     quality.seconds=Math.floor(elapsed())
     const up=connected&&!m.muted&&m.inputRunning&&Number.isFinite(m.inputLevel)?m.inputLevel:null
+    const at=performance.now()
+    let input=false
+    if(up!==null&&localMeter&&context?.state==='running'){
+      try{localMeter.getFloatTimeDomainData(txWave);input=true}catch{/* device switch */}
+    }
+    const feedback=connected&&Date.now()-lastFeedback<10000?old?.uplink:undefined
+    if(feedback?.loss!=null)upLoss=Math.max(upLoss??0,feedback.loss)
+    if(feedback?.jitter!=null)upJitter=Math.max(upJitter??0,feedback.jitter)
+    quality.sound={up:inputMeter(input?txWave:null,at),down:outputMeter(measured?wave:null,at),
+      upLoss:feedback?.loss??null,upJitter:feedback?.jitter??null}
     history.add(elapsed(),up,quality.level)
     for(const [points,v] of [[quality.up,up],[quality.down,quality.level]] as const){
       points.push(v); if(points.length>50)points.shift()
@@ -212,7 +228,7 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
     if(user!==key()||(!old&&!history.data.up.length))return
     const {codec,path,firstAudioMs,interruptions}=quality
     timing.spanMs=clock()
-    const report={timing,codec,path,loss:packets.overall(),concealment:samples.overall(),firstAudioMs,interruptions,seconds:Math.round(elapsed()),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:'',history:history.data}
+    const report={sound:quality.sound?{...quality.sound,upLoss,upJitter}:undefined,timing,codec,path,loss:packets.overall(),concealment:samples.overall(),firstAudioMs,interruptions,seconds:Math.round(elapsed()),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:'',history:history.data}
     reports.value=[report,...reports.value].slice(0,20)
     try{sessionStorage.setItem(user,JSON.stringify(reports.value))}catch{/* session storage optional */}
   }

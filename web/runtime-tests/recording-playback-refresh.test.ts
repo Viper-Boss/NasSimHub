@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { gateway } from '../src/api/client'
 import { ApiError, type CallRecordingSegment } from '../src/api/types'
+import RecordingPlayer from '../src/components/RecordingPlayer.vue'
 import RecordingList from '../src/components/RecordingList.vue'
 import messages from '../src/i18n/locales/zh-CN'
 import { refreshRecordingWorkspace, resetRecordingState } from '../src/state/recording'
@@ -66,4 +67,29 @@ it('keeps the playing audio mounted during a same-call refresh and clears it on 
   list.mockRejectedValueOnce(new ApiError('Forbidden', 403, 'forbidden'))
   await refreshRecordingWorkspace(false)
   expect(wrapper.find('audio').exists()).toBe(false)
+})
+
+it('tracks real transcript timestamps, clears between phrases and bounds seeks to the file',async()=>{
+  const player=mount(RecordingPlayer,{
+    props:{src:'/local-fixture.ogg',cues:[{start:1,end:2,text:'one'},{start:3,end:4,text:'two'},{start:12,end:13,text:'outside'}]},
+    global:{plugins:[createI18n({legacy:false,locale:'zh-CN',messages:{'zh-CN':messages}})]}
+  })
+  const el=player.get('audio').element
+  Object.defineProperty(el,'duration',{value:6})
+  const play=vi.spyOn(el,'play').mockResolvedValue(undefined)
+  await player.get('audio').trigger('loadedmetadata')
+  const cue=(text:string)=>player.findAll('button').find(b=>b.text().includes(text))!
+  el.currentTime=1.5
+  await player.get('audio').trigger('timeupdate')
+  expect(cue('one').attributes('aria-current')).toBe('true')
+  el.currentTime=2
+  await player.get('audio').trigger('timeupdate')
+  expect(cue('one').attributes('aria-current')).toBeUndefined()
+  await cue('two').trigger('click')
+  await flushPromises()
+  expect(el.currentTime).toBe(3)
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(cue('outside').attributes('disabled')).toBeDefined()
+  await player.setProps({cues:undefined})
+  expect(player.text()).not.toContain('outside')
 })

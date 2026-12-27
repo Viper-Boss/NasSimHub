@@ -2,18 +2,23 @@ import { fixtureMode, get, writeJSON } from './client'
 import { hubBase } from './hubExtras'
 
 export type HubOptions = {
+  mailbox:boolean; localVoiceASR:boolean; voiceNotify:boolean
+  maintenance:boolean; maintenanceFrom:string; maintenanceTo:string
   enabled:boolean; temp:number; ram:number; disk:number; channel:string; fallback?:string; daily:boolean; heartbeat:boolean; repair:number
   backup:boolean; recordings:boolean; keep:number; quiet:boolean; from:number; to:number; zone:string
   vip:string[]; filter:boolean; deny:string[]; assistant:boolean; unknownOnly:boolean; delay:number; duration:number; greeting:string; pushSummary:boolean
 }
 export const defaults = ():HubOptions => ({
+  mailbox:false,localVoiceASR:false,voiceNotify:false,
+  maintenance:false,maintenanceFrom:'03:00',maintenanceTo:'05:00',
   enabled:true,temp:80,ram:90,disk:90,channel:'',daily:false,heartbeat:false,repair:0,
   backup:false,recordings:false,keep:3,quiet:false,from:23,to:7,zone:'Asia/Shanghai',
   vip:[],filter:false,deny:[],assistant:false,unknownOnly:true,delay:20,duration:120,greeting:'您好，机主暂时不方便接听，请说明来意和回电时间。',pushSummary:false
 })
 export type Sample={at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null}
 export type HubEvent={at:number;level:string;text:string}
-export type HubNote={segment?:string;at:number;call:string;source:string;summary:string;transcript:string}
+export type SpeechCue={start:number;end:number;text:string}
+export type HubNote={voice_id?:string;tasks?:string[];cues?:SpeechCue[];local?:boolean;segment?:string;at:number;call:string;source:string;summary:string;transcript:string}
 export type HubArchive={
   at:number;name:string;size:number
   has_manifest?:boolean;format_version?:number
@@ -32,6 +37,7 @@ export type HubBackupDrillReport={
   reauthorization_required:string[];warnings?:string[]
 }
 export type HubStatus={
+  greetingReady?:boolean;localVoiceReady?:boolean
   localRecordingReady?: boolean
   ready:boolean; busy:boolean; assistantReady:boolean; voiceReady:boolean; heartbeatReady:boolean
   journal:{events:HubEvent[]|null;samples:Sample[]|null;readAt:number;lastBackup:number;lastBackupFailedAt?:number;lastBackupError?:string;beat:number;warnings:Record<string,boolean>}
@@ -47,6 +53,10 @@ export async function hubStatus():Promise<HubStatus>{
   return {ready:true,busy:false,assistantReady:false,voiceReady:false,heartbeatReady:false,backups:[],inbox:[],
     journal:{readAt:0,lastBackup:0,beat:0,warnings:{},events:[{at:now-230000,level:'info',text:'演示数据 · 网关启动'},{at:now-370000,level:'ok',text:'演示数据 · 通信线路已恢复'}],
       samples:Array.from({length:48},(_,i)=>({at:now-(47-i)*60000,agent:true,nkn:'active',dht:'active',peers:3,bluetooth:'演示 · 已启用',lines:2,signals:{'线路 1':Math.round(75+7*Math.sin(i/3)),'线路 2':Math.round(52+6*Math.cos(i/4))},temp:43,ram:65,disk:45}))}}
+}
+export async function voicemail(payload:{action:'delete';id:string}|{action:'greeting';notice:boolean;wav:string}){
+  if(fixtureMode)throw new Error('fixture')
+  return writeJSON(hubBase+'/voicemail','POST',payload,200,undefined,32000)
 }
 export async function runHubAction(action:'read'|'backup'|'clear-inbox'){
   if(fixtureMode)throw new Error('fixture')

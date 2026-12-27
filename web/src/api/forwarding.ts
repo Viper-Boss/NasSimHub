@@ -17,7 +17,12 @@ export type Rule = {
 }
 export type Policy = { revision: number; unmatched: 'all' | 'drop'; ttl_minutes: number; rules: Rule[] }
 export type Sample = { line_id: string; sender: string; content: string }
+export type RuleCheck={rule:number;decision:'match'|'shadowed'|'disabled'|'sender'|'line'|'category'|'keyword';repeated?:boolean}
 export type Plan = {
+  checks?:RuleCheck[]
+  ownership?:'nas'|'node_gated'|'unknown'|'unspecified'
+  paused?:boolean
+  repeated?:boolean
   rule: number
   category: Category
   action: RuleAction | 'unavailable'
@@ -82,16 +87,23 @@ function previewCategory(content: string): Category {
 
 export function previewPlan(input: Policy, sample: Sample, channels: ForwarderChannel[]): Plan {
   const category = previewCategory(sample.content)
-  const index = input.rules.findIndex(rule => rule.enabled &&
-    (!rule.category || category === rule.category) && (!rule.line_id || sample.line_id === rule.line_id) &&
-    (!rule.sender || sample.sender.trim().toLowerCase() === rule.sender.trim().toLowerCase()) &&
-    sample.content.toLowerCase().includes(rule.keyword.trim().toLowerCase()))
+  let index=-1
+  const checks:RuleCheck[]=input.rules.map((rule,i)=>{
+    const decision=!rule.enabled?'disabled':
+      rule.line_id&&sample.line_id!==rule.line_id?'line':
+      rule.sender&&sample.sender.trim().toLowerCase()!==rule.sender.trim().toLowerCase()?'sender':
+      rule.category&&rule.category!==category?'category':
+      !sample.content.toLowerCase().includes(rule.keyword.trim().toLowerCase())?'keyword':
+      index===-1?'match':'shadowed'
+    if(decision==='match')index=i
+    return {rule:i+1,decision,repeated:decision==='shadowed'&&!!rule.target&&rule.target===input.rules[index]?.target}
+  })
   const r = input.rules[index]
   const active = channels.filter(ch => ch.enabled && ch.events.includes('sms')).map(ch => ch.id)
   const action = r?.action ?? (input.unmatched === 'all' ? 'full' : 'drop')
   const target = r && (active.includes(r.target) ? r.target : active.includes(r.backup) ? r.backup : '')
   return {
-    rule: index + 1, category,
+    rule: index + 1, category,checks,ownership:sample.line_id?'unknown':'unspecified',
     action: action === 'drop' || !r || target ? action : 'unavailable',
     targets: action === 'drop' ? [] : target ? [target] : r ? [] : active,
     backup: r && r.action !== 'drop' && target === r.target && active.includes(r.backup) ? r.backup : '',
@@ -105,6 +117,8 @@ export async function simulate(input: Policy, sample: Sample, channels: Forwarde
   const output = await writeJSON(root + 'simulate', 'POST', { policy: input, ...sample }, 200) as Plan
   if (!Number.isInteger(output?.rule) || !Array.isArray(output.targets) || !categories.includes(output.category) ||
       ![...actions, 'unavailable'].includes(output.action)) throw invalid()
+  if(output.checks&&(!Array.isArray(output.checks)||output.checks.length!==input.rules.length||
+    output.checks.some((c,i)=>!c||c.rule!==i+1||!['match','shadowed','disabled','sender','line','category','keyword'].includes(c.decision))))throw invalid()
   return output
 }
 

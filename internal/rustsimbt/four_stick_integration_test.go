@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/human-agent65535/modemdeck/internal/smstrace"
 	"io"
 	"net"
 	"net/http"
@@ -49,6 +50,7 @@ type simStick struct {
 	key          [32]byte
 	epoch        uint64
 	registered   bool
+	registration string
 	online       bool
 	operator     string
 	pcmRate      int
@@ -223,6 +225,7 @@ func (s *simStick) serveControl(conn net.Conn) {
 		resp := map[string]any{
 			"sim_state":       map[bool]string{true: "ready", false: "observing"}[s.registered],
 			"cellular_state":  state,
+			"registration":    s.registration,
 			"operator":        s.operator,
 			"line_epoch":      s.epoch,
 			"calls_supported": true,
@@ -299,6 +302,7 @@ func (s *simStick) serveControl(conn net.Conn) {
 			ExpectedLineEpoch uint64          `json:"expected_line_epoch"`
 			SMS               map[string]bool `json:"sms"`
 			Calls             map[string]bool `json:"calls"`
+			IncludeDelivery   bool            `json:"include_delivery"`
 			IncludeMissed     bool            `json:"include_missed"`
 			MissedBefore      int64           `json:"missed_before"`
 		}
@@ -322,7 +326,14 @@ func (s *simStick) serveControl(conn net.Conn) {
 				}
 			}
 		}
+		delivery := map[string]smstrace.Delivery{}
+		if payload.IncludeDelivery {
+			for alias := range smsReply {
+				delivery[alias] = smstrace.Delivery{Confirmed: 1}
+			}
+		}
 		replyRaw, _ := json.Marshal(peerReads{
+			Delivery:     delivery,
 			Epoch:        s.epoch,
 			SMS:          smsReply,
 			Calls:        map[string]bool{},
@@ -442,7 +453,12 @@ func newFourStickTestDB(t *testing.T) *sql.DB {
 		unread_count INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(line_id, peer)
 	);
-	CREATE TABLE rustsimhub_sms_reads (
+	CREATE TABLE sms_dispatch_trace(
+   sms_id INTEGER PRIMARY KEY REFERENCES sms(id) ON DELETE CASCADE,
+   gate TEXT NOT NULL DEFAULT '',gate_at INTEGER NOT NULL DEFAULT 0,
+   node BLOB,node_at INTEGER NOT NULL DEFAULT 0,pending INTEGER NOT NULL DEFAULT 0
+ );
+    CREATE TABLE rustsimhub_sms_reads (
 		sms_id INTEGER PRIMARY KEY,
 		synced INTEGER NOT NULL DEFAULT 0
 	);
@@ -807,6 +823,10 @@ func TestFourStickSMSCatchupDedupReadSyncAndUncertainSend(t *testing.T) {
 	}
 	st1.mu.Unlock()
 
+	var confirmed int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sms_dispatch_trace WHERE json_extract(CAST(node AS TEXT),'$.confirmed')=1`).Scan(&confirmed); err != nil || confirmed != len(msgs) {
+		t.Fatal("missing independent stick receipts", confirmed, err)
+	}
 	// Uncertain outbound send (timeout) must return ErrUnknown and NOT retry.
 	st1.mu.Lock()
 	st1.timeoutNext["/api/sms/send"] = true

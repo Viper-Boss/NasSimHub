@@ -271,10 +271,11 @@ type recordingCallResponse struct {
 }
 
 type recordingEntryResponse struct {
-	Segment  store.RecordingSegment `json:"segment"`
-	Call     recordingCallResponse  `json:"call"`
-	Playable bool                   `json:"playable"`
-	Favorite bool                   `json:"favorite"`
+	Protected bool                   `json:"protected"`
+	Segment   store.RecordingSegment `json:"segment"`
+	Call      recordingCallResponse  `json:"call"`
+	Playable  bool                   `json:"playable"`
+	Favorite  bool                   `json:"favorite"`
 }
 
 func recordingEntryResponses(entries []store.RecordingEntry) []recordingEntryResponse {
@@ -296,8 +297,9 @@ func recordingEntryResponses(entries []store.RecordingEntry) []recordingEntryRes
 				EndReason:       entry.Call.EndReason,
 				FailureCode:     entry.Call.FailureCode,
 			},
-			Playable: entry.Playable,
-			Favorite: entry.Favorite,
+			Playable:  entry.Playable,
+			Favorite:  entry.Favorite,
+			Protected: entry.Protected,
 		})
 	}
 	return result

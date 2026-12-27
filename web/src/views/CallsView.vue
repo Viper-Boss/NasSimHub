@@ -3,6 +3,8 @@ import { hubWord } from '../i18n/hubTools'
 import { useCommunicationLabels } from '../components/workspace/communicationLabels'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { recordingText } from '../i18n/recordingCenter'
+import { ApiError } from '../api/types'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PhoneMissed,
@@ -99,7 +101,11 @@ const emit = defineEmits<{
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t,locale } = useI18n()
+function deleteFailure(error:unknown){
+  if(error instanceof ApiError && error.code==='recording_protected')return recordingText(locale.value).lockedCalls
+  return error instanceof Error ? error.message : t('calls.deleteFailed')
+}
 const search = ref('')
 const filter = ref<CallFilter>(
   props.embeddedCallId ? 'all' : callFilterFromRoute(route.query.filter)
@@ -400,7 +406,7 @@ async function removeCall(call: CallRecord): Promise<void> {
     }
   } catch (error) {
     callMutationError.value =
-      error instanceof Error ? error.message : t('calls.deleteFailed')
+      deleteFailure(error)
   } finally {
     deletingCallID.value = ''
   }
@@ -488,7 +494,7 @@ async function batchDelete(): Promise<void> {
     selection.exit()
   } catch (error) {
     callMutationError.value =
-      error instanceof Error ? error.message : t('calls.deleteFailed')
+      deleteFailure(error)
   } finally {
     batchBusy.value = false
   }

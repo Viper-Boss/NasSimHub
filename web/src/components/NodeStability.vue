@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RadioEvidence from './RadioEvidence.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HeartPulse } from '@lucide/vue'
@@ -23,9 +24,10 @@ const alert = computed(() => link.value?.state==='offline' || link.value?.state=
     <summary class="ui-disclosure-summary">
       <HeartPulse :size="16" aria-hidden="true" />
       <strong>{{words.title}}</strong>
-      <span :class="{warn:alert}">{{ label(link.state) }}</span>
+      <span :class="{warn:alert}">{{ label(diagnostics.layers?.management || link.state) }}</span>
       <span v-if="health">{{words.boot}} · {{label(health.boot)}} · {{words.storage}} · {{label(health.storage)}}</span>
     </summary>
+    <RadioEvidence v-if="diagnostics.layers" :layers="diagnostics.layers" :incidents="diagnostics.incidents" :health="health" />
     <p v-if="link.reason && link.state!=='updating'" role="status">
       {{label(link.reason)}} {{words.failed}} {{link.failures}}
       <template v-if="link.since"> · {{clock(link.since)}}</template>
@@ -34,7 +36,7 @@ const alert = computed(() => link.value?.state==='offline' || link.value?.state=
     <p v-if="link.last_recovery">{{clock(link.last_recovery)}} · {{ label(link.reconnected_by) }} · {{words.outage}} {{link.outage_seconds}} s</p>
     <dl v-if="health">
       <div><dt>{{words.shutdown}}</dt><dd>{{label(health.last_shutdown)}} <template v-if="health.last_shutdown!=='unknown'">· {{health.last_shutdown==='incomplete'?'≥ ':''}}{{health.shutdown_seconds}} s</template></dd>
-      <small v-if="health.blocked_unit!=='unknown'">{{words.lastUnit}} · {{health.blocked_unit}}</small></div>
+      <small v-if="health.blocked_unit && !['unknown', 'none'].includes(health.blocked_unit)">{{words.lastUnit}} · {{health.blocked_unit}}</small></div>
       <div><dt>{{words.recovery}}</dt><dd>{{label(health.recovery)}} · {{health.attempts}} {{words.attempts}}</dd></div>
       <div><dt>{{words.wear}}</dt><dd>{{wear(health.life_time_a,zh)}} / {{wear(health.life_time_b,zh)}}</dd>
       <small>{{words.eol}} · {{ label(['unknown','normal','warning','critical'][health.pre_eol]) }}</small></div>

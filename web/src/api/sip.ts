@@ -8,7 +8,10 @@ export interface SIPExtension {
   default_line: string
 }
 
+export type SIPGroup = {id:string; name:string; members:string[]}
 export interface SIPLineRoute {
+  group_id?: string
+  no_answer?: string
   line_id: string
   selector: number
   ring: string[]
@@ -19,6 +22,7 @@ export interface SIPLineRoute {
 }
 
 export interface SIPConfiguration {
+  groups?:SIPGroup[]
   enabled: boolean
   administrator_id: string
   listen_ip: string

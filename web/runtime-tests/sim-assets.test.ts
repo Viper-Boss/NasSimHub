@@ -103,7 +103,7 @@ it('shows recognized readings and submits manual numbers without copying the tex
   expect(page.get('table').text()).toContain('10086')
   await page.get('.sim-summary .icon-button').trigger('click')
   await page.get('textarea').setValue('私密内容。余额4.2元，剩余流量12GB')
-  await page.get('fieldset button').trigger('click')
+  await page.get('fieldset button[data-capture-reading]').trigger('click')
   await page.get('form').trigger('submit')
   await flushPromises()
   expect(putHubData).toHaveBeenCalledWith('sim-assets', { cards: [expect.objectContaining({ id: 'line:local', history: [

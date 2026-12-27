@@ -20,6 +20,8 @@ NasSimHub is a self-hosted console for cellular devices. Each stick maintains it
 
 **Already forwarding texts from a stick?** Leave **Sync messages** on and **Also forward from NAS** off. You can read new messages on the NAS while the stick continues to deliver notifications.
 
+[Home communications guide](docs/guide/communications-32.en.md) · Check node health, choose a backup line, set up a ring group and manage recordings and message archives on this branch. Includes offline checks.
+
 ## From a text to a callback
 
 | Find a message | Return a call |

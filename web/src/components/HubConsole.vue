@@ -10,6 +10,7 @@ import { getHubData, putHubData } from '../api/hubExtras'
 import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
 import { requestConfirmation } from '../state/confirmation'
+import MailboxClip from './MailboxClip.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
 defineProps<{tab:string}>()
@@ -18,6 +19,42 @@ const copyText = computed(() => migrationWords(locale.value))
 const confirmStep=(title:string)=>requestConfirmation({title})
 const t=computed(()=>opsText(locale.value))
 const form=ref(defaults())
+type AnswerMode = 'manual' | 'mailbox' | 'assistant'
+const answerMode = computed<AnswerMode>(() =>
+  form.value.mailbox ? 'mailbox' : form.value.assistant ? 'assistant' : 'manual'
+)
+const answerOptions = computed(() => [
+  { id: 'manual', label: t.value.manual, detail: t.value.manualHint },
+  { id: 'mailbox', label: t.value.customClip, detail: t.value.clipHint },
+  { id: 'assistant', label: t.value.aiMode, detail: t.value.voiceHint }
+] as const)
+const missingVoice = computed(() => {
+  const v = form.value
+  if (v.mailbox && !status.value?.greetingReady) return t.value.needClip
+  if (v.mailbox && v.localVoiceASR && !status.value?.localVoiceReady) return t.value.asrHint
+  if (v.assistant && !status.value?.assistantReady) return t.value.config
+  return ''
+})
+function selectAnswerMode(mode: AnswerMode) {
+  const v = form.value
+  v.mailbox = mode === 'mailbox'
+  v.assistant = mode === 'assistant'
+  if (!v.mailbox) v.localVoiceASR = false
+  if (!v.assistant) {
+    v.pushSummary = false
+    if (!v.greeting.trim()) v.greeting = defaults().greeting
+  }
+  if (mode === 'manual') v.voiceNotify = false
+}
+function changeChannel(value: string) {
+  form.value.channel = value
+  form.value.fallback = ''
+  if (!value) {
+    form.value.voiceNotify = false
+    form.value.pushSummary = false
+    form.value.daily = false
+  }
+}
 const revision=ref(-1)
 const drillResult=ref<HubBackupDrillReport|null>(null)
 const drillArchive=ref('')
@@ -73,12 +110,13 @@ async function load(){
 }
 async function save(){
   if(!dirty.value||working.value)return
+  if (missingVoice.value) {error.value=missingVoice.value;return}
   const p=payload.value
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
-  if((p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
-  if((p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary||p.voiceNotify)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
+  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
   finally{working.value=false}
@@ -159,7 +197,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
         </section>
         <section class="box">
           <h3><BellRing :size="18"/>{{ t.notify }}</h3>
-          <SelectControl v-model="form.channel" @update:model-value="form.fallback=''" :options="channels" :label="t.channel"/>
+          <SelectControl :model-value="form.channel" @update:model-value="changeChannel" :options="channels" :label="t.channel"/>
           <SelectControl v-if="form.channel" :model-value="form.fallback??''" @update:model-value="form.fallback=$event" :label="hubWord('k208')" :options="[{value:'',label:hubWord('k207')},...targets.filter(v=>v.value!==form.channel)]"/>
           <p>{{hubWord('k209')}}</p>
           <p>{{ t.channelHint }} <RouterLink to="/communication/forwarding">{{t.setup}} ›</RouterLink></p>
@@ -171,6 +209,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <label>{{t.from}}<input v-model.number="form.from" type="number" min="0" max="23" required></label>
             <label>{{t.to}}<input v-model.number="form.to" type="number" min="0" max="23" required></label>
           </div>
+          <label class="check"><input v-model="form.maintenance" type="checkbox" class="ui-check">{{t.maintenanceWindow}}</label>
+          <div v-if="form.maintenance" class="row">
+            <label>{{t.windowStart}}<input v-model="form.maintenanceFrom" type="time" required></label>
+            <label>{{t.windowEnd}}<input v-model="form.maintenanceTo" type="time" required></label>
+          </div>
+          <p>{{t.windowHint}}</p>
           <div class="row"><label>{{ t.zone }}<input v-model.trim="form.zone" type="text" required maxlength="80"></label><button type="button" class="secondary-button" @click="currentZone">{{ t.localZone }}</button></div>
           <p>{{ t.quietHint }}</p>
         </section>
@@ -216,19 +260,35 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     <template v-if="tab==='voice'">
       <div class="columns">
         <section class="box">
-          <h3><Headphones :size="19"/>{{t.voice}}</h3>
-          <b class="badge">{{!status?.assistantReady?t.noProvider:status.voiceReady?t.ready:form.assistant?t.waiting:t.provider}}</b>
-          <p>{{ t.voiceHint }}</p><p v-if="!status?.assistantReady">{{t.config}}</p>
-          <label class="check"><input v-model="form.assistant" class="ui-check" type="checkbox" :disabled="!status?.assistantReady&&!form.assistant">{{t.autoAnswer}}</label>
-          <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
-          <div class="row">
-            <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
-            <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
+          <h3><Headphones :size="19"/>{{t.answerMode}}</h3>
+          <div class="voice-modes" role="radiogroup" :aria-label="t.answerMode">
+            <label v-for="item in answerOptions" :key="item.id" :class="{ selected: answerMode===item.id }">
+              <input type="radio" class="ui-radio" name="answer-mode" :value="item.id"
+                     :checked="answerMode===item.id" @change="selectAnswerMode(item.id)"/>
+              <span><strong>{{item.label}}</strong><small>{{item.detail}}</small></span>
+            </label>
           </div>
-          <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
-          <label class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
-          <SelectControl v-model="form.channel" :label="t.channel" :options="channels"/>
-          <p>{{ t.channelHint }}</p>
+          <template v-if="form.mailbox">
+            <MailboxClip id="greeting" :ready="!!status?.greetingReady" @refresh="refreshJournal"/>
+            <label class="check"><input v-model="form.localVoiceASR" class="ui-check" type="checkbox" :disabled="!status?.localVoiceReady&&!form.localVoiceASR">{{t.localOnly}}</label>
+            <p v-if="!status?.localVoiceReady&&!form.localVoiceASR">{{t.asrHint}}</p>
+          </template>
+          <template v-if="form.assistant">
+            <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
+            <b v-if="status?.assistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
+          </template>
+          <p v-if="missingVoice" class="warn" role="status">{{missingVoice}}</p>
+          <template v-if="answerMode!=='manual'">
+            <label class="check"><input v-model="form.unknownOnly" class="ui-check" type="checkbox">{{t.unknown}}</label>
+            <div class="row">
+              <label>{{t.delay}}<input v-model.number="form.delay" min="5" max="60" type="number" required></label>
+              <label>{{t.limit}}<input v-model.number="form.duration" min="30" max="300" type="number" required></label>
+            </div>
+            <SelectControl :model-value="form.channel" @update:model-value="changeChannel" :label="t.channel" :options="channels"/>
+            <p>{{ t.channelHint }}</p>
+            <label class="check"><input v-model="form.voiceNotify" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.voiceNotify">{{t.pushNotice}}</label>
+            <label v-if="form.assistant" class="check"><input v-model="form.pushSummary" class="ui-check" type="checkbox" :disabled="!form.channel&&!form.pushSummary">{{t.summary}}</label>
+          </template>
         </section>
         <section class="box">
           <h3><ShieldCheck :size="19"/>{{t.policy}}</h3>
@@ -249,10 +309,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
       <section class="box"><h3><Voicemail :size="18"/>{{t.inbox}}<button v-if="status?.inbox?.length" type="button" class="text-button" @click="action('clear-inbox')">{{t.clear}}</button></h3>
         <p>{{t.noteHint}}</p>
         <div v-if="!status?.inbox?.length" class="empty">{{t.noNotes}}</div>
-        <article v-for="item in status?.inbox" :key="item.at">
-          <b>{{item.source}} · {{date(item.at)}}</b><p>{{item.summary||t.noSummary}}</p>
-          <details><summary class="ui-disclosure-summary">{{t.text}}</summary><p>{{item.transcript}}</p></details>
-          <RouterLink to="/recordings"><ChevronRight :size="15"/>{{t.asr}}</RouterLink>
+        <article v-for="item in status?.inbox" :key="item.voice_id||item.call+item.at">
+          <b>{{item.source}} · {{date(item.at)}}</b><p>{{item.summary||(item.transcript?t.noSummary:t.audioOnly)}}</p>
+          <MailboxClip v-if="item.voice_id" :id="item.voice_id" ready @refresh="refreshJournal"/>
+          <div v-if="item.tasks?.length"><strong>{{t.actions}}</strong><ul><li v-for="task in item.tasks" :key="task">{{task}}</li></ul></div>
+          <details v-if="item.transcript"><summary class="ui-disclosure-summary">{{t.text}}</summary><p>{{item.transcript}}</p></details>
+          <RouterLink v-if="item.segment" to="/recordings"><ChevronRight :size="15"/>{{t.asr}}</RouterLink>
         </article>
       </section>
     </template>
@@ -284,7 +346,14 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
 .telemetry>div:first-child{background:linear-gradient(125deg,var(--accent-soft),var(--surface))}
 .ops label{display:grid;min-width:0;gap:7px;color:var(--muted-strong);font-size:13px}
 .ops .check{cursor:pointer;color:var(--text);font-size:14px;flex-wrap:nowrap}
-.ops input:not([type=checkbox]),.ops textarea{box-sizing:border-box;width:100%;min-width:0;color:var(--text);font:inherit;background:var(--surface-subtle);border:1px solid var(--border-strong);border-radius:10px;padding:10px;resize:vertical}
+.voice-modes { display:grid; gap:9px; }
+.voice-modes label { display:flex; gap:12px; padding:13px; border:1px solid var(--border); border-radius:13px; cursor:pointer; }
+.voice-modes .selected { background:var(--accent-soft); border-color:var(--accent); }
+.voice-modes input { flex-shrink:0; margin-top:2px; }
+.voice-modes strong { font-size:14px; color:var(--text); }
+.voice-modes .selected strong { color:var(--accent-strong); }
+.voice-modes small { display:block; margin-top:4px; }
+.ops input:not([type=checkbox]):not([type=radio]),.ops textarea{box-sizing:border-box;width:100%;min-width:0;color:var(--text);font:inherit;background:var(--surface-subtle);border:1px solid var(--border-strong);border-radius:10px;padding:10px;resize:vertical}
 .row{align-items:flex-end}.row label{flex:1;min-width:85px}
 .ops .tip,.ops .badge{background:var(--accent-soft);color:var(--accent);border-radius:12px;font-size:13px;padding:9px 14px}
 .ops .badge{align-self:flex-start}.ops .warn{color:var(--warning,#efa745)}

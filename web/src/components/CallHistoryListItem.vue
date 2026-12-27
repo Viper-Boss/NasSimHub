@@ -93,7 +93,7 @@ const showNumber = computed(
         <strong>{{ name }}</strong>
       </span>
       <span class="call-list-item__meta">
-        <LineTag :line="line" :fallback="lineFallback" />
+        <LineTag :line="line" :fallback="lineFallback" multiline />
         <small>
           {{ directionLabel }}<template v-if="showNumber"> · {{ groupedPhone(number) }}</template>
         </small>
@@ -137,6 +137,7 @@ const showNumber = computed(
 .homesim-call-playback p { color: var(--muted); font-size: 12px; }
 .call-list-item__meta {
   display: flex;
+  flex-wrap: wrap;
   width: 100%;
   min-width: 0;
   align-items: center;
@@ -145,7 +146,7 @@ const showNumber = computed(
 }
 
 .call-list-item__meta small {
-  min-width: 0;
+  min-width: min(100%, 6rem);
   flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;

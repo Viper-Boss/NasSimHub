@@ -2348,6 +2348,7 @@ export function parseRecordingEntriesResponse(value: unknown): Page<RecordingEnt
       ...(failureCode ? { failure_code: failureCode } : {}),
       playable,
       favorite,
+      ...(entry.protected === undefined ? {} : {protected:requiredBoolean(entry,path,'protected')}),
       call
     }
     if (playable) {

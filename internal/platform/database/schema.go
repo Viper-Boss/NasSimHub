@@ -46,6 +46,9 @@ func InitializeSchema(ctx context.Context, database *sql.DB) (bool, error) {
 }
 
 func ensureAdditiveTables(ctx context.Context, db *sql.DB) error {
+	if err := ensureCommunications(ctx, db); err != nil {
+		return err
+	}
 	if err := ensurePeerReads(ctx, db); err != nil {
 		return err
 	}

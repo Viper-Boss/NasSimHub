@@ -346,6 +346,7 @@ const calls: CallRecord[] = [
   }
 ]
 const deletedRecordingIDs = new Set<string>()
+const protectedRecordings = new Set<string>()
 const favoriteRecordingCallIDs = new Set<string>(['call-1'])
 
 const diagnosticLogFixtures: DiagnosticLogEntry[] = [
@@ -2378,6 +2379,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     },
 
     async updateCalls(action, ids): Promise<void> {
+      if(action==='delete' && ids.some(id=>protectedRecordings.has(`recording-`+id)))throw new ApiError('录音受保护',409,'recording_protected')
       for (const id of ids) {
         const index = calls.findIndex(call => call.id === id)
         if (index < 0) throw new ApiError('通话记录不存在', 404)
@@ -2391,6 +2393,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     },
 
     async deleteCall(id: string): Promise<void> {
+      if(protectedRecordings.has('recording-'+id))throw new ApiError('录音受保护',409,'recording_protected')
       const index = calls.findIndex(call => call.id === id)
       if (index < 0) throw new ApiError('通话记录不存在', 404)
       calls.splice(index, 1)
@@ -2569,6 +2572,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
               size_bytes: 16044,
               playable: true,
               favorite: favoriteRecordingCallIDs.has(call.id),
+              protected: protectedRecordings.has(`recording-${call.id}`),
               content_type: 'audio/wav',
               download_url: recordingFixtureURL(),
               call
@@ -2697,6 +2701,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     },
 
     async deleteRecording(callID: string, recordingID: string): Promise<void> {
+      if(protectedRecordings.has(recordingID))throw new ApiError('录音受保护',409,'recording_protected')
       if (!calls.some(call => call.id === callID)) throw new ApiError('通话记录不存在', 404)
       if (recordingID !== `recording-${callID}` || deletedRecordingIDs.has(recordingID)) {
         throw new ApiError('录音不存在', 404)
@@ -2705,11 +2710,14 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
     },
 
     async updateRecordings(action, recordings): Promise<void> {
+      if(action==='delete' && recordings.some(row=>protectedRecordings.has(row.id)))throw new ApiError('录音受保护',409,'recording_protected')
       for (const recording of recordings) {
         if (!calls.some(call => call.id === recording.call_id)) {
           throw new ApiError('通话记录不存在', 404)
         }
-        if (action === 'delete') {
+        if (action==='protect')protectedRecordings.add(recording.id)
+        else if(action==='unprotect')protectedRecordings.delete(recording.id)
+        else if (action === 'delete') {
           deletedRecordingIDs.add(recording.id)
         } else if (action === 'favorite') {
           favoriteRecordingCallIDs.add(recording.call_id)

@@ -15,7 +15,7 @@ import { isNodeLine } from '../state/dashboardDevices'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
 import { assetLabels } from '../i18n/simAssets'
 import {
-  assetCalendar, saveCard, emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
+  assetCalendar, moveProfile, validRouting, saveCard, emptyRecord, emptyStation, localDay, parseCarrierText, scanAssets, sortedReadings,
   validBook, validStation, warnings, keepUntil, dayDelta, renew, validRenewals,
   type AssetBook, type AssetScan, type CarrierReading, type SimRecord, type Station
 } from '../utils/simAssets'
@@ -218,10 +218,12 @@ const rows = computed(() => {
     const alerts = warnings(card, money?.balance, auto && (scanning.value || scan.value.partial) ? '' : last, today.value)
     const name = card.name || (line ? lineLabel(line) : t.value.detached + ' · ' + card.id.slice(-4))
     const carrier = card.carrier || line?.home_operator_name || line?.operator || line?.serving_operator_name || ''
-    const suffix = line?.phone_number?.trim() || ''
-    const subtitle = [suffix && '•••• ' + suffix.slice(-4), carrier, card.plan, card.tag].filter(Boolean).join(' · ')
+    const suffix = card.phone?.trim() || line?.phone_number?.trim() || ''
+    const subtitle = [suffix && '•••• ' + suffix.slice(-4), carrier, card.plan, card.tag,card.origin].filter(Boolean).join(' · ')
     const monthly=readings.find(r=>r.bill!=null && localDay(new Date(r.at), calendar.value).slice(0,7)===month.value)
-    return { card, name, subtitle, stationID, station, alerts, money, data, last, readings, remaining, online, state,
+    const activity=scan.value.activity?.get(lineID)
+    const topup=[card.lastTopUp||'',activity?.topup||''].sort().pop()
+    return { card, name, subtitle, activity, topup, stationID, station, alerts, money, data, last, readings, remaining, online, state,
       minutes:readings.find(r=>r.minutes!=null)?.minutes,sms:readings.find(r=>r.sms!=null)?.sms,monthly }
   }).sort((a, b) => b.alerts.length - a.alerts.length || a.name.localeCompare(b.name, locale.value))
 })
@@ -232,7 +234,7 @@ const totals=computed(()=>{
 })
 const alerted = computed(() => rows.value.filter(r => r.alerts.length))
 const visible = computed(() => (attention.value ? alerted.value : rows.value)
-  .filter(r => [r.name, r.subtitle, r.station?.name].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
+  .filter(r => [r.name, r.subtitle, r.station?.name,r.card.phone,r.card.note].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
 const mapped = computed(() => stations.value.filter(s => s.profile.lat !== null && s.profile.lon !== null))
 const landPath = computed(() => {
   let path = ''
@@ -260,7 +262,27 @@ function numeric(event: Event) {
   const value = (event.target as HTMLInputElement).valueAsNumber
   return Number.isFinite(value) ? value : null
 }
+const destination = ref('')
+const agreed = ref(false)
+const options = computed(()=>[{value:'',label:t.value.none},...Array.from(active.value)
+  .filter(([id])=>'line:'+id!==draft.value?.id).map(([id,line])=>({value:id,label:lineLabel(line)}))])
+const editIdentity=computed(()=>{
+  if(!draft.value)return ''
+  const line=active.value.get(draft.value.id.slice(5))
+  return line?lineLabel(line):draft.value.phone||draft.value.name
+})
+const moveOptions = computed(() => options.value.filter(option => {
+  if (!option.value) return true
+  const line = active.value.get(option.value)
+  return !!line && !!line.capabilities?.sim && !line.emergency_only &&
+    ['registered', 'connecting', 'connected', 'disconnecting'].includes(line.state ?? '') &&
+    !book.value.cards.some(card => card.id === 'line:' + option.value)
+}))
+const movable=computed(()=>!!draft.value && existing.value && !active.value.has(draft.value.id.slice(5)) && moveOptions.value.length>1)
+watch(destination,()=>{ agreed.value=false })
 function edit(card?: SimRecord) {
+  destination.value=''
+  agreed.value=false
   renewalStart.value = today.value
   isNew.value = !card
   draft.value = card ? { ...card, history: card.history.slice() } : emptyRecord(newID())
@@ -301,12 +323,18 @@ async function save(remove = false) {
       if (card.keepDays != null && !card.renewals?.length && renewalStart.value <= today.value) renew(card, renewalStart.value)
       if (!validRenewals(card)) { failure.value = t.value.keepError; return }
       const history = card.history.slice()
+      if(!validRouting(card)){failure.value=t.value.badRoute;return}
       if(!validBook({cards:[card],stations:[]})){failure.value=hubWord('k180');return}
       if ([balance,gb,minutes,sms,bill].some(v=>v.value!==null)) {
         if (history.length >= 100) { failure.value = t.value.limit; return }
         history.unshift({ at: new Date().toISOString(), balance: balance.value ?? undefined, gb: gb.value ?? undefined, minutes: minutes.value??undefined,sms:sms.value??undefined,bill:bill.value??undefined })
       }
-      next.cards = saveCard(next.cards, { ...card, name: card.name.trim(), history })
+      const changed={ ...card, name:card.name.trim(), history }
+      if (destination.value) {
+        const result=movable.value && hostReady.value && moveProfile(book.value,changed,'line:'+destination.value,new Set([...active.value.keys()].map(id=>'line:'+id)),agreed.value)
+        if(!result){failure.value=t.value.moveFail;return}
+        next.cards=result.cards
+      } else next.cards=saveCard(next.cards,changed)
     }
   } else if (point) {
     next.stations = next.stations.filter(item => item.id !== point.id)
@@ -319,11 +347,14 @@ async function save(remove = false) {
   const token = generation
   saving.value = true
   try {
-    const result = await putHubData<AssetBook>('sim-assets', next, revision.value)
+    const result = card && destination.value && !remove
+      ? await putHubData<AssetBook>('sim-assets', next, revision.value, {source:card.id,target:'line:'+destination.value,confirmed:agreed.value})
+      : await putHubData<AssetBook>('sim-assets', next, revision.value)
     if (token !== generation) return
     if (!validBook(result.value)) throw new Error('Invalid asset data')
     book.value = result.value
     revision.value = result.revision
+    if(card&&destination.value)void refreshDeviceWorkspace().catch(()=>undefined)
     saving.value = false
     close()
   } catch {
@@ -397,6 +428,7 @@ async function save(remove = false) {
           <div class="sim-name">
             <div><strong>{{ row.name }}</strong><span class="sim-pill" :class="{ live: row.online }">{{ row.state }}</span></div>
             <small v-if="row.subtitle">{{ row.subtitle }}</small>
+            <small v-if="row.card.note">{{row.card.note}}</small>
             <small v-if="row.station">{{ row.station.name }}</small>
           </div>
           <div class="sim-number">
@@ -415,6 +447,9 @@ async function save(remove = false) {
         <footer class="sim-meta">
           <small v-if="keepUntil(row.card)">{{ t.keep }} · {{ keepUntil(row.card) }} · {{ t.left }} {{ Math.max(0,dayDelta(keepUntil(row.card),today)) }}</small>
           <small>{{ t.last }} {{ row.last || '—' }}</small>
+          <small v-if="row.activity?.call">{{t.callAt}} {{row.activity.call}}</small>
+          <small v-if="row.activity?.sms">{{t.smsAt}} {{row.activity.sms}}</small>
+          <small v-if="row.topup">{{t.topUp}} {{row.topup}}</small>
           <small>{{ t.expires }} {{ row.card.expires || '—' }}</small>
           <span v-for="alert in row.alerts" :key="alert" class="sim-pill caution">{{ t[alert] }}</span>
           <button class="sim-link" :aria-expanded="expanded === row.card.id" @click="expanded = expanded === row.card.id ? '' : row.card.id">
@@ -472,66 +507,94 @@ async function save(remove = false) {
       </div>
       <p class="sim-caption">{{ t.mapCaption }}</p>
     </template>
-    <OverlayDialog :open="!!(draft || stationDraft)" :label="title" :close-on-backdrop="false" @close="close">
+    <OverlayDialog size="large" :open="!!(draft || stationDraft)" :label="title" :close-on-backdrop="false" @close="close">
       <form class="sim-form" @submit.prevent="save()">
         <header class="sim-toolbar">
-          <strong>{{ title }}</strong>
+          <div class="edit-title"><strong>{{ title }}</strong><small v-if="editIdentity">{{editIdentity}}</small></div>
           <button class="icon-button" type="button" :disabled="saving" :aria-label="t.close" @click="close"><X :size="17" /></button>
         </header>
-        <fieldset :disabled="saving">
-          <template v-if="draft">
-            <label>{{ t.label }}<input v-model.trim="draft.name" data-overlay-initial maxlength="64" :required="isManual(draft.id)" /></label>
-            <label>{{ t.carrier }}<input v-model.trim="draft.carrier" maxlength="48" /></label>
-            <label>{{ t.plan }}<input v-model.trim="draft.plan" maxlength="80" /></label>
-            <label>{{hubWord('k198')}}<input type="number" min="0" step="0.01" :value="draft.monthlyFee??''" @input="draft.monthlyFee=numeric($event)" /></label>
-            <template v-if="!isManual(draft.id)">
-              <label><input class="ui-check" type="checkbox" v-model="draft.manualCalls"/> {{hubWord('k199')}}</label>
-              <label><input class="ui-check" type="checkbox" v-model="draft.pauseForward"/> {{hubWord('k200')}}</label>
-              <label>{{hubWord('k201')}}<input type="number" min="0" max="23" :value="draft.quietStart??''" @input="draft.quietStart=numeric($event)"/></label>
-              <label>{{hubWord('k202')}}<input type="number" min="0" max="23" :value="draft.quietEnd??''" @input="draft.quietEnd=numeric($event)"/></label>
-              <small class="span-all">{{hubWord('k203')}}</small>
-            </template>
-            <label>{{ t.tag }}<input v-model.trim="draft.tag" maxlength="100" /></label>
-            <div v-if="isManual(draft.id)" class="span-all">
-              <small>{{ t.station }}</small>
-              <SelectControl v-model="draft.station" :options="stationOptions" :label="t.station" :disabled="saving" />
-            </div>
-            <label>{{ t.expires }}<input v-model="draft.expires" type="date" /></label>
-            <label>{{ t.manualUse }}<input v-model="draft.lastUse" type="date" :max="today" /></label>
-            <label>{{ t.threshold }}<input type="number" min="0" step="0.01" :value="draft.threshold ?? ''" @input="draft.threshold = numeric($event)" /></label>
-            <label>{{ t.idleDays }}<input type="number" min="1" max="36500" :value="draft.idleDays ?? ''" @input="draft.idleDays = numeric($event)" /></label>
-            <small class="span-all">{{ t.options }}</small>
-            <strong class="span-all">{{ t.keep }} · {{ calendar.resolvedOptions().timeZone }}</strong>
-            <label>{{ t.cycle }}<input type="number" min="1" max="3650" :value="draft.keepDays ?? ''" @input="draft.keepDays = numeric($event)" /></label>
-            <label v-if="!draft.renewals?.length">{{ t.resetAt }}<input v-model="renewalStart" type="date" :max="today" :required="!!draft.keepDays" /></label>
-            <button v-else class="sim-link" type="button" :disabled="!draft.keepDays || draft.renewals[0] === today" @click="renew(draft, today)">{{ t.restart }}</button>
-            <small class="span-all">{{ t.keepHelp }}</small>
-            <small v-if="draft.renewals?.length" class="span-all">{{ t.resets }} · {{ draft.renewals.join(' · ') }}</small>
-            <div class="sim-toolbar span-all">
-              <strong>{{ t.invoice }}</strong>
-              <button class="sim-link" type="button" :disabled="!note" @click="extract">{{ t.capture }}</button>
-            </div>
-            <textarea v-model="note" class="span-all" :aria-label="t.paste" :placeholder="t.paste" rows="2" maxlength="8192" />
-            <label>{{ t.balance }} (¥)<input type="number" step="any" :value="balance ?? ''" @input="balance = numeric($event)" /></label>
-            <label>{{ t.remaining }} (GB)<input type="number" min="0" step="any" :value="gb ?? ''" @input="gb = numeric($event)" /></label>
-            <label>{{hubWord('k204')}}<input type="number" min="0" :value="minutes??''" @input="minutes=numeric($event)" /></label>
-            <label>{{hubWord('k205')}}<input type="number" min="0" :value="sms??''" @input="sms=numeric($event)"/></label>
-            <label>{{hubWord('k206')}}<input type="number" min="0" step="0.01" :value="bill??''" @input="bill=numeric($event)"/></label>
-            <div v-if="draft.history.length" class="sim-table span-all">
-              <div v-for="(entry, i) in draft.history" :key="i" class="sim-toolbar">
-                <small>{{ stamp(entry.at) }} · {{ amountLabel(entry.balance) }} · {{ dataLabel(entry.gb) }}</small>
-                <button class="icon-button" :aria-label="t.deleteEntry" :title="t.deleteEntry" type="button" @click="draft.history.splice(i, 1)"><Trash2 :size="14" /></button>
+        <div class="sim-fields">
+          <fieldset :disabled="saving">
+            <template v-if="draft">
+              <strong class="span-all edit-section">{{t.personalInfo}}</strong>
+              <label>{{ t.label }}<input v-model.trim="draft.name" data-overlay-initial maxlength="64" :required="isManual(draft.id)" /></label>
+              <label>{{ t.carrier }}<input v-model.trim="draft.carrier" maxlength="48" /></label>
+              <label>{{t.phone}}<input v-model.trim="draft.phone" type="tel" maxlength="26" :placeholder="active.get(draft.id.slice(5))?.phone_number" /></label>
+              <label>{{t.origin}}<input v-model.trim="draft.origin" maxlength="96" /></label>
+              <label class="span-all">{{t.notes}}<input v-model.trim="draft.note" maxlength="256" /></label>
+              <template v-if="movable">
+                <div class="span-all"><small>{{t.move}}</small><SelectControl v-model="destination" :options="moveOptions" :label="t.move" /></div>
+                <small class="span-all">{{t.moveHint}}</small>
+                <label v-if="destination" class="span-all"><input type="checkbox" class="ui-check" v-model="agreed" required /> {{t.confirmMove}}</label>
+              </template>
+              <strong class="span-all edit-section">{{t.planInfo}}</strong>
+              <label>{{ t.plan }}<input v-model.trim="draft.plan" maxlength="80" /></label>
+              <label>{{hubWord('k198')}}<input type="number" min="0" step="0.01" :value="draft.monthlyFee??''" @input="draft.monthlyFee=numeric($event)" /></label>
+              <label>{{ t.tag }}<input v-model.trim="draft.tag" maxlength="100" /></label>
+              <div v-if="isManual(draft.id)" class="span-all">
+                <small>{{ t.station }}</small>
+                <SelectControl v-model="draft.station" :options="stationOptions" :label="t.station" :disabled="saving" />
               </div>
-            </div>
-          </template>
-          <template v-else-if="stationDraft">
-            <label class="span-all">{{ t.stationName }}<input v-model.trim="stationDraft.name" required data-overlay-initial maxlength="80" /></label>
-            <label class="span-all">{{ t.place }}<input v-model.trim="stationDraft.place" maxlength="100" /></label>
-            <label>{{ t.lat }}<input type="number" step="any" min="-90" max="90" :value="stationDraft.lat ?? ''" @input="stationDraft.lat = numeric($event)" /></label>
-            <label>{{ t.lon }}<input type="number" step="any" min="-180" max="180" :value="stationDraft.lon ?? ''" @input="stationDraft.lon = numeric($event)" /></label>
-            <small class="span-all">{{ t.coordinateHint }}</small>
-          </template>
-        </fieldset>
+              <label>{{ t.expires }}<input v-model="draft.expires" type="date" /></label>
+              <label>{{t.topUp}}<input v-model="draft.lastTopUp" type="date" :max="today" /></label>
+              <small>{{t.topUpHint}}</small>
+              <template v-if="!isManual(draft.id)">
+                <strong class="span-all edit-section">{{t.accessSettings}}</strong>
+                <label><input class="ui-check" type="checkbox" v-model="draft.manualCalls"/> {{hubWord('k199')}}</label>
+                <label><input class="ui-check" type="checkbox" v-model="draft.pauseForward"/> {{hubWord('k200')}}</label>
+                <label>{{hubWord('k201')}}<input type="number" min="0" max="23" :value="draft.quietStart??''" @input="draft.quietStart=numeric($event)"/></label>
+                <label>{{hubWord('k202')}}<input type="number" min="0" max="23" :value="draft.quietEnd??''" @input="draft.quietEnd=numeric($event)"/></label>
+                <small class="span-all">{{hubWord('k203')}}</small>
+              </template>
+              <template v-if="!isManual(draft.id)">
+                <strong class="span-all edit-section">{{t.manageRoute}}</strong>
+                <label>{{t.prefixes}}<input v-model.trim="draft.preferredPrefixes" maxlength="180" placeholder="+86, 021" /></label>
+                <div><small>{{t.backup}}</small><SelectControl :model-value="draft.backupLine||''" @update:model-value="draft.backupLine=$event" :options="options" :label="t.backup" /></div>
+                <label>{{t.preferFrom}}<input type="number" min="0" max="23" :value="draft.routeFrom??''" @input="draft.routeFrom=numeric($event)" /></label>
+                <label>{{t.preferTo}}<input type="number" min="0" max="23" :value="draft.routeTo??''" @input="draft.routeTo=numeric($event)" /></label>
+                <label class="span-all"><input type="checkbox" class="ui-check" v-model="draft.preferHomeCarrier" /> {{t.preferHomeCarrier}}</label>
+                <small class="span-all">{{t.routeHint}}</small>
+                <label><input class="ui-check" type="checkbox" v-model="draft.blockRoamingCalls" /> {{t.blockCalls}}</label>
+                <label><input class="ui-check" type="checkbox" v-model="draft.blockRoamingSMS" /> {{t.blockSMS}}</label>
+                <small class="span-all">{{t.roamHint}}</small>
+              </template>
+              <strong class="span-all edit-section">{{t.usageReminder}}</strong>
+              <label>{{ t.manualUse }}<input v-model="draft.lastUse" type="date" :max="today" /></label>
+              <label>{{ t.threshold }}<input type="number" min="0" step="0.01" :value="draft.threshold ?? ''" @input="draft.threshold = numeric($event)" /></label>
+              <label>{{ t.idleDays }}<input type="number" min="1" max="36500" :value="draft.idleDays ?? ''" @input="draft.idleDays = numeric($event)" /></label>
+              <small class="span-all">{{ t.options }}</small>
+              <strong class="span-all edit-section">{{ t.keep }} · {{ calendar.resolvedOptions().timeZone }}</strong>
+              <label>{{ t.cycle }}<input type="number" min="1" max="3650" :value="draft.keepDays ?? ''" @input="draft.keepDays = numeric($event)" /></label>
+              <label v-if="!draft.renewals?.length">{{ t.resetAt }}<input v-model="renewalStart" type="date" :max="today" :required="!!draft.keepDays" /></label>
+              <button v-else class="sim-link" type="button" :disabled="!draft.keepDays || draft.renewals[0] === today" @click="renew(draft, today)">{{ t.restart }}</button>
+              <small class="span-all">{{ t.keepHelp }}</small>
+              <small v-if="draft.renewals?.length" class="span-all">{{ t.resets }} · {{ draft.renewals.join(' · ') }}</small>
+              <div class="sim-toolbar span-all">
+                <strong>{{ t.invoice }}</strong>
+                <button class="sim-link" type="button" :disabled="!note" data-capture-reading @click="extract">{{ t.capture }}</button>
+              </div>
+              <textarea v-model="note" class="span-all" :aria-label="t.paste" :placeholder="t.paste" rows="2" maxlength="8192" />
+              <label>{{ t.balance }} (¥)<input type="number" step="any" :value="balance ?? ''" @input="balance = numeric($event)" /></label>
+              <label>{{ t.remaining }} (GB)<input type="number" min="0" step="any" :value="gb ?? ''" @input="gb = numeric($event)" /></label>
+              <label>{{hubWord('k204')}}<input type="number" min="0" :value="minutes??''" @input="minutes=numeric($event)" /></label>
+              <label>{{hubWord('k205')}}<input type="number" min="0" :value="sms??''" @input="sms=numeric($event)"/></label>
+              <label>{{hubWord('k206')}}<input type="number" min="0" step="0.01" :value="bill??''" @input="bill=numeric($event)"/></label>
+              <div v-if="draft.history.length" class="sim-table span-all">
+                <div v-for="(entry, i) in draft.history" :key="i" class="sim-toolbar">
+                  <small>{{ stamp(entry.at) }} · {{ amountLabel(entry.balance) }} · {{ dataLabel(entry.gb) }}</small>
+                  <button class="icon-button" :aria-label="t.deleteEntry" :title="t.deleteEntry" type="button" @click="draft.history.splice(i, 1)"><Trash2 :size="14" /></button>
+                </div>
+              </div>
+            </template>
+            <template v-else-if="stationDraft">
+              <label class="span-all">{{ t.stationName }}<input v-model.trim="stationDraft.name" required data-overlay-initial maxlength="80" /></label>
+              <label class="span-all">{{ t.place }}<input v-model.trim="stationDraft.place" maxlength="100" /></label>
+              <label>{{ t.lat }}<input type="number" step="any" min="-90" max="90" :value="stationDraft.lat ?? ''" @input="stationDraft.lat = numeric($event)" /></label>
+              <label>{{ t.lon }}<input type="number" step="any" min="-180" max="180" :value="stationDraft.lon ?? ''" @input="stationDraft.lon = numeric($event)" /></label>
+              <small class="span-all">{{ t.coordinateHint }}</small>
+            </template>
+          </fieldset>
+        </div>
         <p v-if="failure" class="sim-issue" role="alert">{{ failure }}</p>
         <p v-if="confirmRemove" class="sim-caption">{{ t.removeConfirm }}</p>
         <footer class="sim-toolbar">
@@ -642,10 +705,40 @@ async function save(remove = false) {
 .sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
 .sim-grid .sim-tile { display: grid; gap: 7px; align-content: start; overflow-wrap: anywhere; }
 .sim-grid .chosen { border-color: var(--accent); background: var(--accent-soft); }
-.sim-form { display: grid; gap: 12px; padding: 18px; max-height: calc(100dvh - 70px); overflow: auto; color: var(--text); font-size: .9rem; }
-.sim-form fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; margin: 0; border: 0; min-width: 0; }
+.sim-form {
+  display: flex;
+  flex-direction: column;
+  padding: 0 18px;
+  max-height: min(850px, calc(100dvh - 78px));
+  overflow: hidden;
+  color: var(--text);
+  font-size: .9rem;
+}
+.sim-form > .sim-toolbar { flex-shrink: 0; padding-block: 12px; gap: 8px; }
+.sim-form > header { border-bottom: 1px solid var(--border); }
+.sim-form > footer { border-top: 1px solid var(--border); }
+.sim-form > .sim-caption, .sim-form > .sim-issue { padding-block: 7px; }
+.sim-form .edit-title { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.sim-form .edit-title small { color: var(--accent-strong); }
+.sim-form .edit-section { margin-top: 6px; color: var(--text); font-size: .92rem; }
+.sim-form .edit-section:not(:first-child) { border-top: 1px solid var(--border); padding-top: 16px; }
+.sim-form label:has(> .ui-check) {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  cursor:pointer;
+  min-height:36px;
+  color:var(--text);
+}
+.sim-form .ui-check { flex-shrink:0; }
+.sim-form > .sim-fields { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+@media (max-width:420px) {
+  .sim-form { padding-inline: 14px; }
+  .sim-form > .sim-toolbar { padding-block: 9px; }
+}
+.sim-form fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 4px 16px; margin: 0; border: 0; min-width: 0; }
 .sim-form label { display: grid; gap: 5px; font-size: .82rem; color: var(--muted-strong); }
-.sim-form :is(input, textarea, select) { width: 100%; min-width: 0; font-size: .9rem; padding: 10px; color: var(--text); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+.sim-form :is(input:not([type="checkbox"]), textarea, select) { width: 100%; min-width: 0; font-size: .9rem; padding: 10px; color: var(--text); border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
 .sim-form textarea { resize: vertical; }
 .sim-form .span-all { grid-column: 1/-1; }
 .sim-link.danger { color: var(--danger); }

@@ -1,4 +1,5 @@
 export const issues:Record<string,[string,string]>={
+  line_pending:['管理在线，业务待确认','Management online, services pending'],modem_reset:['近期出现调制解调器复位','Recent modem reset'],ims_pending:['IMS 尚未确认','IMS not confirmed'],
   boot_fault:['启动检查异常','Boot check failed'],disk_risk:['存储异常','Storage at risk'],disk_warning:['存储预警','Storage warning'],
   slow_stop:['上次关机缓慢或未完成','Previous shutdown slow or incomplete'],recovery_paused:['自动恢复已退避','Recovery paused'],stale_link:['状态过期','Status stale'],
   sim_locked:['SIM 卡已锁定','SIM locked'], sim_absent:['未检测到 SIM 卡','SIM absent'],

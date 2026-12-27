@@ -569,6 +569,11 @@ func New(repository Repository, options Options) (*API, error) {
 			api.airsim.SetBackend(backend)
 		}
 	}
+	if svc, ok := api.communications.(interface {
+		SetCostPolicy(func(string, bool) (bool, error))
+	}); ok {
+		svc.SetCostPolicy(api.outboundCost)
+	}
 	return api, nil
 }
 
@@ -741,6 +746,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMNetworkSwitches(response, request)
 	case "/api/v1/settings/homesim/call-filter":
 		api.homeSIMCallFilter(response, request)
+	case "/api/v1/messages/library":
+		api.messageLibrary(response, request)
 	case "/api/v1/messages/scheduled":
 		api.scheduledSMS(response, request)
 	case "/api/v1/settings/homesim/forwarders/policy":
@@ -767,6 +774,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.getOnly(response, request, api.hubStatus)
 	case "/api/v1/settings/hub/action":
 		api.postOnly(response, request, api.hubAction)
+	case "/api/v1/settings/hub/voicemail":
+		api.postOnly(response, request, api.voicemailRequest)
 	case "/api/v1/settings/hub/assistant":
 		api.postOnly(response, request, api.hubAssistantAction)
 	case "/api/v1/settings/homesim/forwarders":

@@ -54,7 +54,7 @@ import {
   refreshRecordingEntries,
   setRecordingDetailVerifier
 } from '../state/recording'
-import { deleteRecording, deleteRecordings, reconcileDetail, setRecordingsFavorite } from '../state/recordingDetail'
+import { deleteRecording, deleteRecordings, reconcileDetail, protectRecording, setRecordingsFavorite } from '../state/recordingDetail'
 import {
   bootstrapResource,
   contactForNumber,
@@ -359,7 +359,19 @@ async function toggleRecordingFavorite(recording: RecordingEntry): Promise<void>
   }
 }
 
+const changingLock=ref(false)
+async function toggleProtection(record:RecordingEntry){
+  if(!allowed.value||changingLock.value)return
+  const generation=ownerGeneration,was=!!record.protected
+  if(was&&!await requestConfirmation({title:words.value.confirmUnlock}))return
+  if(generation!==ownerGeneration||record!==selected.value||was!==!!record.protected)return
+  changingLock.value=true;deleteError.value=''
+  try{await protectRecording(record,!was)}
+  catch{if(generation===ownerGeneration)deleteError.value=words.value.lockFailed}
+  finally{changingLock.value=false}
+}
 async function removeRecording(recording: RecordingEntry): Promise<void> {
+  if(recording.protected){deleteError.value=words.value.locked;return}
   const generation = ownerGeneration
   const confirmed = await requestConfirmation({
     title: t('recordings.deleteConfirmTitle'),
@@ -387,6 +399,7 @@ async function removeRecording(recording: RecordingEntry): Promise<void> {
 }
 
 async function batchDelete(): Promise<void> {
+  if(batchRecordings.value.some(r=>r.protected)){deleteError.value=words.value.locked;return}
   const recordings = batchRecordings.value
   if (batchBusy.value || recordings.length === 0) return
   const generation = ownerGeneration
@@ -653,7 +666,7 @@ onBeforeUnmount(() => {
                 <span class="list-item__content">
                   <strong>{{ displayName(recording) }}</strong>
                   <span class="recording-list-item__meta">
-                    <LineTag
+                    <LineTag multiline
                       :line="lineTagLine(lineForRecording(recording), recording.call.line_id)"
                       :fallback="recordingLineFallback(recording)"
                     />
@@ -800,6 +813,7 @@ onBeforeUnmount(() => {
                 :key="recordingKey(selected)"
                 class="recording-player__controls"
                 :src="selected.download_url"
+                :cues="allowed?transcript?.cues:undefined"
                 :expected-seconds="selected.duration_seconds"
                 :label="t('recordings.playback')"
               />
@@ -823,6 +837,12 @@ onBeforeUnmount(() => {
 
           <RecordingAudit :recording="selected" />
 
+          <section v-if="selected.protected||allowed&&selected.playable" class="transcription">
+            <div class="archive-row">
+              <small>{{selected.protected?words.locked:words.protectedHint}}</small>
+              <button v-if="allowed" type="button" class="secondary-button" :disabled="changingLock" :aria-pressed="!!selected.protected" @click="toggleProtection(selected)">{{selected.protected?words.unlock:words.lock}}</button>
+            </div>
+          </section>
           <section v-if="allowed && selected.playable" class="transcription">
             <div class="archive-row">
               <strong>{{ words.text }}</strong>
@@ -831,6 +851,8 @@ onBeforeUnmount(() => {
                 {{ pending === selected.id ? words.busy : transcript ? words.retry : words.transcribe }}
               </button>
             </div>
+            <p v-if="transcript?.summary">{{transcript.summary}}</p>
+            <div v-if="transcript?.tasks?.length"><strong>{{words.tasks}}</strong><ul><li v-for="task in transcript.tasks" :key="task">{{task}}</li></ul></div>
             <p v-if="transcript">{{ transcript.transcript }}</p>
             <small v-if="failedSegment===selected.id" role="alert">{{ words.failed }}</small>
             <small v-if="selected.size_bytes > 24*1024*1024">{{ words.oversized }}</small>
@@ -926,13 +948,14 @@ onBeforeUnmount(() => {
 
 .recording-list-item__meta {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 6px;
 }
 
 .recording-list-item__meta small {
-  min-width: 0;
+  min-width: min(100%, 6rem);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

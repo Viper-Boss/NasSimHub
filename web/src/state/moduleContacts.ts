@@ -59,13 +59,13 @@ export function nodeSignal(vitals: Vitals) {
 }
 
 function snapshot(peer: Peer, history: boolean): Vitals {
-  const active = peer.online === true
+  const active = peer.diagnostics?.layers ? peer.diagnostics.layers.management === "online" : peer.online === true
   const registered = active && peer.registered === true
   const d = peer.diagnostics
   const ims = registered && d?.voice
   return {
     active, registered, seen: peer.last_seen,
-    ...(d?.availability && history ? { stability: { availability: d.availability, system_health: active ? d.system_health : undefined } } : {}),
+    ...(d?.availability && history ? { stability: { layers:d.layers, incidents:d.incidents, availability: d.availability, system_health: active ? d.system_health : undefined } } : {}),
     online: active ? measurement(d?.online_seconds, 0, Number.MAX_SAFE_INTEGER) : null,
     temperature: active ? measurement(peer.resources?.temperature_c, -80, 150) : null,
     signal: registered ? measurement(d?.signal, 0, 100) : null,

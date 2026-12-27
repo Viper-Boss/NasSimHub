@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { useCommunicationLabels } from '../components/workspace/communicationLabels'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
   CalendarClock,
+  LibraryBig,
   LoaderCircle,
   Mail,
   MailOpen,
@@ -15,6 +16,8 @@ import {
   Trash2,
   X
 } from '@lucide/vue'
+import { libraryText } from '../i18n/smsLibrary'
+import type { LibraryRow, LibraryView } from '../utils/smsLibrary'
 import BatchActionBar from '../components/BatchActionBar.vue'
 import { ApiError } from '../api/types'
 import { messageGuardMessages } from '../i18n/messageGuardMessages'
@@ -152,11 +155,21 @@ const route = useRoute()
 const router = useRouter()
 const i18n = useI18n()
 const { t } = i18n
+const SmsLibrary=defineAsyncComponent(()=>import('../components/SmsLibrary.vue'))
+const library=ref<LibraryView>()
+async function locateSMS(row:LibraryRow){
+  library.value=undefined
+  const key=row.line_id+'|'+row.peer
+  const same=key===selectedKey.value&&!composingNew.value
+  search.value='';topicFilter.value='';signatureFilter.value='';lineFilterKey.value='all'
+  await router.push(messageThreadRoute(key,{focus:row.id}))
+  if(same&&selectedThread.value?.key===key)void openThread(selectedThread.value)
+}
 const search = ref('')
 const lineFilterKey = ref('all')
 const signatureFilter = ref('')
 const topicFilter = ref('')
-const topics: SmsCategory[] = ['code','bank','bill','courier','carrier','promo']
+const topics: SmsCategory[] = ['code','bank','bill','courier','purchase','travel','security','carrier','promo']
 const facetIndex = computed(() => {
   const results = new Map<string, ReturnType<typeof threadFacets>>()
   for (const thread of threadsResource.data) {
@@ -1162,8 +1175,14 @@ onBeforeUnmount(() => {
           :selected-key="composingNew ? '' : selectedKey"
           @select="chooseThread"
           @deleted="refreshAfterCodeDeletion"
+          @vault="library='vault'"
         >
-          <template #actions><SimOverviewButton /></template>
+          <template #actions>
+            <button type="button" class="message-library-button" aria-haspopup="dialog" @click="library='all'">
+              <LibraryBig :size="15"/>{{libraryText(i18n.locale.value,'tools')}}
+            </button>
+            <SimOverviewButton />
+          </template>
         </SmsCodeShelf>
       </div>
     </template>
@@ -1613,8 +1632,7 @@ onBeforeUnmount(() => {
               <div class="message-bubble">
                 <p>{{ message.content }}</p>
                 <div v-if="message.direction === 'incoming' && analyzeSms(message.content).code" class="homesim-bubble-code">
-                  <code>{{ analyzeSms(message.content).code }}</code>
-                  <SmsCodeButton :code="analyzeSms(message.content).code" />
+                  <SmsCodeButton :code="analyzeSms(message.content).code" :content="message.content" :timestamp="message.timestamp" show-code />
                 </div>
                 <span>
                   {{ groupedPhone(message.peer) }} · <time :datetime="message.timestamp">{{ messageTime(message.timestamp) }}</time>
@@ -1744,9 +1762,11 @@ onBeforeUnmount(() => {
       </aside>
     </template>
   </WorkspaceMasterDetail>
+  <SmsLibrary v-if="library" :lines="lines" :initial="library" :line="lineFilterKey" @close="library=undefined" @open="locateSMS"/>
 </template>
 
 <style scoped>
+.message-library-button{border:1px solid var(--accent-border);cursor:pointer;display:inline-flex;gap:4px;align-items:center;font-size:.8rem;white-space:nowrap;color:var(--accent-strong);min-height:32px;border-radius:9px;background:var(--accent-soft);padding:4px 8px}
 .message-row.is-search-match .message-bubble { outline: 2px solid var(--accent); outline-offset: 3px; }
 .focus-status { text-align: center; color: var(--muted); font-size: .82rem; }
 .schedule-control { flex: 0 0 36px; width: 36px; height: 36px; border-radius: var(--radius-control); }

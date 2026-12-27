@@ -727,7 +727,8 @@ onBeforeUnmount(() => {
               </div>
 
               <LineSuggestion
-                v-if="!selectedOfflineLine && !activeCallPresent && dialLines.length > 1 && number.trim() && !dialTarget.error"
+                v-if="!activeCallPresent && !validationAttempted && dialLines.length && number.trim() && !dialTarget.error"
+                @choose="lineSwitcherID=$event"
                 :lines="dialLines"
                 :occupied="occupiedLineIDs"
                 :target="dialTarget.normalized"

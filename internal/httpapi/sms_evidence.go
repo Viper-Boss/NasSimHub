@@ -14,9 +14,15 @@ type smsEvidenceReader interface {
 }
 
 type dispatchResult struct {
-	State    string `json:"state"`
-	Attempts int    `json:"attempts"`
-	Backup   bool   `json:"backup"`
+	Rule          int            `json:"rule"`
+	MatchedAt     int64          `json:"matched_at,omitempty"`
+	LastDuplicate int64          `json:"last_duplicate,omitempty"`
+	Duplicates    int            `json:"duplicates,omitempty"`
+	Reason        string         `json:"reason,omitempty"`
+	Trace         []attemptTrace `json:"trace,omitempty"`
+	State         string         `json:"state"`
+	Attempts      int            `json:"attempts"`
+	Backup        bool           `json:"backup"`
 }
 
 // Read only the live, initialized queue. journalLocked() can prune or
@@ -37,7 +43,7 @@ func (api *API) smsDispatches(line string, id int64) *[]dispatchResult {
 		}
 		switch j.State {
 		case "sent", "unknown", "sending", "queued", "retry", "cancelled", "expired", "failed", "dropped":
-			rows = append(rows, dispatchResult{State: j.State, Attempts: j.Attempts, Backup: j.BackupUsed})
+			rows = append(rows, dispatchResult{State: j.State, Attempts: j.Attempts, Backup: j.BackupUsed, Rule: j.Rule, MatchedAt: j.MatchedAt, Duplicates: j.Duplicates, LastDuplicate: j.LastDuplicate, Reason: j.Reason, Trace: append([]attemptTrace(nil), j.Trace...)})
 		default:
 			return nil
 		}

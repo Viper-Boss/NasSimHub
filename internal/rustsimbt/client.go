@@ -289,10 +289,13 @@ func (c *Client) Device(ctx context.Context) (Device, error) {
 }
 
 type LineStatus struct {
-	SystemHealth *SystemHealth `json:"system_health,omitempty"`
-	IMS          *IMSSample    `json:"ims,omitempty"`
-	PhoneNumber  string        `json:"phone_number"`
-	ReadSync     int           `json:"read_sync"`
+	DataRoamingPolicy string        `json:"data_roaming_policy,omitempty"`
+	Registration      string        `json:"registration,omitempty"`
+	Stages            BootStages    `json:"boot_stages,omitempty"`
+	SystemHealth      *SystemHealth `json:"system_health,omitempty"`
+	IMS               *IMSSample    `json:"ims,omitempty"`
+	PhoneNumber       string        `json:"phone_number"`
+	ReadSync          int           `json:"read_sync"`
 	Resources
 	SIMState           string   `json:"sim_state,omitempty"`
 	CellularState      string   `json:"cellular_state"`
