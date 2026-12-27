@@ -103,17 +103,28 @@ const clock = (at: string) => new Date(at).toLocaleString(locale.value, { hour12
   color: var(--warning, #d99025);
 }
 .evidence {
+  container-type: inline-size;
   margin-block: 0.8rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .stages {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.3rem), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.4rem;
 }
+@container (min-width: 19rem) {
+  .stages {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (min-width: 40rem) {
+  .stages {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
 .stages div {
-  padding: 0.5rem 0.6rem;
+  padding: 0.5rem clamp(0.35rem, 2cqi, 0.6rem);
   background: color-mix(in srgb, currentColor 5%, transparent);
   border-radius: 0.65rem;
 }
