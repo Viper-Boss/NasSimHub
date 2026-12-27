@@ -97,8 +97,7 @@ func (p forwardPolicy) route(settings homeSIMForwarderSettings, m messageevents.
 	}
 	body := strings.ToLower(m.Content)
 	for i, r := range p.Rules {
-		if !r.Enabled || (r.LineID != "" && m.LineID != r.LineID) || (r.Sender != "" && !strings.EqualFold(strings.TrimSpace(r.Sender), strings.TrimSpace(m.Peer))) ||
-			(r.Category != "" && plan.Category != r.Category) || !strings.Contains(body, strings.ToLower(strings.TrimSpace(r.Keyword))) {
+		if r.explain(m, plan.Category, body) != "match" {
 			continue
 		}
 		plan.Rule = i + 1
@@ -282,5 +281,5 @@ func (api *API) homeSIMForwarderSimulate(w http.ResponseWriter, r *http.Request)
 		writeError(w, 400, "invalid_argument", "Invalid sample or rule", "rules")
 		return
 	}
-	writeJSON(w, 200, req.Policy.route(channels, messageevents.IncomingSMS{LineID: req.LineID, Peer: req.Sender, Content: req.Content}))
+	writeJSON(w, 200, api.sampleForward(r.Context(), req.Policy, channels, messageevents.IncomingSMS{LineID: req.LineID, Peer: req.Sender, Content: req.Content}))
 }

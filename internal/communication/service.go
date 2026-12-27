@@ -899,7 +899,20 @@ func (s *Service) publishIncomingMessages(messages []store.Message, observedAt t
 		return
 	}
 	for _, message := range messages {
-		if (s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID)) || !s.allowOTPForward(message) {
+		decision := "nas"
+		if s.allowNodeForward != nil && !s.allowNodeForward(message.EndpointLineID) {
+			decision = "node_gated"
+		} else if !s.allowOTPForward(message) {
+			decision = "otp_gated"
+		}
+		if tracer, ok := s.repository.(interface {
+			RecordForwardDecision(context.Context, int64, string, string) error
+		}); ok && message.ID > 0 {
+			traceCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			_ = tracer.RecordForwardDecision(traceCtx, message.ID, message.LineID, decision)
+			cancel()
+		}
+		if decision != "nas" {
 			continue
 		}
 		messageID := strconv.FormatInt(message.ID, 10)

@@ -1,20 +1,43 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount } from 'vue'
+import { libraryText } from '../i18n/smsLibrary'
+import {codeExpiry,liveCode} from '../utils/otpLifetime'
+import { computed,ref,watch,onBeforeUnmount,onMounted } from 'vue'
 import { Check, Copy } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
-const props = defineProps<{ code: string; source?: string; when?: string }>()
-const { t } = useI18n()
+const props = defineProps<{ code: string; source?: string; when?: string;timestamp?:string;content?:string;showCode?:boolean }>()
+const { t,locale } = useI18n()
+const emit=defineEmits<{copied:[]}>()
+const now=ref(Date.now())
+const hidden=ref(false)
+const until=computed(()=>codeExpiry(props.content||'',props.timestamp||''))
+const valid=(clock:number)=>!props.timestamp||liveCode(until.value,props.timestamp,clock)
+const timeLeft=computed(()=>{
+ const seconds=Math.ceil((until.value-now.value)/1000)
+ return props.timestamp&&seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):props.when
+})
+let tick:number|undefined
+function restart(){
+ window.clearInterval(tick);now.value=Date.now();hidden.value=false
+ if(props.timestamp&&valid(now.value))tick=window.setInterval(()=>{
+  now.value=Date.now()
+  if(!valid(now.value))window.clearInterval(tick)
+ },1000)
+}
+onMounted(restart)
+watch(()=>[props.timestamp,props.code],restart)
 const copied = ref('')
 const failed = ref(false)
 const busy = ref(false)
 let reset: ReturnType<typeof setTimeout> | undefined
 let mounted = true
 onBeforeUnmount(() => {
+  window.clearInterval(tick)
   mounted = false
   clearTimeout(reset)
 })
 async function copy(): Promise<void> {
-  if (busy.value) return
+  if (busy.value||!valid(Date.now())) return
+  if(hidden.value){hidden.value=false;return}
   clearTimeout(reset)
   const code = props.code
   failed.value = false
@@ -25,6 +48,8 @@ async function copy(): Promise<void> {
     await navigator.clipboard.writeText(code)
     if (mounted && props.code === code) {
       copied.value = code
+      hidden.value=!!props.timestamp
+      emit('copied')
       reset = setTimeout(() => { copied.value = '' }, 1800)
     }
   } catch {
@@ -37,13 +62,16 @@ async function copy(): Promise<void> {
 
 <template>
   <span class="sms-code-action" :class="{ 'code-tile': source }">
-    <button type="button" class="sms-code-copy" :disabled="busy" :aria-label="[t('homesim.codeTitle'), source, when].filter(Boolean).join(' · ')" @click.stop="copy">
-      <template v-if="source">
+    <small v-if="!valid(now)">{{libraryText(locale,'expired')}}</small>
+    <button v-else type="button" class="sms-code-copy"  :disabled="busy" :aria-label="[t('homesim.codeTitle'), source, when].filter(Boolean).join(' · ')" @click.stop="copy">
+      <template v-if="hidden">{{libraryText(locale,'reveal')}}</template>
+      <template v-else-if="source">
         <span>{{ source }}</span>
         <code>{{ code }}</code>
-        <small aria-live="polite">{{ copied === code ? t('homesim.copied') : when }}</small>
+        <small aria-live="polite">{{ copied === code ? t('homesim.copied') : timeLeft }}</small>
       </template>
       <template v-else>
+      <code v-if="showCode">{{code}}</code>
       <Check v-if="copied === code" :size="16" aria-hidden="true" /><Copy v-else :size="16" aria-hidden="true" />
       {{ t(copied === code ? 'homesim.copied' : 'homesim.copy') }}
       </template>

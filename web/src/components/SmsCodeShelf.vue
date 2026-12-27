@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { libraryText } from '../i18n/smsLibrary'
+import { codeExpiry,liveCode } from '../utils/otpLifetime'
+import { computed, ref, watch, onBeforeUnmount,onMounted } from 'vue'
 import { ChevronRight, KeyRound, Trash2, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { loadMoreThreads, messageResources, threadsPagination } from '../state/workspace'
@@ -14,8 +16,13 @@ import ListItemStatusRail from './ListItemStatusRail.vue'
 import SmsCodeButton from './SmsCodeButton.vue'
 import OverlayDialog from './OverlayDialog.vue'
 const props = defineProps<{ threads: MessageThread[]; lineFilter?: string; selectedKey?: string }>()
-const emit = defineEmits<{ select: [threadKey: string]; deleted: [threadKeys: string[]] }>()
-const { t } = useI18n()
+const emit = defineEmits<{ select: [threadKey: string]; deleted: [threadKeys: string[]];vault:[] }>()
+const { t,locale } = useI18n()
+const clock=ref(Date.now())
+const copiedIDs=ref(new Set<string>())
+let timer:number
+onMounted(()=>{timer=window.setInterval(()=>{if(!document.hidden)clock.value=Date.now()},1000)})
+onBeforeUnmount(()=>window.clearInterval(timer))
 const expanded = ref(false)
 const scanCancelled = ref(false)
 function closeHistory(): void {
@@ -44,6 +51,8 @@ const codes = computed(() => {
   return collectCodeSuggestions([...threads.values()], messages, props.lineFilter, Infinity)
     .filter(item => !dismissed.value.has(item.key))
 })
+const timed=computed(()=>codes.value.map(item=>({...item,expiry:codeExpiry(item.content,item.timestamp)})))
+const recent=computed(()=>timed.value.filter(item=>!copiedIDs.value.has(item.key)&&liveCode(item.expiry,item.timestamp,clock.value)).slice(0,3))
 function cancelScan(): void {
   generation++
   if (scanning.value) scanCancelled.value = true
@@ -156,16 +165,15 @@ async function deleteAllCodes(): Promise<void> {
 <template>
   <section class="sms-code-shelf" :aria-label="t('homesim.codes')">
     <header>
-      <KeyRound :size="15" />
-      <strong>{{ t('homesim.codes') }}</strong>
+      <button type="button" class="vault-title" aria-haspopup="dialog" @click="emit('vault')"><KeyRound :size="15" /><strong>{{libraryText(locale,'vault')}}</strong></button>
       <button type="button" class="text-button" aria-haspopup="dialog" @click="expanded = true">
         {{ t('homesim.allCodes', { count: codes.length }) }}<ChevronRight :size="14" />
       </button>
       <slot name="actions" />
     </header>
-    <div v-if="codes.length" class="recent-codes">
-      <SmsCodeButton v-for="item in codes.slice(0, 3)" :key="item.key"
-        :code="item.code" :source="item.source" :when="formatRelativeDate(item.timestamp)"
+    <div v-if="recent.length" class="recent-codes">
+      <SmsCodeButton v-for="item in recent" :key="item.key"
+        :code="item.code" :content="item.content" :timestamp="item.timestamp" @copied="copiedIDs.add(item.key)" :source="item.source" :when="formatRelativeDate(item.timestamp)"
         :title="item.previewOnly ? t('homesim.previewScope') : item.source"
       />
     </div>
@@ -207,11 +215,11 @@ async function deleteAllCodes(): Promise<void> {
             @click="openThread(item.threadKey)"
           >
             <strong>{{ item.source }}</strong>
-            <code>{{ item.code }}</code>
+            <code v-if="!copiedIDs.has(item.key)&&liveCode(codeExpiry(item.content,item.timestamp),item.timestamp,clock)">{{ item.code }}</code>
             <small>{{ groupedPhone(item.peer) }}</small>
           </button>
           <ListItemStatusRail :date="formatRelativeDate(item.timestamp)" :date-time="item.timestamp">
-            <SmsCodeButton :code="item.code" />
+            <SmsCodeButton :code="item.code" :content="item.content" :timestamp="item.timestamp" @copied="copiedIDs.add(item.key)" />
           </ListItemStatusRail>
         </div>
         <p v-if="!codes.length && !scanning" class="sms-code-shelf__empty">{{ t('homesim.noCodes') }}</p>
@@ -247,7 +255,8 @@ async function deleteAllCodes(): Promise<void> {
   gap: 8px;
   align-items: center;
 }
-.sms-code-shelf header { min-height: 40px; font-size: .85rem; }
+.vault-title{background:none;border:0;padding:0;cursor:pointer;display:flex;align-items:center;gap:4px;color:var(--accent-strong);min-height:32px;white-space:nowrap}
+.sms-code-shelf header { flex-wrap:wrap;min-height: 40px; font-size: .85rem; }
 .sms-code-shelf header > svg { color: var(--accent-strong); }
 .sms-code-shelf .text-button { display: inline-flex; align-items: center; margin-inline-start: auto; font-size: .78rem; min-height: 36px; }
 .recent-codes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 7px; padding-bottom: 12px; }

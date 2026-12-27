@@ -33,8 +33,8 @@ export function smsEvidenceRows(
   if (!Array.isArray(e.dispatches)) return invalid()
   if (!e.dispatches.length) return [...rows, zh ? 'NAS 近期无匹配转发记录' : 'No matching recent NAS dispatch']
   const labels = zh
-    ? ['已发送','失败','排队中','等待重试','发送中','结果未确认','已过期','已取消','规则过滤']
-    : ['Sent','Failed','Queued','Retry scheduled','Sending','Unconfirmed','Expired','Cancelled','Filtered']
+    ? ['通道已接受','失败','排队中','等待重试','发送中','结果未确认','已过期','已取消','规则过滤']
+    : ['Sent to channel','Failed','Queued','Retry scheduled','Sending','Unconfirmed','Expired','Cancelled','Filtered']
   e.dispatches.forEach((d,i) => {
     const index = states.indexOf(d?.state)
     if (index < 0 || !Number.isSafeInteger(d.attempts) || d.attempts < 0 || typeof d.backup !== 'boolean') return invalid()

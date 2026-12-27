@@ -7,6 +7,7 @@ import SelectControl from '../SelectControl.vue'
 import { ApiError } from '../../api/types'
 import { history, readPolicy, simulate, writePolicy, type Delivery, type History, type Policy, type Plan, type Rule } from '../../api/forwarding'
 import { bootstrapResource, lineKey, lineLabel } from '../../state/workspace'
+import { traceHint } from '../../i18n/forwardTrace'
 import { routingLabels } from './forwardingLabels'
 
 const props = defineProps<{ page: 'destinations' | 'rules' | 'history'; channels: ForwarderChannel[]; loaded: boolean }>()
@@ -23,6 +24,8 @@ const conflict = ref(false)
 const expanded = ref(-1)
 const sample = ref({ line_id: '', sender: '', content: '' })
 const plan = ref<Plan>()
+const note=(key:string)=>traceHint(locale.value,key)
+let sampleGeneration=0
 const report = ref<History>()
 const filter = ref<Delivery['state'] | ''>('')
 const resend = ref<Delivery>()
@@ -67,7 +70,7 @@ const invalid = computed(() => !policy.value || !props.loaded || !Number.isInteg
     !r.name.trim() || tooLong(r.name,96) || tooLong(r.keyword,256) || tooLong(r.sender,128) ||
     (r.action !== 'drop' && (!r.target || r.target === r.backup || (r.enabled && (missing(r.target) || missing(r.backup)))))))
 watch(busy, value => emit('busy',value), { flush: 'sync' })
-watch([sample,policy,() => props.channels], () => { plan.value = undefined; notice.value = ''; if (!conflict.value) error.value = '' }, { deep: true, flush: 'sync' })
+watch([sample,policy,() => props.channels], () => { sampleGeneration++;plan.value = undefined; notice.value = ''; if (!conflict.value) error.value = '' }, { deep: true, flush: 'sync' })
 
 function setPolicy(value: Policy) {
   policy.value = value
@@ -85,7 +88,9 @@ async function changePolicy(action: 'read' | 'save' | 'test') {
     if (action === 'read') setPolicy(await readPolicy())
     else if (action === 'test') {
       plan.value = undefined
-      plan.value = await simulate(policy.value!, sample.value, props.channels)
+      const started=sampleGeneration
+      const result=await simulate(policy.value!,sample.value,props.channels)
+      if(sampleGeneration===started)plan.value=result
     } else if (!fixtureMode && !conflict.value && dirty.value) {
       setPolicy(await writePolicy(policy.value!))
       notice.value = t('common.saved')
@@ -227,6 +232,15 @@ onBeforeUnmount(() => clearInterval(timer))
             <span>{{ l.categories[plan.category] }} · {{ l.actions[plan.action] }} {{ plan.priority ? ' · ' + l.priority : '' }}</span>
             <span v-if="plan.action !== 'drop'">{{ plan.targets.map(label).join(' / ') || l.noTarget }} · {{ plan.ttl_minutes }} min</span>
             <small v-if="plan.backup">{{ l.backup }} · {{ label(plan.backup) }}</small>
+            <p v-if="plan.ownership" :class="{'trace-warning':plan.ownership==='node_gated'||plan.paused}">{{note(plan.ownership)}} {{plan.paused?note('paused'):''}}</p>
+            <p v-if="plan.repeated" class="trace-warning">{{note('risk')}}</p>
+            <ol v-if="plan.checks?.length" class="rule-trace">
+             <li v-for="step in plan.checks" :key="step.rule" :class="{'first-hit':step.decision==='match'}">
+              <b>{{step.rule}} · {{policy.rules[step.rule-1]?.name}}</b>
+              <span>{{note(step.decision)}}{{step.repeated?' · '+note('repeated'):''}}</span>
+             </li>
+            </ol>
+            <small>{{note('conditions')}}</small>
           </div>
         </article>
       </fieldset>
@@ -305,6 +319,11 @@ small,.muted { color: var(--muted); }
 .warn,[role=alert],.remove { color: var(--danger-strong); }
 .row { border-top: 1px solid var(--border); padding-block-start: 12px; }
 .simulate { justify-self: start; }
+.rule-trace{list-style:none;padding:0;margin:6px 0;border:1px solid var(--border);border-radius:10px}
+.rule-trace li{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:9px 12px;font-size:.85rem;overflow-wrap:anywhere}
+.rule-trace li+li{border-top:1px solid var(--border)}
+.rule-trace .first-hit{background:var(--accent-soft);color:var(--accent-strong)}
+.trace-warning{color:var(--warning,var(--danger));font-weight:600}
 input:not([type=checkbox]),textarea {
   width: 100%; min-width: 0; padding: 10px 12px; color: var(--text); background: var(--surface-subtle);
   border: 1px solid var(--border); border-radius: 10px; font-size: .86rem; resize: vertical;

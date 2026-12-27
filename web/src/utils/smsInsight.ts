@@ -1,6 +1,6 @@
 import type { Message, MessageThread } from '../api/types'
 
-export type SmsCategory = 'code' | 'bank' | 'bill' | 'courier' | 'carrier' | 'promo' | 'normal'
+export type SmsCategory = 'code' | 'bank' | 'bill' | 'courier' | 'carrier' | 'promo' | 'travel' | 'purchase' | 'security' | 'normal'
 export type SmsInsight = { category: SmsCategory; source: string; code: string }
 
 // Adapted from the user's HomeSIM smsMeta.js. Heuristics describe message text,
@@ -8,7 +8,7 @@ export type SmsInsight = { category: SmsCategory; source: string; code: string }
 // or "OTP expires" as credentials. Lookarounds prevent truncating longer IDs.
 const token = '([A-Z0-9]{4,8})(?![A-Z0-9])'
 const codePatterns = [
-  new RegExp('(?:验证码|校验码|动态密码|动态码)[：:\\s，,是为]{0,8}' + token, 'i'),
+  new RegExp('(?:验证码|校验码|动态密码|动态码|交易码|授权码)[：:\\s，,是为]{0,8}' + token, 'i'),
   new RegExp('\\b(?:verification\\s+code|security\\s+code|one[- ]time\\s+(?:code|password)|OTP|code)(?:\\s+is)?[：:\\s-]{1,8}' + token, 'i'),
   /(?<![A-Z0-9])([A-Z0-9]{4,8})(?![A-Z0-9])\s*(?:是您的|为您的|is your)\s*(?:验证码|校验码|verification code|security code|OTP)/i
 ]
@@ -25,6 +25,9 @@ export function analyzeSms(value: string): SmsInsight {
   if (/退订|回复\s*TD|优惠券|限时|unsubscribe/i.test(text)) category = 'promo'
   else if (/取件码|快递|快件|驿站|包裹|配送|揽收|顺丰|中通|圆通|菜鸟/.test(text)) category = 'courier'
   else if (/(?:账单|帐单|应还(?:款|金额)|还款日|缴费通知|电费通知|水费通知|月结单|statement due|bill due)/i.test(text)) category = 'bill'
+  else if (/异地登录|登录提醒|安全提醒|风险提示|异常登录|密码修改|修改密码|安全验证|重置密码|security alert|login alert/i.test(text)) category = 'security'
+  else if (/航班|航空|登机|车次|检票|火车票|铁路|高铁|12306|出行|flight\s*[a-z0-9]{2}\d/i.test(text)) category = 'travel'
+  else if (/消费|支付|付款|支出|扣款|交易|退款|商户|订单|purchase|payment/i.test(text)) category = 'purchase'
   else if (/银行|储蓄卡|借记卡|信用卡|账户余额|银行卡/.test(text)) category = 'bank'
   else if (/中国移动|中国联通|中国电信|话费|套餐|流量/.test(text)) category = 'carrier'
   return { category, source, code: '' }
@@ -49,6 +52,11 @@ export function threadFacets(thread: MessageThread, messages: readonly Message[]
     }
     const bank = /银行/.test(source) && row.category !== 'promo'
     if (bank) add('bank')
+    if (row.category!=='promo'){
+      if (/消费|支付|付款|支出|扣款|交易|退款|商户|订单|purchase|payment/i.test(text)) add('purchase')
+      if (/异常登录|安全提醒|风险提示|安全验证|修改密码|异地登录|密码修改|重置密码|security alert/i.test(text)) add('security')
+      if (/航班|检票|车次|铁路|高铁|12306|火车票|登机/.test(text)) add('travel')
+    }
     if (!bank || row.category !== 'normal') add(row.category)
   }
   for (const m of messages) {

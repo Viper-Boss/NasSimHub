@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/human-agent65535/modemdeck/internal/messageevents"
@@ -44,9 +45,14 @@ type forwardReceipt struct {
 	Attempts      int               `json:"attempts"`
 }
 type forwardJob struct {
+	MatchedAt     int64
+	Rule          int
+	Trace         []attemptTrace
+	Duplicates    int
+	LastDuplicate int64
 	forwardReceipt
-	SourceSMS int64
-	SourceLine string
+	SourceSMS                       int64
+	SourceLine                      string
 	Title, Body                     string
 	Backup                          string
 	ChannelRevision, PolicyRevision int64
@@ -114,6 +120,7 @@ func (api *API) journalLocked() (*forwardJournal, error) {
 		for i := range q.Jobs {
 			if q.Jobs[i].State == "sending" {
 				q.Jobs[i].finish("unknown", "interrupted")
+				q.Jobs[i].traceResult()
 				rt.dirty = true
 			}
 		}
@@ -171,7 +178,8 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 		return err
 	}
 	plan := p.route(settings, m)
-	if api.pausedForLine(m.LineID, false, time.Now()) {
+	paused := api.pausedForLine(m.LineID, false, time.Now())
+	if paused {
 		plan.Action = "drop"
 		plan.Targets = nil
 		plan.Backup = ""
@@ -186,7 +194,14 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 	key := forwardEventKey(m)
 	for _, seen := range q.Seen {
 		if seen == key {
-			return nil
+			for i := range q.Jobs {
+				j := &q.Jobs[i]
+				if strings.HasPrefix(j.ID, key+"-") {
+					j.Duplicates++
+					j.LastDuplicate = time.Now().UnixMilli()
+				}
+			}
+			return api.saveJournalLocked()
 		}
 	}
 	q.Seen = append(q.Seen, key)
@@ -217,12 +232,14 @@ func (api *API) queueForwardEvent(m messageevents.IncomingSMS) error {
 	for idx, target := range targets {
 		source, _ := strconv.ParseInt(m.MessageID, 10, 64)
 		j := forwardJob{
-			SourceSMS: source, SourceLine: m.LineID,
+			SourceSMS: source, SourceLine: m.LineID, MatchedAt: now.UnixMilli(), Rule: plan.Rule,
 			forwardReceipt: forwardReceipt{ID: key + "-" + strconv.Itoa(idx), Created: created, Expires: expires, Category: plan.Category,
 				Action: plan.Action, Target: target, Priority: plan.Priority, State: "queued", Next: now.Unix()},
 			ChannelRevision: settings.Revision, PolicyRevision: p.Revision, Backup: plan.Backup,
 		}
 		switch {
+		case paused:
+			j.finish("dropped", "paused")
 		case plan.Action == "drop":
 			j.finish("dropped", "rule")
 		case target == "":
@@ -286,6 +303,7 @@ func (api *API) claimForward() (forwardJob, homeSIMForwarder, bool) {
 		before := *selected
 		selected.State = "sending"
 		selected.Attempts++
+		selected.traceClaim(target.Type)
 		selected.Round++
 		selected.Next = 0
 		if api.saveJournalLocked() != nil {
@@ -297,6 +315,7 @@ func (api *API) claimForward() (forwardJob, homeSIMForwarder, bool) {
 }
 
 func (j *forwardJob) complete(err error, now int64) {
+	defer j.traceResult()
 	if err == nil {
 		j.finish("sent", "")
 		return
