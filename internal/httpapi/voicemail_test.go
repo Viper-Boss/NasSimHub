@@ -8,6 +8,7 @@ import (
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestVoiceMailboxWorksOfflineAndErasesClips(t *testing.T) {
 		t.Fatal("missing voice clip")
 	}
 	id := inbox[0].VoiceID
-	b, e := os.ReadFile(api.voicePath(id))
+	b, e := os.ReadFile(filepath.Join(h.dir, "voicemail", id+".json"))
 	if e != nil || bytes.Contains(b, wav[100:200]) {
 		t.Fatal("plaintext clip or missing")
 	}
@@ -57,7 +58,7 @@ func TestVoiceMailboxWorksOfflineAndErasesClips(t *testing.T) {
 	}
 	post(map[string]string{"action": "listen", "id": "../config"}, 404)
 	post(map[string]string{"action": "delete", "id": id}, 200)
-	if _, e = os.Stat(api.voicePath(id)); !os.IsNotExist(e) || len(api.hubInbox()) != 0 || api.finishVoice(inbox[0]) == nil {
+	if _, e = os.Stat(filepath.Join(h.dir, "voicemail", id+".json")); !os.IsNotExist(e) || len(api.hubInbox()) != 0 || api.finishVoice(inbox[0]) == nil {
 		t.Fatal("late ASR restored a deleted clip")
 	}
 }
@@ -97,5 +98,69 @@ func TestVoicePrivacyAndTimestamps(t *testing.T) {
 	raw[1].Start = 0.5
 	if len(verifiedCues(raw)) > 0 {
 		t.Fatal("overlap")
+	}
+}
+
+func TestVoiceMailboxUsesBoundDirectory(t *testing.T) {
+	api, _, _, _ := scheduledSMSTestAPI(t)
+	dir := t.TempDir()
+	api.hub.dir = dir
+	const id = "49beedde-b0c2-4f86-8755-ba96f9444774"
+	wav := []byte("voicemail")
+	for _, bad := range []string{"", "..", "../greeting", id + "/x", strings.ToUpper(id), "{" + id + "}", strings.ReplaceAll(id, "-", ""), "00000000-0000-0000-0000-000000000000"} {
+		if voiceName(bad) != "" || api.writeVoice(bad, wav) == nil || api.removeVoice(bad) == nil {
+			t.Fatal("invalid ID accepted")
+		}
+		if _, e := api.readVoice(bad); e == nil {
+			t.Fatal("invalid ID read")
+		}
+	}
+	if err := api.writeVoice(id, wav); err != nil {
+		t.Fatal(err)
+	}
+	mailbox := filepath.Join(dir, "voicemail")
+	original := filepath.Join(mailbox, id+".json")
+	other := t.TempDir()
+	saved := filepath.Join(other, id+".json")
+	if err := os.Rename(original, saved); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if _, e := api.readVoice(id); e == nil {
+			t.Fatal("linked voice read")
+		}
+		if api.writeVoice(id, []byte("other")) == nil || api.removeVoice(id) == nil {
+			t.Fatal("linked voice write/delete")
+		}
+		if _, e := os.Stat(saved); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := os.Symlink(saved, original); e != nil {
+		t.Fatal(e)
+	}
+	check()
+	if e := os.Remove(original); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Remove(mailbox); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(other, mailbox); e != nil {
+		t.Fatal(e)
+	}
+	check()
+	if e := os.Remove(mailbox); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Rename(other, mailbox); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := api.readVoice(id); e != nil || !bytes.Equal(got, wav) {
+		t.Fatal("original audio changed")
+	}
+	if e := api.removeVoice(greetingID); e == nil {
+		t.Fatal("greeting removed")
 	}
 }

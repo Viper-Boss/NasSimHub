@@ -6,9 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -104,54 +104,156 @@ func greetingPCM(wav []byte) ([]byte, error) {
 
 const greetingID = "greeting"
 
-func (api *API) voicePath(id string) string {
-	if api.hub.dir == "" || id != greetingID && (len(id) != 36 || uuid.Validate(id) != nil) {
+// Only use a fixed prompt name or a server-generated canonical UUID.
+// No path component is copied from the HTTP request.
+func voiceName(id string) string {
+	if id == greetingID {
+		return "greeting.json"
+	}
+	u, err := uuid.Parse(id)
+	if err != nil || id != u.String() || u == uuid.Nil {
 		return ""
 	}
-	return filepath.Join(api.hub.dir, "voicemail", id+".json")
+	return u.String() + ".json"
 }
+
+// Keep the directory handle for the entire operation. An existing link in
+// place of the mailbox must never redirect writes into a different directory.
+func (api *API) mailboxRoot(create bool) (*os.Root, error) {
+	if api.hub.dir == "" {
+		return nil, errVoice
+	}
+	if create {
+		if err := os.MkdirAll(api.hub.dir, 0700); err != nil {
+			return nil, err
+		}
+	}
+	base, err := os.OpenRoot(api.hub.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	const sub = "voicemail"
+	if create {
+		if err = base.Mkdir(sub, 0700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+	}
+	info, err := base.Lstat(sub)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errVoice
+	}
+	root, err := base.OpenRoot(sub)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, actual) {
+		root.Close()
+		return nil, errVoice
+	}
+	return root, nil
+}
+
 func (api *API) writeVoice(id string, data []byte) error {
-	path := api.voicePath(id)
-	if path == "" || api.settingsSecrets == nil || len(data) == 0 || len(data) > 10<<20 {
+	name := voiceName(id)
+	if name == "" || api.settingsSecrets == nil || len(data) == 0 || len(data) > 10<<20 {
 		return errVoice
 	}
-	nonce, body, e := api.settingsSecrets.Seal(data, []byte("voice/v1/"+id))
-	if e != nil {
-		return e
+	nonce, body, err := api.settingsSecrets.Seal(data, []byte("voice/v1/"+id))
+	if err != nil {
+		return err
 	}
-	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		return e
+	root, err := api.mailboxRoot(true)
+	if err != nil {
+		return err
 	}
-	return writeHomeSIMJSON(path, hubEnvelope{nonce, body})
+	defer root.Close()
+	if st, e := root.Lstat(name); e == nil && !st.Mode().IsRegular() || e != nil && !os.IsNotExist(e) {
+		return errVoice
+	}
+	temp := ".clip-" + uuid.NewString()
+	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(temp)
+	err = json.NewEncoder(f).Encode(hubEnvelope{nonce, body})
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return root.Rename(temp, name)
 }
+
 func (api *API) readVoice(id string) ([]byte, error) {
-	path := api.voicePath(id)
-	if path == "" || api.settingsSecrets == nil {
+	name := voiceName(id)
+	if name == "" || api.settingsSecrets == nil {
 		return nil, errVoice
 	}
-	st, e := os.Lstat(path)
-	if e != nil || !st.Mode().IsRegular() || st.Size() > 15<<20 {
+	root, err := api.mailboxRoot(false)
+	if err != nil {
 		return nil, errVoice
 	}
-	data, e := os.ReadFile(path)
+	defer root.Close()
+	const maxClip = 15 << 20
+	st, err := root.Lstat(name)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxClip {
+		return nil, errVoice
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, errVoice
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(st, actual) || !actual.Mode().IsRegular() {
+		return nil, errVoice
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxClip+1))
 	var enc hubEnvelope
-	if e != nil || json.Unmarshal(data, &enc) != nil {
+	if err != nil || len(data) > maxClip || json.Unmarshal(data, &enc) != nil {
 		return nil, errVoice
 	}
 	return api.settingsSecrets.Open(enc.Nonce, enc.Payload, []byte("voice/v1/"+id))
 }
 
 func (api *API) removeVoice(id string) error {
-	path := api.voicePath(id)
-	if path == "" || id == greetingID {
+	name := voiceName(id)
+	if name == "" || id == greetingID {
 		return errVoice
 	}
-	e := os.Remove(path)
-	if os.IsNotExist(e) {
+	root, err := api.mailboxRoot(false)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	return e
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	st, err := root.Lstat(name)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return errVoice
+	}
+	err = root.Remove(name)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
+
 func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
@@ -185,11 +287,13 @@ func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 		h.customGreeting = pcm
 		h.mu.Unlock()
 	case "listen":
+		clip := greetingID
 		if req.ID != greetingID {
 			found := false
 			for _, n := range api.hubInbox() {
 				if n.VoiceID == req.ID && req.ID != "" {
 					found = true
+					clip = n.VoiceID
 					break
 				}
 			}
@@ -198,7 +302,7 @@ func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		audio, e := api.readVoice(req.ID)
+		audio, e := api.readVoice(clip)
 		if e != nil {
 			writeError(w, 404, "not_found", "音频不存在或无法解密", "")
 			return
@@ -228,10 +332,13 @@ func (api *API) deleteVoiceNote(id string) error {
 	}
 	for i, n := range notes {
 		if n.VoiceID == id {
+			if voiceName(n.VoiceID) == "" || n.VoiceID == greetingID {
+				return errVoice
+			}
 			if err := api.writeNotesLocked(append(notes[:i], notes[i+1:]...)); err != nil {
 				return err
 			}
-			return api.removeVoice(id)
+			return api.removeVoice(n.VoiceID)
 		}
 	}
 	return errVoice
