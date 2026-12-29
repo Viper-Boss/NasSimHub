@@ -32,6 +32,7 @@ import { formatPhoneNumber } from '../utils/format'
 import { lineDisplayLabel } from '../utils/lineIdentity'
 import { playOutgoingMessageSound } from './browserSounds'
 import { normalizedPhoneIdentity } from '../utils/lineIdentity'
+import { clearMessageRouteReferences } from '../router/messageRoute'
 import {
   acceptFirstPage,
   acceptNextPage,
@@ -558,14 +559,15 @@ export function loadMoreThreads(): Promise<MessageThread[] | null> {
 
 export function refreshThreads(): Promise<MessageThread[] | null> {
   if (threadsRefresh) return threadsRefresh
-  threadsRefresh = refreshFirstPage(
+  const operation = refreshFirstPage(
     threadsResource,
     threadsPagination,
     () => gateway.listThreads()
   ).finally(() => {
-    threadsRefresh = undefined
+    if (threadsRefresh === operation) threadsRefresh = undefined
   })
-  return threadsRefresh
+  threadsRefresh = operation
+  return operation
 }
 
 export function loadCalls(force = false, filter: CallFilter = 'all'): Promise<CallRecord[] | null> {
@@ -941,6 +943,7 @@ async function refreshResource<T>(
 
 export function resetWorkspaceState(): void {
   workspaceGeneration += 1
+  resetOutgoingMessageScope()
   bootstrapResource.status = 'idle'
   bootstrapResource.data = null
   bootstrapResource.error = ''
@@ -1173,12 +1176,32 @@ function findThreadForSentMessage(
   )
 }
 
+let outgoingMessageScope = 0
+
+export function resetOutgoingMessageScope(): void {
+  outgoingMessageScope++
+  if (threadsRefresh) {
+    resetPagination(threadsPagination)
+    threadsRefresh = undefined
+  }
+  clearMessageRouteReferences()
+}
+
 export async function sendMessage(
   input: SendMessageInput
 ): Promise<{ message: Message; thread?: MessageThread }> {
+  const scope = outgoingMessageScope
   const sent = await gateway.sendMessage(input)
+  if (scope !== outgoingMessageScope) return { message: sent }
+  if (sent.direction !== 'outgoing' || sent.line_id !== input.line_id.trim() ||
+    (input.request_id && sent.request_id && sent.request_id !== input.request_id)) {
+    throw new ApiError(translate('messages.sendFailed'), 0, 'invalid_response')
+  }
   playOutgoingMessageSound()
   const threads = await refreshThreads()
+  // The old refresh can return null on logout. Never fall back to the new
+  // account's thread cache in that case, even for the same line and peer.
+  if (scope !== outgoingMessageScope) return { message: sent }
   const thread = findThreadForSentMessage(threads || threadsResource.data, input, sent)
   if (thread) {
     const target = messagesFor(thread.key)

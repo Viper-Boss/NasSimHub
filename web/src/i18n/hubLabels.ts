@@ -1,6 +1,7 @@
 export {centerLabel,privateText} from './hubEntry'
 export const hubTabs = {
   operations: ['运维与通知','Operations'],
+  followups: ['通信待办','Follow-ups'],
   health: ['系统自检','Health'],
   fleet: ['多网关','Gateways'],
   quality: ['通话质量','Call quality'],

@@ -138,7 +138,7 @@ test('call rows and call detail identify the original line', async () => {
   assert.match(source, /function actionLineKey\(call: CallRecord\)/)
   assert.match(
     source,
-    /lines\.value\.find\(candidate => lineKey\(candidate\) === call\.line_id\)/
+    /function actionLineKey\(call: CallRecord\): string \{[^}]*return call\.line_id\.trim\(\)/
   )
   assert.match(source, /openDialerAndCall\(call\.remote_number, displayName\(call\), actionLineKey\(call\)\)/)
   assert.match(source, /const selectedLineKey = actionLineKey\(call\)/)
@@ -151,6 +151,7 @@ test('recording rows and recording detail identify the call line', async () => {
   assert.match(source, /import LineTag from '\.\.\/components\/LineTag\.vue'/)
   assert.match(source, /function lineForRecording\(recording: RecordingEntry\)/)
   assert.match(source, /function recordingLineFallback\(recording: RecordingEntry\)/)
+  assert.match(source, /openDialerAndCall\(call\.remote_number, displayName\(recording\), call\.line_id\.trim\(\)\)/)
   assert.match(
     source,
     /<LineTag[\s\S]*?:line="lineTagLine\(lineForRecording\(recording\), recording\.call\.line_id\)"[\s\S]*?:fallback="recordingLineFallback\(recording\)"/

@@ -29,6 +29,30 @@ func ensureCommunications(ctx context.Context, db *sql.DB) error {
    nonce BLOB NOT NULL, payload BLOB NOT NULL, UNIQUE(owner,line_id,digest)
  );
  CREATE INDEX IF NOT EXISTS sms_library_archive_by_line ON sms_library_archive(owner,line_id,id);
+ CREATE TABLE IF NOT EXISTS communication_followups(
+   owner TEXT NOT NULL REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+   kind TEXT NOT NULL CHECK(kind IN ('message','missed','failed','call')),
+   sms_id INTEGER REFERENCES sms(id) ON DELETE CASCADE,
+   call_id TEXT REFERENCES call_history(id) ON DELETE CASCADE,
+   done INTEGER NOT NULL CHECK(done IN (0,1)),
+   due_ms INTEGER NOT NULL CHECK(due_ms >= 0),
+   changed_ms INTEGER NOT NULL,
+   revision INTEGER NOT NULL CHECK(revision > 0),
+   CHECK((kind IN ('missed','call') AND call_id IS NOT NULL AND sms_id IS NULL)
+      OR (kind IN ('message','failed') AND call_id IS NULL AND sms_id IS NOT NULL)),
+   UNIQUE(owner,sms_id), UNIQUE(owner,call_id)
+ );
+ CREATE INDEX IF NOT EXISTS followup_sms ON communication_followups(sms_id) WHERE sms_id IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS followup_calls ON communication_followups(call_id) WHERE call_id IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS followup_clock ON communication_followups(owner,due_ms) WHERE done=0 AND due_ms>0;
+ CREATE INDEX IF NOT EXISTS followup_failed_sms ON sms(line_id,id)
+   WHERE type=2 AND delivery_status='failed' AND deleted_at IS NULL;
+ CREATE INDEX IF NOT EXISTS followup_incoming_calls ON call_history(line_id,id)
+   WHERE direction='incoming' AND active_at IS NULL;
+ CREATE TRIGGER IF NOT EXISTS followup_sms_deleted AFTER UPDATE OF deleted_at ON sms
+   WHEN NEW.deleted_at IS NOT NULL BEGIN
+     DELETE FROM communication_followups WHERE sms_id=NEW.id;
+   END;
  CREATE TABLE IF NOT EXISTS recording_protection(
   segment TEXT PRIMARY KEY REFERENCES modemdeck_call_recordings(id) ON DELETE RESTRICT,
   protected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

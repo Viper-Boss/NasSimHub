@@ -719,6 +719,7 @@ export type MessageDeliveryStatus = '' | 'submitted' | 'delivered' | 'failed'
 
 export type Message = {
   id: string
+  request_id?: string
   line_id: string
   peer: string
   direction: CallDirection

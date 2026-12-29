@@ -54,6 +54,19 @@ function browserStorage(): Storage | undefined {
   }
 }
 
+// Opaque URLs still resolve to phone numbers, contact names and SIM IDs.
+// Discard both indexes as well as the tab cache when authorization changes.
+export function clearMessageRouteReferences(): void {
+  referenceRecords.clear()
+  identityReferences.clear()
+  storageLoaded = true
+  try {
+    browserStorage()?.removeItem(storageKey)
+  } catch {
+    // Even if storage is unavailable, never reload old references in this tab.
+  }
+}
+
 function identity(record: NewMessageReference): string {
   return record.kind === 'thread'
     ? `thread:${record.threadKey}`

@@ -41,6 +41,11 @@ func (s *Store) CallLineID(ctx context.Context, callID string) (string, error) {
 	return lineID, nil
 }
 
+const missedCallFilter = `ch.direction = 'incoming' AND ch.active_at IS NULL
+	AND COALESCE(ch.end_reason, '') <> 'rejected'
+	AND COALESCE(ch.failure_code, '') <> 'rejected'
+	AND (ch.phase IN ('ended', 'failed') OR COALESCE(ch.ended_at, '') <> '')`
+
 func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 	kind, err := ParseCallKind(string(query.Kind))
 	if err != nil {
@@ -99,13 +104,7 @@ func (s *Store) Calls(ctx context.Context, query CallQuery) ([]Call, error) {
 		conditions = append(conditions, "ch.direction = ?")
 		arguments = append(arguments, string(CallKindOutgoing))
 	case CallKindMissed:
-		conditions = append(conditions, `ch.direction = 'incoming' AND ch.active_at IS NULL
-			AND COALESCE(ch.end_reason, '') <> 'rejected'
-			AND COALESCE(ch.failure_code, '') <> 'rejected'
-			AND (
-				ch.phase IN ('ended', 'failed') OR
-				COALESCE(ch.ended_at, '') <> ''
-			)`)
+		conditions = append(conditions, missedCallFilter)
 	}
 	if strings.TrimSpace(query.Search) != "" {
 		pattern := searchPattern(query.Search)

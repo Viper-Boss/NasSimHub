@@ -280,6 +280,7 @@ export function parseMessage(value: unknown): Message {
   }
   return {
     id: requiredString(source, 'message', 'id'),
+    ...(typeof source.request_id === 'string' && source.request_id.trim() ? { request_id: source.request_id.trim() } : {}),
     line_id: requiredString(source, 'message', 'line_id'),
     peer: requiredString(source, 'message', 'peer'),
     direction: type === 1 ? 'incoming' : 'outgoing',

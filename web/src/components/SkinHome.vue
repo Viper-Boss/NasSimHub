@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import FollowupEntry from './followups/FollowupEntry.vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowUpRight, CardSim, ChevronRight, MessageSquareText, PhoneCall, PhoneMissed, Phone, Send
@@ -174,6 +175,7 @@ const count = (value: number | null) => value ?? '—'
       </template>
       <h1 v-else>{{ t('dashboard.overview') }}</h1>
       <div class="skin-hero__actions">
+        <FollowupEntry />
         <SmsCodeButton v-if="skin === 'signal' && communication && shown" :key="shown.key" :code="shown.code" />
         <RouterLink class="secondary-button" :to="{ name: 'dashboard', query: { item: 'activity' } }">{{ t('dashboard.activity') }}</RouterLink>
         <button type="button" class="primary-button" :disabled="Boolean(messageUnavailable)"
