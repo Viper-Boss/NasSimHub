@@ -83,7 +83,7 @@ test('hidden content says only what happened, in the account language', async ()
   const sw = worker([], 'zh-CN')
   await sw.push({ kind: 'missed', tag: 'modemdeck-missed-1', language: 'en' })
   assert.equal(sw.shown[0].title, 'Missed call')
-  assert.equal(sw.shown[0].data.path, '/calls')
+  assert.equal(sw.shown[0].data.path, '/calls?filter=missed')
   await sw.push({ kind: 'sms', language: 'zh' })
   assert.equal(sw.shown[1].title, '新短信')
 })
@@ -131,4 +131,13 @@ test('an updated worker takes over at once, or old browsers would swallow pushes
   const sw = worker()
   sw.handlers.install()
   assert.equal(sw.skipped(), true)
+})
+
+test('clicks reject unexpected paths and recover if the last tab disappeared', async () => {
+  const sw = worker([{visibilityState:'visible',focus:async()=>{throw new Error('closed')}}])
+  for (const path of ['https://other.example/messages','//other.example','/settings/users','/messages?push=private']) {
+    await sw.click({data:{path}})
+  }
+  await sw.click({data:{path:'/calls?filter=missed'}})
+  assert.deepEqual(sw.opened,['/','/','/','/','/calls?filter=missed'])
 })

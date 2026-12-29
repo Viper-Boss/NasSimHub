@@ -31,6 +31,7 @@ test('launcher opens the home screen with no query string and correctly sized lo
   const manifest = JSON.parse((await read('manifest.json')).toString())
   assert.equal(manifest.start_url, '/')
   assert.equal(manifest.display, 'standalone')
+  assert.deepEqual(manifest.shortcuts.map(item=>item.url),['/messages','/calls?filter=missed','/center/followups'])
   assert.ok(manifest.icons.some(icon => icon.purpose === 'maskable'))
   assert.ok(manifest.icons.some(icon => icon.sizes === '192x192'))
   assert.ok(manifest.icons.some(icon => icon.sizes === '512x512'))

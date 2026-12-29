@@ -1,6 +1,7 @@
 // Background notifications, plus a network-only fallback page.
 // The gateway encrypts every notification for this browser. Nothing is stored.
 self.addEventListener('install', () => self.skipWaiting())
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
 
 self.addEventListener('push', event => event.waitUntil(showPush(event.data)))
 async function showPush(data) {
@@ -33,7 +34,7 @@ async function showPush(data) {
     timestamp: message.at || Date.now(),
     data: {
       path: message.kind === 'voicemail' ? '/calls?voicemail=1' : message.kind === 'reminder' ? '/center/followups' : message.remote ? '/network/direct' : message.kind === 'missed'
-        ? '/calls'
+        ? '/calls?filter=missed'
         : /^[a-f0-9]{16}$/.test(message.thread) ? '/messages?push=' + message.thread
           : message.kind === 'test' ? '/center/companion' : '/messages'
     }
@@ -45,18 +46,29 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil(openPage(event.notification))
 })
 async function openPage({ tag, data }) {
-  const path = data?.path || '/'
+  // Notification data can come from an older worker. Accept only routes
+  // with no private identifiers beyond the gateway's opaque thread reference.
+  const path = typeof data?.path === 'string' && /^\/(?:calls(?:\?(?:voicemail=1|filter=missed))?|messages(?:\?push=[a-f0-9]{16})?|center\/(?:followups|companion|fleet)|network\/direct)$/.test(data.path)
+    ? data.path : '/'
   const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-  const page = pages.find(item => item.visibilityState === 'visible') || pages[0]
-  if (!page) return self.clients.openWindow(path)
   // Never reload an open page: it may be carrying a call.
-  page.postMessage({ type: 'nassimhub-open', path, tag })
-  await page.focus()
+  for (const page of [...pages].sort((a,b) => Number(b.visibilityState === 'visible') - Number(a.visibilityState === 'visible'))) {
+    try {
+      if (page.url) {
+        const url = new URL(page.url)
+        if (url.origin !== self.location.origin || !appPath.test(url.pathname)) continue
+      }
+      await page.focus()
+      page.postMessage({ type: 'nassimhub-open', path, tag })
+      return
+    } catch { /* The tab may have closed while the user tapped. */ }
+  }
+  return self.clients.openWindow(path)
 }
 
 // Only foreground application navigations use the network-only fallback.
 // Never touch API requests, media, assets, external origins or background sync.
-const appPath = /^\/(?:$|(?:login|contacts|messages|calls|recordings|traffic|sim-nodes|nmobile|links|center|devices|network|communication|settings)(?:\/|$))/
+const appPath = /^\/(?:$|(?:login|contacts|messages|calls|recordings|assistant|traffic|sim-nodes|nmobile|links|center|devices|network|communication|settings)(?:\/|$))/
 self.addEventListener('fetch', event => {
   const request = event.request
   if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document') return
