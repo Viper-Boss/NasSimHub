@@ -1,7 +1,13 @@
 import { fixtureMode, get, writeJSON } from './client'
 import { hubBase } from './hubExtras'
 
+export type CallerKind = 'spam' | 'fraud' | 'marketing'
+export type ScreeningRules = {
+  directory:string[]; marks:{number:string;kind:CallerKind}[]
+  lookup:boolean; rejectLocal:boolean; rejectRemote:boolean
+}
 export type HubOptions = {
+  screening:ScreeningRules
   mailbox:boolean; localVoiceASR:boolean; voiceNotify:boolean
   maintenance:boolean; maintenanceFrom:string; maintenanceTo:string
   enabled:boolean; temp:number; ram:number; disk:number; channel:string; fallback?:string; daily:boolean; heartbeat:boolean; repair:number
@@ -9,6 +15,7 @@ export type HubOptions = {
   vip:string[]; filter:boolean; deny:string[]; assistant:boolean; unknownOnly:boolean; delay:number; duration:number; greeting:string; pushSummary:boolean
 }
 export const defaults = ():HubOptions => ({
+  screening:{directory:[],marks:[],lookup:false,rejectLocal:false,rejectRemote:false},
   mailbox:false,localVoiceASR:false,voiceNotify:false,
   maintenance:false,maintenanceFrom:'03:00',maintenanceTo:'05:00',
   enabled:true,temp:80,ram:90,disk:90,channel:'',daily:false,heartbeat:false,repair:0,
@@ -37,6 +44,7 @@ export type HubBackupDrillReport={
   reauthorization_required:string[];warnings?:string[]
 }
 export type HubStatus={
+  localAssistantReady?:boolean;spamLookupReady?:boolean;callConsent?:boolean
   greetingReady?:boolean;localVoiceReady?:boolean
   localRecordingReady?: boolean
   ready:boolean; busy:boolean; assistantReady:boolean; voiceReady:boolean; heartbeatReady:boolean
@@ -61,10 +69,6 @@ export async function voicemail(payload:{action:'delete';id:string}|{action:'gre
 export async function runHubAction(action:'read'|'backup'|'clear-inbox'){
   if(fixtureMode)throw new Error('fixture')
   return writeJSON(hubBase+'/action','POST',{action},200,undefined,180000)
-}
-export async function requestTranscript(call:string,segment:string,localOnly=false){
-  if(fixtureMode)throw new Error('fixture')
-  return writeJSON(hubBase+'/assistant','POST',{call,segment,...(localOnly?{local_only:true}:{})},200,undefined,135000)
 }
 export function phoneList(value:string){return value.split(/[\s,，;；]+/).map(p=>p.trim()).filter(Boolean)}
 export function safeReport(s:HubStatus){

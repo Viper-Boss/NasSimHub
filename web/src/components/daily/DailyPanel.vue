@@ -25,10 +25,10 @@ const history = ref<DailyRow[]>([])
 const failed = ref(false)
 const pending = ref(false)
 const search = computed(() => panel.value === 'search')
-const icons = { contact:UsersRound, sms:Mail, call:Phone, recording:AudioLines, chat:MessageCircle, device:Cpu, offline:WifiOff, system:Bell, upgrade:History, missed:PhoneMissed, voicemail:AudioLines }
+const icons = { contact:UsersRound, sms:Mail, call:Phone, recording:AudioLines, chat:MessageCircle, device:Cpu, offline:WifiOff, system:Bell, upgrade:History, missed:PhoneMissed, voicemail:AudioLines, report:History }
 const copy = computed(() => dailyCopy(zh.value))
 const labels = computed(() => copy.value.labels)
-const noticeKinds: Kind[] = ['sms','missed','voicemail','offline','upgrade','system']
+const noticeKinds: Kind[] = ['sms','missed','voicemail','report','offline','upgrade','system']
 const term = computed(() => query.value.trim().toLocaleLowerCase())
 const admin = computed(() => sessionState.role === 'admin')
 function hits(...values: (string|undefined)[]) {
@@ -109,6 +109,7 @@ async function visit(row:DailyRow) {
   if(row.kind==='contact')return router.push({name:'contacts',params:{contactId:row.id}})
   if(row.kind==='call'||row.kind==='missed')return router.push({name:'calls',query:{selected:row.id}})
   if(row.kind==='voicemail')return router.push({name:'calls',query:{voicemail:'1',note:row.id}})
+  if(row.kind==='report')return router.push('/assistant')
   if(row.kind==='device')return router.push({path:'/devices',query:{device:row.id}})
   if(row.kind==='recording')return router.push({name:'recordings',query:{selected:row.id,call:row.title}})
   if(row.kind==='chat' && row.title){
@@ -131,9 +132,10 @@ async function visit(row:DailyRow) {
       </header>
       <input v-if="search" id="daily-term" ref="input" v-model="query" type="search" maxlength="100" autocomplete="off" :aria-label="t('shell.globalSearch')" :placeholder="copy.placeholder">
       <div v-else class="tools">
+        <button type="button" @click="close();router.push('/assistant')">{{copy.assistant}}</button>
         <div class="categories" role="group" :aria-label="copy.type">
           <button type="button" :aria-pressed="kind===''" @click="kind=''">{{ copy.all }}</button>
-          <button v-for="k in noticeKinds.filter(k=>admin||k==='missed'||k==='sms'||k==='voicemail')" :key="k" type="button" :aria-pressed="kind===k" @click="kind=k">{{ labels[k] }}</button>
+          <button v-for="k in noticeKinds.filter(k=>admin||k==='missed'||k==='sms'||k==='voicemail'||k==='report')" :key="k" type="button" :aria-pressed="kind===k" @click="kind=k">{{ labels[k] }}</button>
         </div>
         <button type="button" :aria-pressed="unread" @click="unread=!unread">{{ copy.unread }}</button>
         <button type="button" :disabled="!markable.length||pending" @click="refresh(markable)"><CheckCheck :size="15"/>{{ copy.mark }}</button>

@@ -34,6 +34,7 @@ import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import SmsEvidence from './messages/SmsEvidence.vue'
+import { anySmsAssistant, canTranslateSms, smsOverride, smsTopicLabel, smsTopics } from './messages/smsAssistant'
 import FollowupShortcut from '../components/followups/FollowupShortcut.vue'
 import SmsCodeShelf from '../components/SmsCodeShelf.vue'
 import SelectControl from '../components/SelectControl.vue'
@@ -166,6 +167,8 @@ const i18n = useI18n()
 const { t } = i18n
 const sendCopy = computed(() => smsDispatchLabels(i18n.locale.value))
 const SmsSendReview = defineAsyncComponent(() => import('./messages/SmsSendReview.vue'))
+const SmsAssistant = defineAsyncComponent(() => import('./messages/SmsAssistant.vue'))
+const AiTranslation = defineAsyncComponent(() => import('../components/AiTranslation.vue'))
 const SmsLibrary=defineAsyncComponent(()=>import('../components/SmsLibrary.vue'))
 const library=ref<LibraryView>()
 const returningToLibrary = ref('')
@@ -211,12 +214,15 @@ const search = ref('')
 const lineFilterKey = ref('all')
 const signatureFilter = ref('')
 const topicFilter = ref('')
-const topics: SmsCategory[] = ['code','bank','bill','courier','purchase','travel','security','carrier','promo']
+const topics = computed<SmsCategory[]>(() => anySmsAssistant.value ? [...smsTopics, 'scam', 'normal'] : smsTopics)
+watch(anySmsAssistant, enabled => {
+  if (!enabled && ['scam', 'normal'].includes(topicFilter.value)) topicFilter.value = ''
+})
 const facetIndex = computed(() => {
   const results = new Map<string, ReturnType<typeof threadFacets>>()
   for (const thread of threadsResource.data) {
     if (lineFilterKey.value !== 'all' && thread.line_id !== lineFilterKey.value) continue
-    results.set(thread.key, threadFacets(thread, messageResources[thread.key]?.data, brandLookup.value))
+    results.set(thread.key, threadFacets(thread, messageResources[thread.key]?.data, brandLookup.value, smsOverride(thread.line_id)))
   }
   return results
 })
@@ -230,9 +236,9 @@ const topicMap = computed(() => {
 })
 const topicOptions = computed(() => [
   { value: '', label: t('homesim.allTopics') },
-  ...topics.map(key => ({
+  ...topics.value.map(key => ({
     value: key,
-    label: t('homesim.category.' + key) + ' · ' + [...topicMap.value.values()].filter(group => group.has(key)).length
+    label: smsTopicLabel(key, i18n.locale.value, t) + ' · ' + [...topicMap.value.values()].filter(group => group.has(key)).length
   }))
 ])
 const senderGroups = computed(() => signatureGroups(threadsResource.data, facetIndex.value))
@@ -1771,7 +1777,7 @@ onBeforeUnmount(() => {
               ]"
             >
               <div class="message-bubble">
-                <p>{{ message.content }}</p>
+                <p data-sms-original tabindex="-1">{{ message.content }}</p>
                 <div v-if="message.direction === 'incoming' && analyzeSms(message.content).code" class="homesim-bubble-code">
                   <SmsCodeButton :code="analyzeSms(message.content).code" :content="message.content" :timestamp="message.timestamp" show-code />
                 </div>
@@ -1789,6 +1795,11 @@ onBeforeUnmount(() => {
                   <FollowupShortcut v-if="/^[1-9][0-9]*$/.test(message.id)" kind="message" :source-id="message.id" />
                 </span>
                 <SmsEvidence v-if="/^[1-9][0-9]*$/.test(message.id)" :message="message" />
+                <template v-if="message.line_id === selectedThread?.line_id && message.peer === selectedThread.peer">
+                  <SmsAssistant v-if="message.direction === 'incoming'" :message="message" />
+                  <AiTranslation v-if="canTranslateSms(message.line_id, message.content)"
+                    :line-id="message.line_id" :text="message.content" kind="sms" />
+                </template>
               </div>
             </div>
             </div>

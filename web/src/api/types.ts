@@ -127,6 +127,7 @@ export type CallSession = {
   phase: CallPhase
   control_state: CallControlState
   handoff_available?: boolean
+  assistant_takeover?: boolean
   held_by_me?: boolean
   waiting_for_me?: boolean
   local_hold?: boolean

@@ -50,6 +50,12 @@ const router = createRouter({
           meta: { communication: true }
         },
         {
+          path: 'assistant',
+          name: 'assistant',
+          component: () => import('../views/AssistantView.vue'),
+          meta: { communication: true }
+        },
+        {
           path: 'center/:tab?',
           name: 'center',
           component: () => import('../views/HubCenter.vue')

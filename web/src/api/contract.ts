@@ -2111,6 +2111,7 @@ export function parseCallSession(value: unknown): CallSession {
     phase,
     control_state: controlState,
     ...(source.handoff_available === true ? { handoff_available: true } : {}),
+    ...(source.assistant_takeover === true ? { assistant_takeover: true } : {}),
     ...(source.held_by_me === true ? { held_by_me: true } : {}),
     ...(source.waiting_for_me === true ? { waiting_for_me: true } : {}),
     ...(source.local_hold === true ? { local_hold: true } : {}),

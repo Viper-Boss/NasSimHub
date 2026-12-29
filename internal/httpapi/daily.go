@@ -51,6 +51,20 @@ func (api *API) daily(w http.ResponseWriter, r *http.Request) {
 		api.writeInternalError(w, r, "daily data", err)
 		return
 	}
+	if in.Action == "search" && secureManagementRequest(r) {
+		if board, boardErr := api.recordingBoardFor(r.Context(), p); boardErr == nil {
+			count := 0
+			for _, n := range board.Notes {
+				if excerpt, matched := matchSnippet(n.Transcript, strings.ToLower(in.Query)); matched {
+					rows = append(rows, store.DailyItem{Kind: "recording", ID: n.Segment, Line: n.Line, Title: n.Call, Detail: excerpt, At: n.At})
+					count++
+					if count == 5 {
+						break
+					}
+				}
+			}
+		}
+	}
 	if in.Action == "search" && p.IsAdmin() {
 		more, err := api.searchExtras(r.Context(), repo, in.Query)
 		if err != nil {
@@ -60,6 +74,7 @@ func (api *API) daily(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, more...)
 	}
 	if in.Action == "notices" {
+		if report:=api.reportNotice(r.Context(),p);report!=nil{rows=append(rows,*report)}
 		if p.IsAdmin() {
 			rows = append(rows, api.operationNotices()...)
 		}

@@ -10,6 +10,14 @@ func ensureCommunications(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	_, err := db.ExecContext(ctx, `
+ CREATE TABLE IF NOT EXISTS ai_preferences(
+   owner TEXT PRIMARY KEY REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+   revision TEXT NOT NULL, sealed BLOB NOT NULL, quota_day TEXT NOT NULL DEFAULT '', used INTEGER NOT NULL DEFAULT 0,
+   scheduled TEXT NOT NULL DEFAULT '', report BLOB
+ );
+ CREATE TABLE IF NOT EXISTS ai_provider(
+   id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL, sealed BLOB NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS contact_dial_rules(
    owner TEXT PRIMARY KEY REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
    revision INTEGER NOT NULL CHECK(revision>0), prefixes TEXT NOT NULL

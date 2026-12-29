@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import { screeningWord } from '../i18n/callScreening'
 import { migrationWords } from '../i18n/migrationWords'
 import { hubWord } from '../i18n/hubTools'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,AudioLines,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
-import { fixtureMode, gateway, getForwarderSettings } from '../api/client'
+import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
+import { fixtureMode, getForwarderSettings } from '../api/client'
 import { getHubData, putHubData } from '../api/hubExtras'
-import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
+import { defaults, hubStatus, runHubAction, safeReport, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
 import { requestConfirmation } from '../state/confirmation'
 import MailboxClip from './MailboxClip.vue'
+import CallScreening from './CallScreening.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
 const props = defineProps<{tab:string}>()
@@ -38,7 +40,9 @@ const missingVoice = computed(() => {
   const v = form.value
   if (v.mailbox && !status.value?.greetingReady) return t.value.needClip
   if (v.mailbox && v.localVoiceASR && !status.value?.localVoiceReady) return t.value.asrHint
-  if (v.assistant && !status.value?.assistantReady) return t.value.config
+  if ((v.assistant || v.screening.lookup) && !status.value?.callConsent) return screeningWord(locale.value, 'consent')
+  if (v.assistant && !status.value?.localAssistantReady) return screeningWord(locale.value, 'configure')
+  if (v.screening.lookup && !status.value?.spamLookupReady) return t.value.invalid
   return ''
 })
 function selectAnswerMode(mode: AnswerMode) {
@@ -82,8 +86,6 @@ const latest=computed(()=>samples.value.at(-1))
 const alerts=computed(()=>Object.values(status.value?.journal.warnings??{}).filter(Boolean).length)
 const signals=computed(()=>Array.from(new Set(samples.value.flatMap(s=>Object.keys(s.signals??{})))))
 const events=computed(()=>status.value?.journal.events??[])
-const records=ref<{value:string;label:string}[]>([])
-const selected=ref(''),cursor=ref(''),listed=ref(false)
 const date=(value:number)=>value?new Date(value).toLocaleString(locale.value,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
 const network=(v?:string)=>!v?'—':({disabled:t.value.stateOff,unavailable:t.value.unavailable,error:t.value.fault,active:t.value.on,joining:t.value.joining,online:t.value.on,connected:t.value.on} as Record<string,string>)[v]??v
 const repairOptions=computed(()=>[0,1,2,3].map(n=>({value:String(n),label:n?n+' '+t.value.times:t.value.disableRepair})))
@@ -91,6 +93,8 @@ function currentZone(){form.value.zone=Intl.DateTimeFormat().resolvedOptions().t
 let seq=0
 function unpack(doc:{value:HubOptions;revision:number}){
   form.value={...defaults(),...doc.value,fallback:doc.value.fallback??''}
+  const rules=doc.value.screening
+  form.value.screening={...defaults().screening,...rules,directory:rules?.directory??[],marks:rules?.marks??[]}
   vip.value=(doc.value.vip??[]).join('\n')
   deny.value=(doc.value.deny??[]).join('\n')
   saved.value=JSON.stringify(payload.value)
@@ -125,33 +129,21 @@ async function save(){
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
   if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary||p.voiceNotify)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
-  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.screening.lookup||p.screening.rejectLocal||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
   finally{working.value=false}
 }
-async function action(cmd:'read'|'backup'|'clear-inbox'|'convert'){
+async function action(cmd:'read'|'backup'|'clear-inbox'){
   if(working.value||fixtureMode)return
-  const prompt=cmd==='backup'?t.value.askBackup:cmd==='clear-inbox'?t.value.askClear:cmd==='convert'?t.value.askAI:''
+  const prompt=cmd==='backup'?t.value.askBackup:cmd==='clear-inbox'?t.value.askClear:''
   if(prompt&&!await confirmStep(prompt))return
   note.value='';error.value='';working.value=true
   try{
-    if(cmd==='convert'){const [call,segment]=JSON.parse(selected.value) as [string,string];await requestTranscript(call,segment)}
-    else await runHubAction(cmd)
+    await runHubAction(cmd)
     note.value=t.value.done
   }catch{error.value=t.value.failed}
   finally{working.value=false;await refresh().catch(()=>{error.value=t.value.error})}
-}
-async function getRecords(){
-  if(working.value)return
-  working.value=true;error.value=''
-  try{
-    const page=await gateway.listRecordings({limit:50,cursor:cursor.value||undefined})
-    if(!cursor.value)records.value=[]
-    records.value.push(...page.items.filter(x=>x.playable&&x.size_bytes<=24*1024*1024).map(x=>({value:JSON.stringify([x.call_id,x.id]),label:date(Date.parse(x.recorded_at))+' · '+(x.call.display_name||x.call.remote_number)+' · '+x.duration_seconds+'s'})))
-    cursor.value=page.meta.has_more?page.meta.next_cursor:''
-    listed.value=true
-  }catch{error.value=t.value.error}finally{working.value=false}
 }
 function download(){
   if(!status.value)return
@@ -284,7 +276,8 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           </template>
           <template v-if="form.assistant">
             <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
-            <b v-if="status?.assistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
+            <p>{{screeningWord(locale, 'disclosure')}}</p>
+            <b v-if="status?.localAssistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
           </template>
           <p v-if="missingVoice" class="warn" role="status">{{missingVoice}}</p>
           <template v-if="answerMode!=='manual'">
@@ -305,13 +298,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <label>{{ t.vip }}<textarea v-model="vip" rows="3" placeholder="+86…" /></label>
           <label class="check"><input v-model="form.filter" class="ui-check" type="checkbox">{{t.block}}</label>
           <label>{{t.deny}}<textarea v-model="deny" rows="3" :required="form.filter" /></label>
+          <CallScreening v-model="form.screening" :ready="!!status?.spamLookupReady" />
+          <p>{{screeningWord(locale, 'scope')}}</p>
           <p class="warn">{{t.consent}}</p>
           <section class="record-tools">
             <h3><FileText :size="18"/>{{t.asr}}</h3>
-            <button type="button" class="secondary-button" @click="getRecords">{{cursor?t.next:t.load}}</button>
-            <SelectControl v-if="records.length" v-model="selected" :label="t.choose" :placeholder="t.choose" :options="records"/>
-            <p v-else-if="listed">{{t.empty}}</p>
-            <button v-if="selected" type="button" class="secondary-button" :disabled="!status?.assistantReady||fixtureMode" @click="action('convert')"><AudioLines :size="16"/>{{t.convert}}</button>
+            <RouterLink to="/recordings"><ChevronRight :size="15"/>{{t.choose}}</RouterLink>
           </section>
         </section>
       </div>

@@ -10,6 +10,7 @@ import { lineDisplayLabel } from '../utils/lineIdentity'
 import { requestConfirmation } from '../state/confirmation'
 import { familyVoicemail } from '../i18n/familyVoicemail'
 import SelectControl from './SelectControl.vue'
+import AiTranslation from './AiTranslation.vue'
 
 type Note = { id:string; line:string; created:number; expires:number }
 type Box = { line:string; owner:string; enabled:boolean; days:number; revision:string }
@@ -104,6 +105,7 @@ onMounted(()=>run(refresh))
     <button class="icon-button" :disabled="busy" :aria-label="copy.remove" @click="remove(n.id)"><Trash2 :size="16"/></button>
    </div>
    <audio v-if="current===n.id" controls autoplay :src="source"></audio>
+   <AiTranslation :line-id="n.line" :note="n.id" text="" kind="voicemail" />
    <small>{{copy.expires}} · {{date(n.expires)}}</small>
   </article>
   <p>{{copy.privacy}}</p>

@@ -836,7 +836,8 @@ func (api *API) projectActiveCallSnapshot(
 		}
 		if projected.ControlState == calllease.ControlOccupied && session.Phase == "active" && session.MediaAvailable {
 			source := api.deskFor(session.ID)
-			session.HandoffAvailable = source != nil && source.source.LineID == session.LineID
+			session.HandoffAvailable = source.allowsTakeover(request.Context()) && source.source.LineID == session.LineID
+			session.AssistantTakeover = session.HandoffAvailable && source.assistant != nil
 		}
 		sessions = append(sessions, session)
 	}

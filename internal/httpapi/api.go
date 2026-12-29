@@ -406,6 +406,8 @@ type API struct {
 	simAutoUnlockMu            sync.Mutex
 	contactBackupDirectory     string
 	settingsSecrets            SecretBox
+	voiceQueue                 recordingQueue
+	assistant                  assistantRuntime
 	airsim                     *airsimgw.Gateway
 	sipManager                 *siphub.Manager
 	desks                      deskBook
@@ -752,6 +754,10 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.followups)
 	case "/api/v1/voicemail":
 		api.postOnly(response, request, api.voicemail)
+	case "/api/v1/assistant":
+		api.postOnly(response, request, api.assistantRequest)
+	case "/api/v1/recordings/transcripts":
+		api.postOnly(response, request, api.recordingTranscripts)
 	case "/api/v1/daily":
 		api.postOnly(response, request, api.daily)
 	case "/api/v1/messages/library":

@@ -1,6 +1,6 @@
 # NasSimHub 本机中文转写
 
-适用于原生 systemd 部署、同一网络命名空间的 ARM64 飞牛。需要 Python 3.11、glibc、libopus.so.0、libatomic.so.1、libstdc++.so.6 和 libgcc_s.so.1。API 须启用加密存储。确认有权处理录音后由管理员在录音详情手动触发。
+适用于原生 systemd 部署、同一网络命名空间的 ARM64 飞牛。需要 Python 3.11、glibc、libopus.so.0、libatomic.so.1、libstdc++.so.6 和 libgcc_s.so.1。API 须启用加密存储。账号在 AI 助理授权所需线路，确认有权处理录音后在录音详情手动触发。
 
 ## 构建和部署
 
@@ -11,9 +11,9 @@
 
 ## 限制与隐私
 
-只在 127.0.0.1:18089 提供 GET /healthz 和 POST /v1/audio/transcriptions。兼容 NasSimHub Go 客户端的 multipart model 与 file，model 仅作为兼容字段，所有请求都使用同一个本地中文模型。忽略文件名，拒绝浏览器 Origin、代理头和非预期 Host。本机其他进程仍可直接提交音频，勿公开或反向代理该端口。应用没有对外请求、文件读取接口、录音缓存、请求日志或云端回退。systemd 限制连接、文件系统写入、核心转储与内存。转写结果仍按 NasSimHub 原有收件箱规则保存。
+只在 127.0.0.1:18089 提供 GET /healthz 和 POST /v1/audio/transcriptions。兼容 NasSimHub Go 客户端的 multipart model 与 file，model 仅作为兼容字段，所有请求都使用同一个本地中文模型。忽略文件名，拒绝浏览器 Origin、代理头和非预期 Host。本机其他进程仍可直接提交音频，勿公开或反向代理该端口。应用没有对外请求、文件读取接口、录音缓存、请求日志或云端回退。systemd 限制连接、文件系统写入、核心转储与内存。录音转写由 NasSimHub 按账号加密保存。此服务仅接收 model 和 file，使用时请将 NASSIMHUB_AI_ASR_FORMAT 保持为默认 json。Vosk 词级结果齐全时自动返回分句起止时间。
 
-上限为 24 MiB、单段 1 小时、12,000 字。仅支持单流 Ogg Opus（声道映射 0），按 16 kHz 单声道解码。一次只处理一个请求，忙时返回 429。子进程按需加载模型，52 秒后终止并返回 504，空结果或无效音频返回 422。长录音在低功耗设备上可能提前超时，不保存半段结果。系统服务内存限额 640 MiB。源码目录下可运行 `python3 -B -m unittest -v` 检查协议和错误处理，测试使用替身，不读取通话。
+上限为 24 MiB、单段 1 小时、12,000 字。支持单流 Ogg Opus（声道映射 0）及 8 或 16 kHz、16 位单声道 PCM WAV。识别输入为 16 kHz 单声道。一次只处理一个请求，忙时返回 429。子进程按需加载模型，52 秒后终止并返回 504，空结果或无效音频返回 422。长录音在低功耗设备上可能提前超时，不保存半段结果。系统服务内存限额 640 MiB。源码目录下可运行 `python3 -B -m unittest -v` 检查协议和错误处理，测试使用替身，不读取通话。
 
 ## 来源与授权
 
