@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/store"
 	"net/http"
 	"time"
@@ -30,7 +31,7 @@ func (api *API) hubActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "unavailable", "Activity unavailable", "")
 		return
 	}
-	calls, e1 := api.repository.Calls(ctx, store.CallQuery{Kind: store.CallKindAll, Limit: 80})
+	calls, e1 := api.repository.Calls(auth.ForPermission(ctx, auth.Calls), store.CallQuery{Kind: store.CallKindAll, Limit: 80})
 	for _, c := range calls {
 		action := "outgoing"
 		if c.Missed {
@@ -42,7 +43,7 @@ func (api *API) hubActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		add(c.StartedAt, "calls", action, c.LineID)
 	}
-	messages, e2 := api.repository.Messages(ctx, store.MessageQuery{Limit: 80})
+	messages, e2 := api.repository.Messages(auth.ForPermission(ctx, auth.SMS), store.MessageQuery{Limit: 80})
 	for _, m := range messages {
 		switch m.Direction {
 		case "incoming":

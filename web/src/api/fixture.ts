@@ -1869,6 +1869,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
         ios_pairing_pending: false,
         revision: 1,
         line_ids: [...input.line_ids],
+        line_permissions: input.line_permissions,
         created_at: '2026-07-29 12:00:00',
         updated_at: '2026-07-29 12:00:00'
       }
@@ -1914,6 +1915,7 @@ export function createFixtureGateway(options: FixtureGatewayOptions = {}): Modem
             }
           : {}),
         line_ids: [...input.line_ids],
+        line_permissions: input.line_permissions ?? current.line_permissions,
         revision: current.revision + 1,
         updated_at: '2026-07-29 12:01:00'
       }

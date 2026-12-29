@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"maps"
 	"time"
 )
 
@@ -15,6 +16,7 @@ const (
 )
 
 type Principal struct {
+	LinePermissions   map[string]int
 	UserID            string
 	Username          string
 	Role              Role
@@ -38,8 +40,45 @@ func (p Principal) CanAccessLine(lineID string) bool {
 
 func (p Principal) Copy() Principal {
 	result := p
+	result.LinePermissions = maps.Clone(p.LinePermissions)
 	result.AllowedLineIDs = append([]string(nil), p.AllowedLineIDs...)
 	return result
+}
+
+// A missing per-line mask is the historical grant for an assigned line.
+// Manage only covers operations previously available to members.
+const (
+	SMS = 1 << iota
+	Calls
+	Recordings
+	Manage
+	AllLinePermissions = SMS | Calls | Recordings | Manage
+)
+
+func (p Principal) Allows(line string, required int) bool {
+	mask, explicit := p.LinePermissions[line]
+	return p.CanAccessLine(line) && (p.IsAdmin() || !explicit || mask&required == required)
+}
+
+func (p Principal) For(required int) Principal {
+	if len(p.LinePermissions) == 0 || p.IsAdmin() {
+		return p
+	}
+	var lines []string
+	for _, line := range p.AllowedLineIDs {
+		if p.Allows(line, required) {
+			lines = append(lines, line)
+		}
+	}
+	p.AllowedLineIDs = lines
+	return p
+}
+
+func ForPermission(ctx context.Context, required int) context.Context {
+	if p, ok := PrincipalFromContext(ctx); ok && len(p.LinePermissions) > 0 {
+		return ContextWithPrincipal(ctx, p.For(required))
+	}
+	return ctx
 }
 
 type principalContextKey struct{}

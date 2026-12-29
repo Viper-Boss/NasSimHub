@@ -101,6 +101,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/nkn/chat/peers":                       advAdmin,
 	"/api/v1/devices":                              advAdminWrite,
 	"/api/v1/users":                                advAdmin,
+	"/api/v1/security/member-access":               advAdmin,
 	"/api/v1/calls/guard":                          advAdminPost,
 	"/api/v1/security/module":                      advAdminGet,
 	"/api/v1/about":                                advAdmin,

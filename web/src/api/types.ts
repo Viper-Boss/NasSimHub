@@ -1440,6 +1440,7 @@ export type SessionResponse = {
   profile_contact_id?: string
   ios_pairing_enabled: boolean
   allowed_line_ids?: string[]
+  line_permissions?: Record<string, number>
   csrf_token?: string
   language: SystemLanguage
 }
@@ -1460,6 +1461,7 @@ export type AccountSession = {
 }
 
 export type UserAccount = {
+  line_permissions?: Record<string, number>
   id: string
   username: string
   role: 'admin' | 'member'
@@ -1480,6 +1482,7 @@ export type UserAccount = {
 }
 
 export type CreateMemberInput = {
+  line_permissions?: Record<string, number>
   username: string
   password: string
   ios_pairing_enabled: boolean
@@ -1487,6 +1490,7 @@ export type CreateMemberInput = {
 }
 
 export type UpdateMemberInput = {
+  line_permissions?: Record<string, number>
   username: string
   password?: string
   enabled: boolean

@@ -25,19 +25,21 @@ type userRepository interface {
 }
 
 type createMemberRequest struct {
-	Username          string   `json:"username"`
-	Password          string   `json:"password"`
-	IOSPairingEnabled bool     `json:"ios_pairing_enabled"`
-	LineIDs           []string `json:"line_ids"`
+	LinePermissions   map[string]int `json:"line_permissions,omitempty"`
+	Username          string         `json:"username"`
+	Password          string         `json:"password"`
+	IOSPairingEnabled bool           `json:"ios_pairing_enabled"`
+	LineIDs           []string       `json:"line_ids"`
 }
 
 type updateMemberRequest struct {
-	Username          string   `json:"username"`
-	Password          string   `json:"password,omitempty"`
-	Enabled           bool     `json:"enabled"`
-	IOSPairingEnabled bool     `json:"ios_pairing_enabled"`
-	LineIDs           []string `json:"line_ids"`
-	Revision          int64    `json:"revision"`
+	LinePermissions   map[string]int `json:"line_permissions,omitempty"`
+	Username          string         `json:"username"`
+	Password          string         `json:"password,omitempty"`
+	Enabled           bool           `json:"enabled"`
+	IOSPairingEnabled bool           `json:"ios_pairing_enabled"`
+	LineIDs           []string       `json:"line_ids"`
+	Revision          int64          `json:"revision"`
 }
 
 type setMemberPasswordRequest struct {
@@ -93,6 +95,7 @@ func (api *API) usersCollection(response http.ResponseWriter, request *http.Requ
 			return
 		}
 		user, err := repository.CreateMember(request.Context(), store.CreateMemberInput{
+			LinePermissions:   input.LinePermissions,
 			Username:          input.Username,
 			PasswordHash:      passwordHash,
 			IOSPairingEnabled: input.IOSPairingEnabled,
@@ -214,6 +217,7 @@ func (api *API) userResource(
 		}
 	}
 	user, err := repository.UpdateMember(request.Context(), userID, store.UpdateMemberInput{
+		LinePermissions:   input.LinePermissions,
 		Username:          input.Username,
 		PasswordHash:      passwordHash,
 		Enabled:           input.Enabled,
@@ -225,7 +229,8 @@ func (api *API) userResource(
 		api.writeUserError(response, request, "update member", err)
 		return
 	}
-	if !input.Enabled || passwordHash != "" {
+	api.memberAccessRevision.Add(1)
+	if user.Role == auth.RoleMember && (!input.Enabled || passwordHash != "" || user.RevokeCalls) {
 		if err := api.revokeCallSubject(request.Context(), userID); err != nil {
 			api.logger.Error(
 				"end calls after user credential revocation",
@@ -349,6 +354,9 @@ func userResourcePath(path string) (userID, action string, ok bool) {
 }
 
 func adminOnlyAPIPath(path, method string) bool {
+	if path == "/api/v1/security/member-access" {
+		return true
+	}
 	if path == "/api/v1/settings/sip" {
 		return true
 	}

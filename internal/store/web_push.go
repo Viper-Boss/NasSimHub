@@ -266,10 +266,11 @@ func enqueueWebPush(
 			ON session.session_token_digest = subscription.session_token_digest
 		JOIN modemdeck_users user ON user.id = session.user_id AND user.enabled = 1
 		JOIN modemdeck_user_lines access
-			ON access.user_id = user.id AND access.line_id = ?`,
+			ON access.user_id = user.id AND access.line_id = ?
+			AND (access.permissions & CASE WHEN ?='incoming_sms' THEN 1 ELSE 2 END)!=0`,
 		eventKey, NotificationPending,
 		databaseTime(occurredAt), databaseTime(occurredAt.Add(webPushLifetime)),
-		lineID,
+		lineID, eventType,
 	); err != nil {
 		return fmt.Errorf("allocate Web Push deliveries: %w", err)
 	}
@@ -319,6 +320,9 @@ func (s *Store) webPushRows(ctx context.Context, condition string, limit int, ar
 			CASE WHEN user.enabled = 1 AND EXISTS (
 				SELECT 1 FROM modemdeck_user_lines access
 				WHERE access.user_id = user.id AND access.line_id = event.line_id
+				  AND (access.permissions & CASE event.event_type WHEN 'incoming_sms' THEN 1 WHEN 'sip_voicemail' THEN 4
+				   WHEN 'followup_due' THEN CASE WHEN EXISTS(SELECT 1 FROM communication_reminder_events re WHERE re.event_key=event.event_key AND re.sms_id IS NOT NULL) THEN 1 ELSE 2 END
+				   ELSE 2 END)!=0
 			) THEN 1 ELSE 0 END,
 			CASE event.event_type
 				WHEN 'sip_voicemail' THEN EXISTS (

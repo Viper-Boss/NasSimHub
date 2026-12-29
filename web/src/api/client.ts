@@ -23,6 +23,7 @@ import {
   createCallPayload,
   createCallRecordingPayload,
   createMemberPayload,
+  parseMemberGrants,
   createMemberUpdatePayload,
   createDeviceConfigurationPayload,
   createDTMFPayload,
@@ -410,6 +411,7 @@ function parseSession(value: unknown): SessionResponse {
   if (role) session.role = role as 'admin' | 'member'
   const profileContactID = stringProperty(source, 'profile_contact_id')
   if (profileContactID) session.profile_contact_id = profileContactID
+  if (source.line_permissions != null) session.line_permissions = parseMemberGrants(source.line_permissions)
   if (Array.isArray(source.allowed_line_ids)) {
     if (!source.allowed_line_ids.every(value => typeof value === 'string' && value.trim())) {
       throw new ApiError('NasSimHub returned invalid line access', 0, 'invalid_response')

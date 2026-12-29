@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -99,7 +100,7 @@ func (api *API) currentStreamCanAccessLine(
 	if err != nil {
 		return false, err
 	}
-	return streamCanAccessLine(principal, scoped, lineID), nil
+	return streamCanAccessLine(principal.For(auth.Calls), scoped, lineID), nil
 }
 
 func streamCanAccessLine(principal auth.Principal, scoped bool, lineID string) bool {
@@ -118,7 +119,7 @@ func sameStreamAccess(
 		left.Role == right.Role &&
 		left.ProfileContactID == right.ProfileContactID &&
 		left.IOSPairingEnabled == right.IOSPairingEnabled &&
-		slices.Equal(left.AllowedLineIDs, right.AllowedLineIDs)
+		maps.Equal(left.LinePermissions, right.LinePermissions) && slices.Equal(left.AllowedLineIDs, right.AllowedLineIDs)
 }
 
 func (api *API) currentStreamPrincipal(

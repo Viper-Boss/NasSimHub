@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"strings"
 	"time"
 )
@@ -83,6 +84,7 @@ func (s *Store) PendingApplePushDeliveries(
 				AND EXISTS (
 					SELECT 1 FROM modemdeck_user_lines access
 					WHERE access.user_id = user.id AND access.line_id = e.line_id
+					  AND (access.permissions & CASE WHEN e.event_type='incoming_sms' THEN 1 ELSE 2 END)!=0
 				)
 			THEN 1 ELSE 0 END,
 			CASE WHEN e.event_type <> 'incoming_call' OR EXISTS (
@@ -430,6 +432,10 @@ func enqueueNotification(
 		return fmt.Errorf("enqueue notification: unsupported event type %q", eventType)
 	}
 	normalizedPeer := strings.TrimSpace(peer)
+	permission := auth.Calls
+	if eventType == NotificationIncomingSMS {
+		permission = auth.SMS
+	}
 	normalizedBody := strings.TrimSpace(body)
 	result, err := transaction.ExecContext(
 		ctx,
@@ -507,6 +513,7 @@ func enqueueNotification(
 							SELECT 1 FROM modemdeck_user_lines access
 							WHERE access.user_id = user.id
 								AND access.line_id = ?
+								AND (access.permissions & ?)!=0
 						)
 						AND (
 							NOT EXISTS (
@@ -529,6 +536,7 @@ func enqueueNotification(
 			NotificationPending,
 			lineID,
 			lineID,
+			permission,
 			lineID,
 		); err != nil {
 			return fmt.Errorf("allocate Telegram notification deliveries: %w", err)
@@ -557,6 +565,7 @@ func enqueueNotification(
 		JOIN modemdeck_user_lines access
 			ON access.user_id = user.id
 		WHERE access.line_id = ?
+			AND (access.permissions & ?)!=0
 			AND credential.activated_at IS NOT NULL
 			AND ` + tokenColumn + ` <> ''`
 		if _, err := transaction.ExecContext(
@@ -568,6 +577,7 @@ func enqueueNotification(
 			databaseTime(occurredAt),
 			databaseTime(expiresAt),
 			lineID,
+			permission,
 		); err != nil {
 			return fmt.Errorf("allocate Apple push deliveries: %w", err)
 		}

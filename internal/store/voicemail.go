@@ -63,7 +63,7 @@ func (s *Store) ConfigureMailbox(ctx context.Context, m Mailbox) error {
 	}
 	result, err := s.database.ExecContext(ctx, `INSERT INTO sip_mailboxes(line_id,owner,enabled,days,revision)
  SELECT l.line_id,u.id,?,?,? FROM modemdeck_user_lines l JOIN modemdeck_users u ON u.id=l.user_id
- WHERE l.line_id=? AND u.id=? AND u.enabled=1
+ WHERE l.line_id=? AND u.id=? AND u.enabled=1 AND (l.permissions & 4)!=0
  AND (?='' OR EXISTS (SELECT 1 FROM sip_mailboxes WHERE line_id=l.line_id AND revision=?))
  ON CONFLICT(line_id) DO UPDATE SET owner=excluded.owner,enabled=excluded.enabled,days=excluded.days,
  revision=excluded.revision
@@ -81,6 +81,7 @@ func (s *Store) ConfigureMailbox(ctx context.Context, m Mailbox) error {
 // and when committing. Leave existing messages untouched when at capacity.
 const canRecordMailbox = ` FROM sip_mailboxes b
  JOIN modemdeck_user_lines l ON l.line_id=b.line_id AND l.user_id=b.owner
+ AND (l.permissions & 4)!=0
  JOIN modemdeck_users u ON u.id=b.owner AND u.enabled=1
  WHERE b.enabled=1 AND b.line_id=?
  AND (SELECT COUNT(*) FROM sip_voicemail WHERE line_id=b.line_id)<30
@@ -152,6 +153,7 @@ func (s *Store) ExpireVoiceNotes(ctx context.Context, now time.Time) error {
 }
 
 const visibleNote = ` FROM sip_voicemail v JOIN modemdeck_user_lines l ON v.owner=l.user_id AND v.line_id=l.line_id
+ AND (l.permissions & 4)!=0
  JOIN modemdeck_users u ON u.id=v.owner AND u.enabled=1 WHERE v.owner=? AND v.expires>? AND `
 
 func (s *Store) VoiceNotes(ctx context.Context) ([]VoiceNote, error) {

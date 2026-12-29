@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"fmt"
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"net/http"
 	"time"
 
@@ -20,6 +21,7 @@ func (api *API) messageEventStream(response http.ResponseWriter, request *http.R
 		writeError(response, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable", "")
 		return
 	}
+	revision := api.memberAccessRevision.Load()
 	principal, scoped, authorized := api.authorizeEventStream(response, request, false)
 	if !authorized {
 		return
@@ -65,7 +67,14 @@ func (api *API) messageEventStream(response http.ResponseWriter, request *http.R
 			if !open {
 				return
 			}
-			if !streamCanAccessLine(principal, scoped, event.LineID) {
+			if current := api.memberAccessRevision.Load(); current != revision {
+				fresh, limited, err := api.currentStreamAccess(request, false)
+				if err != nil {
+					return
+				}
+				principal, scoped, revision = fresh, limited, current
+			}
+			if scoped && !principal.Allows(event.LineID, auth.SMS) {
 				continue
 			}
 			if !writeSSE(response, flusher, "sms", incomingMessageEvent(event)) {

@@ -647,12 +647,12 @@ func mergeStableLineUserReferences(
 ) error {
 	if _, err := transaction.ExecContext(
 		ctx,
-		`INSERT OR IGNORE INTO modemdeck_user_lines (
-			user_id, line_id, assigned_at
+		`INSERT INTO modemdeck_user_lines (
+			user_id, line_id, assigned_at,permissions
 		 )
-		 SELECT user_id, ?, assigned_at
+		 SELECT user_id, ?, assigned_at,permissions
 		 FROM modemdeck_user_lines
-		 WHERE line_id = ?`,
+		 WHERE line_id = ? ON CONFLICT(user_id,line_id) DO UPDATE SET permissions=permissions & excluded.permissions`,
 		canonical,
 		alias,
 	); err != nil {

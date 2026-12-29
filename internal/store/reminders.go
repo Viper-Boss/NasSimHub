@@ -24,6 +24,7 @@ const dueReminders = `
  LEFT JOIN sms m ON f.sms_id=m.id AND m.deleted_at IS NULL
  LEFT JOIN call_history ch ON f.call_id=ch.id
  JOIN modemdeck_user_lines l ON l.user_id=f.owner AND l.line_id=COALESCE(m.line_id,ch.line_id)
+ AND (l.permissions & CASE WHEN f.sms_id IS NOT NULL THEN 1 ELSE 2 END) != 0
  JOIN modemdeck_users u ON u.id=f.owner AND u.enabled=1
  WHERE f.done=0 AND f.due_ms>0 AND f.due_ms>? AND f.due_ms<=?
  AND ` + validReminderSource + `

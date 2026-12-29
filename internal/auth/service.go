@@ -656,7 +656,7 @@ func (s *Service) SessionStillAllowsLine(ctx context.Context, digest SessionToke
 		return false
 	}
 	_, err = s.authenticationFromUserSession(record, p)
-	return err == nil && p.CanAccessLine(line)
+	return err == nil && p.Allows(line, Calls)
 }
 
 func (s *Service) authenticationFromUserSession(

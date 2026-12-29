@@ -133,7 +133,7 @@ func (api *API) liveHandoffSource(ctx context.Context, d *deskCall) bool {
 	}
 	if d.webMobile {
 		p, found, err := api.repository.IOSPairingPrincipalByTokenDigest(ctx, mobilepairing.TokenDigest(d.webScope))
-		return err == nil && found && p.IOSPairingEnabled && p.UserID == d.webOwner.SubjectID && p.CanAccessLine(d.source.LineID)
+		return err == nil && found && p.IOSPairingEnabled && p.UserID == d.webOwner.SubjectID && p.Allows(d.source.LineID, auth.Calls)
 	}
 	check, ok := api.authenticator.(interface {
 		SessionStillAllowsLine(context.Context, auth.SessionTokenDigest, string, string) bool

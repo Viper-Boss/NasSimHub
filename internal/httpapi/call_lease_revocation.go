@@ -13,6 +13,7 @@ import (
 const callRevocationTimeout = 20 * time.Second
 
 func (api *API) revokeCallHolder(ctx context.Context, holderID string) error {
+	api.memberAccessRevision.Add(1)
 	if api.callLeases == nil {
 		return nil
 	}
@@ -24,6 +25,7 @@ func (api *API) revokeCallHolder(ctx context.Context, holderID string) error {
 }
 
 func (api *API) revokeCallSubject(ctx context.Context, subjectID string) error {
+	api.memberAccessRevision.Add(1)
 	if api.callLeases == nil {
 		return nil
 	}

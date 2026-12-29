@@ -8,8 +8,9 @@ import (
 )
 
 type sessionResponse struct {
-	Authenticated bool `json:"authenticated"`
-	SetupRequired bool `json:"setup_required"`
+	LinePermissions map[string]int `json:"line_permissions,omitempty"`
+	Authenticated   bool           `json:"authenticated"`
+	SetupRequired   bool           `json:"setup_required"`
 	// ProvisionRequired means this data directory came from another machine.
 	//
 	// Separate from SetupRequired because they need different screens: setup

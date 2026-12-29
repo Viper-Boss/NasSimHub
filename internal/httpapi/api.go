@@ -368,6 +368,7 @@ type Options struct {
 
 type API struct {
 	standbyChecks              standbyChecks
+	memberAccessRevision       atomic.Uint64
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
 	updateBusy                 sync.Mutex
@@ -626,6 +627,21 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if !api.authorizeAPI(response, request) {
 		return
 	}
+	if operation := memberAuditOperation(request); operation != "" {
+		logged := &memberAuditResponse{ResponseWriter: response}
+		response = logged
+		defer func() {
+			p, _ := auth.PrincipalFromContext(request.Context())
+			status := logged.status
+			if status == 0 {
+				status = 200
+			}
+			api.auditMember(request, p.UserID, operation, status)
+		}()
+	}
+	if !restrictMember(response, request) {
+		return
+	}
 	if adminOnlyAPIPath(request.URL.Path, request.Method) &&
 		!api.requireAdmin(response, request) {
 		return
@@ -723,6 +739,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.mobilePushTestCall)
 	case "/api/v1/users":
 		api.usersCollection(response, request)
+	case "/api/v1/security/member-access":
+		api.memberAccess(response, request)
 	case "/api/v1/contacts":
 		api.contactsCollection(response, request)
 	case "/api/v1/contacts/batch":

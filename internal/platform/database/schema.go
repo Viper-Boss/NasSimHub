@@ -94,6 +94,35 @@ func migrateSchema(ctx context.Context, database *sql.DB) error {
 			return err
 		}
 	}
+	// Apply these additive changes before schema comparisons in auth and
+	// mobile migrations. Older assignments retain their original rights.
+	if columns, exists := actual.tables["modemdeck_user_lines"]; exists {
+		_, hasMask := columns["permissions"]
+		_, hasAudit := actual.tables["member_access_events"]
+		if !hasMask || !hasAudit {
+			if !hasMask {
+				if _, err = database.ExecContext(ctx, "ALTER TABLE modemdeck_user_lines ADD COLUMN permissions INTEGER NOT NULL DEFAULT 15 CHECK (permissions BETWEEN 0 AND 15)"); err != nil {
+					return err
+				}
+			}
+			if !hasAudit {
+				if _, err = database.ExecContext(ctx, `CREATE TABLE member_access_events (
+			seq INTEGER PRIMARY KEY,
+			at_ms INTEGER NOT NULL,
+			actor TEXT NOT NULL,
+			operation TEXT NOT NULL,
+			status INTEGER NOT NULL,
+			client TEXT NOT NULL
+		)`); err != nil {
+					return err
+				}
+			}
+			actual, err = readSchemaShape(ctx, database)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	migratedAuthSessions, err := migratePersistentAuthSessions(ctx, database, actual)
 	if err != nil {
 		return err

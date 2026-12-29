@@ -561,9 +561,19 @@ CREATE TABLE modemdeck_user_lines (
 			user_id TEXT NOT NULL,
 			line_id TEXT NOT NULL,
 			assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			permissions INTEGER NOT NULL DEFAULT 15 CHECK (permissions BETWEEN 0 AND 15),
 			PRIMARY KEY (user_id, line_id),
 			FOREIGN KEY (user_id) REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
 			FOREIGN KEY (line_id) REFERENCES modemdeck_lines(line_id) ON DELETE CASCADE ON UPDATE CASCADE
+		);
+
+CREATE TABLE member_access_events (
+			seq INTEGER PRIMARY KEY,
+			at_ms INTEGER NOT NULL,
+			actor TEXT NOT NULL,
+			operation TEXT NOT NULL,
+			status INTEGER NOT NULL,
+			client TEXT NOT NULL
 		);
 
 CREATE TABLE modemdeck_user_preferences (

@@ -26,6 +26,7 @@ const state = reactive({
   profileContactID: '',
   iosPairingEnabled: fixtureMode,
   allowedLineIDs: [] as string[],
+  linePermissions: {} as Record<string, number>,
   setupRequired: false,
   // The gateway found this data directory was created on another machine.
   // Held separately from setupRequired because the screen is different: one
@@ -43,6 +44,7 @@ type AuthorizationScope = {
   userID: string
   role: string
   allowedLineIDs: readonly string[]
+  linePermissions?: Readonly<Record<string,number>>
 }
 
 export function authorizationScopeChanged(
@@ -56,7 +58,7 @@ function authorizationScopeSignature(scope: AuthorizationScope): string {
   const lineIDs = Array.from(
     new Set(scope.allowedLineIDs.map(lineID => lineID.trim()).filter(Boolean))
   ).sort()
-  return JSON.stringify([scope.userID.trim(), scope.role.trim(), lineIDs])
+  return JSON.stringify([scope.userID.trim(), scope.role.trim(), lineIDs.map(line=>[line,scope.linePermissions?.[line]??15])])
 }
 
 async function applySession(session: SessionResponse): Promise<boolean> {
@@ -75,7 +77,8 @@ async function applySession(session: SessionResponse): Promise<boolean> {
   const nextScope = {
     userID: session.user_id || '',
     role: session.role || 'admin',
-    allowedLineIDs: session.allowed_line_ids || []
+    allowedLineIDs: session.allowed_line_ids || [],
+    linePermissions: session.line_permissions || {}
   }
   const reloadForAuthorizationChange =
     state.status === 'authenticated' &&
@@ -83,7 +86,8 @@ async function applySession(session: SessionResponse): Promise<boolean> {
       {
         userID: state.userID,
         role: state.role,
-        allowedLineIDs: state.allowedLineIDs
+        allowedLineIDs: state.allowedLineIDs,
+        linePermissions: state.linePermissions
       },
       nextScope
     )
@@ -102,6 +106,7 @@ async function applySession(session: SessionResponse): Promise<boolean> {
   state.profileContactID = session.profile_contact_id || ''
   state.iosPairingEnabled = session.ios_pairing_enabled
   state.allowedLineIDs = [...(session.allowed_line_ids || [])]
+  state.linePermissions = nextScope.linePermissions
   state.setupRequired = false
   state.error = ''
   setClientCSRFToken(session.csrf_token)
@@ -124,6 +129,7 @@ export function clearSession(message = '', setupRequired = false): void {
   state.profileContactID = ''
   state.iosPairingEnabled = false
   state.allowedLineIDs = []
+  state.linePermissions = {}
   state.setupRequired = setupRequired
   state.error = message
   setClientCSRFToken()

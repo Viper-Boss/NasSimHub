@@ -43,7 +43,7 @@ func (s *Store) DailyCommunications(ctx context.Context, action, term string) ([
 			}
 			out = append(out, item)
 		}
-		calls, err := s.Calls(ctx, CallQuery{Search: term, Limit: 5})
+		calls, err := s.Calls(auth.ForPermission(ctx, auth.Calls), CallQuery{Search: term, Limit: 5})
 		if err != nil {
 			return nil, err
 		}
@@ -54,8 +54,8 @@ func (s *Store) DailyCommunications(ctx context.Context, action, term string) ([
 	if len(p.AllowedLineIDs) == 0 {
 		return out, nil
 	}
-	sms, args, _ := principalLineScope(ctx, "m.line_id")
-	calls, ca, _ := principalLineScope(ctx, "ch.line_id")
+	sms, args, _ := principalLineScope(auth.ForPermission(ctx, auth.SMS), "m.line_id")
+	calls, ca, _ := principalLineScope(auth.ForPermission(ctx, auth.Calls), "ch.line_id")
 	const smsAt = `CAST(COALESCE((julianday(COALESCE(m.timestamp,m.created_at))-2440587.5)*86400000,0) AS INTEGER)`
 	const callAt = `CAST(COALESCE((julianday(COALESCE(NULLIF(ch.ended_at,''),ch.created_at))-2440587.5)*86400000,0) AS INTEGER)`
 	var query string
@@ -71,7 +71,7 @@ func (s *Store) DailyCommunications(ctx context.Context, action, term string) ([
    ORDER BY m.id DESC LIMIT 6`
 		args = append(append([]any{term}, args...), term, term, p.UserID, term)
 	case "notices":
-		notes, err := s.VoiceNotes(ctx)
+		notes, err := s.VoiceNotes(auth.ForPermission(ctx, auth.Recordings))
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +108,7 @@ func (s *Store) DailyCommunications(ctx context.Context, action, term string) ([
 // Only recordings still associated with a visible call can supply a transcript.
 func (s *Store) DailyRecordingLines(ctx context.Context, ids []string) (map[string]string, error) {
 	result := make(map[string]string)
-	scope, args, ok := principalLineScope(ctx, "ch.line_id")
+	scope, args, ok := principalLineScope(auth.ForPermission(ctx, auth.Recordings), "ch.line_id")
 	if !ok || len(ids) == 0 {
 		return result, nil
 	}

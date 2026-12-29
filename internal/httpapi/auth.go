@@ -279,6 +279,7 @@ func (api *API) login(response http.ResponseWriter, request *http.Request) {
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrPasswordRequired) {
 			api.loginFailures.recordFailure(credentials.Username)
+			api.auditMember(request, "", "login", 401)
 			writeError(response, http.StatusUnauthorized, "invalid_credentials", "Username or password is incorrect", "")
 			return
 		}
@@ -287,6 +288,9 @@ func (api *API) login(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	api.loginFailures.recordSuccess(credentials.Username)
+	if result.Principal != nil {
+		api.auditMember(request, result.Principal.UserID, "login", 200)
+	}
 	api.setAuthCookies(response, result)
 	session := sessionResponse{
 		Authenticated: true,
@@ -323,6 +327,7 @@ func applyPrincipalToSessionResponse(response *sessionResponse, principal auth.P
 	response.ProfileContactID = principal.ProfileContactID
 	response.IOSPairingEnabled = principal.IOSPairingEnabled
 	response.AllowedLineIDs = append([]string(nil), principal.AllowedLineIDs...)
+	response.LinePermissions = principal.LinePermissions
 }
 
 func (api *API) sessionLanguage(ctx context.Context) string {

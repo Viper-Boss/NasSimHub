@@ -117,7 +117,7 @@ func (api *API) dispatchScheduledSMS(ctx context.Context, job scheduledSMSJob) (
 	var sender auth.Principal
 	for _, user := range users {
 		if user.ID == job.owner && user.Enabled {
-			sender = auth.Principal{UserID: user.ID, Username: user.Username, Role: user.Role, AllowedLineIDs: user.LineIDs}
+			sender = auth.Principal{UserID: user.ID, Username: user.Username, Role: user.Role, AllowedLineIDs: user.LineIDs, LinePermissions: user.LinePermissions}.For(auth.SMS)
 			break
 		}
 	}

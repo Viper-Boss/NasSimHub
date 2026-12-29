@@ -128,8 +128,10 @@ func (s *Store) IOSPushTargetsForLine(
 		return nil, fmt.Errorf("query iOS push targets: invalid target scope")
 	}
 	tokenColumn := "credential.apns_token"
+	permission := auth.SMS
 	if kind == IOSPushTokenVoIP {
 		tokenColumn = "credential.voip_token"
+		permission = auth.Calls
 	}
 	rows, err := s.database.QueryContext(
 		ctx,
@@ -143,10 +145,11 @@ func (s *Store) IOSPushTargetsForLine(
 		 JOIN modemdeck_user_lines AS access
 			ON access.user_id = user.id
 		 WHERE access.line_id = ?
+			AND (access.permissions & ?)!=0
 			AND credential.activated_at IS NOT NULL
 			AND `+tokenColumn+` <> ''
 		 ORDER BY credential.user_id, credential.id`,
-		lineID,
+		lineID, permission,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query iOS push targets: %w", err)
@@ -297,7 +300,7 @@ func (s *Store) IOSPairingPrincipalByTokenDigest(
 
 	rows, err := s.database.QueryContext(
 		ctx,
-		`SELECT line_id
+		`SELECT line_id,permissions
 		 FROM modemdeck_user_lines
 		 WHERE user_id = ?
 		 ORDER BY line_id`,
@@ -312,11 +315,18 @@ func (s *Store) IOSPairingPrincipalByTokenDigest(
 	defer rows.Close()
 	for rows.Next() {
 		var lineID string
-		if err := rows.Scan(&lineID); err != nil {
+		var mask int
+		if err := rows.Scan(&lineID, &mask); err != nil {
 			return auth.Principal{}, false, fmt.Errorf(
 				"scan iOS pairing line access: %w",
 				err,
 			)
+		}
+		if mask != auth.AllLinePermissions {
+			if principal.LinePermissions == nil {
+				principal.LinePermissions = map[string]int{}
+			}
+			principal.LinePermissions[lineID] = mask
 		}
 		principal.AllowedLineIDs = append(
 			principal.AllowedLineIDs,
