@@ -343,7 +343,11 @@ func (api *API) recordingAllowed(ctx context.Context, j *recordingTask) bool {
 	}
 	for _, u := range users {
 		if u.ID == j.owner && u.Enabled {
-			ctx = auth.ContextWithPrincipal(ctx, auth.Principal{UserID: u.ID, Role: u.Role, AllowedLineIDs: u.LineIDs})
+			p := auth.Principal{UserID: u.ID, Role: u.Role, AllowedLineIDs: u.LineIDs, LinePermissions: u.LinePermissions}
+			if !p.Allows(j.Line, auth.Recordings) {
+				return false
+			}
+			ctx = auth.ContextWithPrincipal(ctx, p.For(auth.Recordings))
 			return api.transcriptLine(ctx, j.Call, j.Segment) == j.Line && api.allowLocalAI(ctx, j.Line)
 		}
 	}

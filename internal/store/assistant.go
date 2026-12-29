@@ -97,13 +97,21 @@ func (s *Store) AIReport(ctx context.Context, from, to time.Time) ([]AIStats, er
 	out := []AIStats{}
 	for _, line := range p.AllowedLineIDs {
 		item := AIStats{Line: line}
-		err := s.database.QueryRowContext(ctx, `SELECT COUNT(*) FROM call_history ch WHERE `+missedCallFilter+` AND ch.line_id=? AND julianday(COALESCE(NULLIF(ch.ended_at,''),ch.created_at))>=julianday(?) AND julianday(COALESCE(NULLIF(ch.ended_at,''),ch.created_at))<julianday(?)`, line, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&item.Missed)
-		if err != nil {
-			return nil, err
+		if p.Allows(line, auth.Calls) {
+			err := s.database.QueryRowContext(ctx, `SELECT COUNT(*) FROM call_history ch WHERE `+missedCallFilter+` AND ch.line_id=? AND julianday(COALESCE(NULLIF(ch.ended_at,''),ch.created_at))>=julianday(?) AND julianday(COALESCE(NULLIF(ch.ended_at,''),ch.created_at))<julianday(?)`, line, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano)).Scan(&item.Missed)
+			if err != nil {
+				return nil, err
+			}
 		}
-		err = s.database.QueryRowContext(ctx, "SELECT COUNT(*) FROM sip_voicemail WHERE owner=? AND line_id=? AND created>=? AND created<? AND expires>?", p.UserID, line, from.UnixMilli(), to.UnixMilli(), time.Now().UnixMilli()).Scan(&item.Notes)
-		if err != nil {
-			return nil, err
+		if p.Allows(line, auth.Recordings) {
+			err := s.database.QueryRowContext(ctx, "SELECT COUNT(*) FROM sip_voicemail WHERE owner=? AND line_id=? AND created>=? AND created<? AND expires>?", p.UserID, line, from.UnixMilli(), to.UnixMilli(), time.Now().UnixMilli()).Scan(&item.Notes)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !p.Allows(line, auth.SMS) {
+			out = append(out, item)
+			continue
 		}
 		rows, err := s.database.QueryContext(ctx, `SELECT content FROM sms WHERE type=1 AND deleted_at IS NULL AND line_id=? AND julianday(COALESCE(timestamp,created_at))>=julianday(?) AND julianday(COALESCE(timestamp,created_at))<julianday(?)`, line, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
 		if err != nil {

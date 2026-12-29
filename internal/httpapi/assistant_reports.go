@@ -88,6 +88,19 @@ func (api *API) visibleReport(p auth.Principal, pref aiPreferences, row store.AI
 	report.Lines = slices.DeleteFunc(report.Lines, func(item store.AIStats) bool {
 		return !p.CanAccessLine(item.Line) || !slices.Contains(pref.Lines, item.Line)
 	})
+	// A saved report may predate revocation of just one permission.
+	for i := range report.Lines {
+		s := &report.Lines[i]
+		if !p.Allows(s.Line, auth.Calls) {
+			s.Missed = 0
+		}
+		if !p.Allows(s.Line, auth.SMS) {
+			s.Important = 0
+		}
+		if !p.Allows(s.Line, auth.Recordings) {
+			s.Notes = 0
+		}
+	}
 	if len(report.Lines) == 0 {
 		return nil
 	}
@@ -156,7 +169,7 @@ func (api *API) generateReports(ctx context.Context, now time.Time) {
 			if err != nil || slot.UnixMilli() < pref.Since {
 				continue
 			}
-			p := auth.Principal{UserID: u.ID, Role: u.Role, AllowedLineIDs: u.LineIDs}
+			p := auth.Principal{UserID: u.ID, Role: u.Role, AllowedLineIDs: u.LineIDs, LinePermissions: u.LinePermissions}
 			report, e := api.makeAIReport(ctx, p, pref, now)
 			if e != nil {
 				continue

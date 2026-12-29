@@ -42,7 +42,8 @@ import SettingsResourceStatus from './settings/SettingsResourceStatus.vue'
 const { t, locale } = useI18n()
 const MemberAudit = defineAsyncComponent(()=>import('./MemberAudit.vue'))
 const zh=computed(()=>locale.value.startsWith('zh'))
-const grantLabels=computed(()=>zh.value?['短信','通话','录音与留言','线路管理']:['SMS','Calls','Recordings & voicemail','Line management'])
+import { grantNames, grantHint } from '../i18n/memberAudit'
+const grantLabels=computed(()=>grantNames(zh.value))
 const grants=ref(new Map<string,number>())
 function setGrant(line:string,bit:number,enabled:boolean){
   const mask=grants.value.get(line)??0
@@ -239,7 +240,7 @@ async function submit(): Promise<void> {
           username: username.value,
           password: password.value,
           ios_pairing_enabled: iosPairingEnabled.value,
-          line_permissions: grantPayload.value,
+          ...(lineIDs.value.length ? { line_permissions: grantPayload.value } : {}),
           line_ids: lineIDs.value
         })
       : editableUser.value
@@ -689,7 +690,7 @@ onMounted(() => {
                 @toggle-line="toggleLine"
               />
               <template v-if="creating || selectedUser?.role==='member'">
-                <p v-if="lineIDs.length">{{ zh ? '新增线路默认只开放短信。线路管理仅涵盖成员可用的线路设置，全局管理仍归管理员。' : 'New assignments start with SMS only. Line management excludes administrator settings.' }}</p>
+                <p v-if="lineIDs.length">{{ grantHint(zh) }}</p>
                 <fieldset v-for="id in lineIDs" :key="id" class="member-grants" :disabled="saving">
                   <legend>{{lineForID(id) ? lineLabel(lineForID(id)!) : t('users.unknownLine')}}</legend>
                   <label v-for="(label,index) in grantLabels" :key="index">

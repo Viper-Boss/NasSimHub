@@ -284,6 +284,14 @@ func (api *API) assistantRequest(w http.ResponseWriter, r *http.Request) {
 			reject(403, "permission_denied")
 			return
 		}
+		required := auth.Recordings
+		if in.Action == "translate" && in.Kind == "sms" {
+			required = auth.SMS
+		}
+		if in.Action != "test" && !p.Allows(in.Line, required) {
+			reject(403, "permission_denied")
+			return
+		}
 		if in.Action != "transcribe" && (provider.Version == "" || in.ProviderVersion != provider.Version) {
 			reject(409, "settings_changed")
 			return

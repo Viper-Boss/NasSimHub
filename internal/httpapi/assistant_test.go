@@ -13,8 +13,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"github.com/human-agent65535/modemdeck/internal/secretbox"
+	"github.com/human-agent65535/modemdeck/internal/store"
 )
+
+func TestAssistantRedactsPreviousReportAfterPartialRevocation(t *testing.T) {
+	h, _, _, _, _, _ := advCrossUserHarness(t)
+	box, err := secretbox.New(make([]byte, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.api.settingsSecrets = box
+	p := auth.Principal{UserID: "member", Role: auth.RoleMember, AllowedLineIDs: []string{"a", "b"}, LinePermissions: map[string]int{"a": auth.SMS, "b": auth.Calls}}
+	prefs := aiPreferences{Enabled: true, Lines: p.AllowedLineIDs}
+	data, err := h.api.aiSeal("report/member", communicationReport{Lines: []store.AIStats{
+		{Line: "a", Important: 3, Missed: 7, Notes: 5}, {Line: "b", Important: 3, Missed: 7, Notes: 5},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.api.visibleReport(p, prefs, store.AIRecord{Report: data})
+	if r == nil || len(r.Lines) != 2 || r.Lines[0] != (store.AIStats{Line: "a", Important: 3}) || r.Lines[1] != (store.AIStats{Line: "b", Missed: 7}) {
+		t.Fatal("stale permissions in report")
+	}
+}
 
 func TestAssistantFlow(t *testing.T) {
 	h, _, alice, bob, _, _ := advCrossUserHarness(t)
