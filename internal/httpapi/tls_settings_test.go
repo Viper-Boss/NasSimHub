@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/human-agent65535/modemdeck/internal/tlsmanager"
 )
 
 type fakeTLSSettings struct {
@@ -238,7 +240,23 @@ func TestTLSSettingsUnavailableAndMethodBoundary(t *testing.T) {
 func TestTLSSettingsDownloadsAutomaticCertificateAuthority(t *testing.T) {
 	t.Parallel()
 
-	const certificate = "-----BEGIN CERTIFICATE-----\nlocal ca\n-----END CERTIFICATE-----\n"
+	manager, err := tlsmanager.Open(tlsmanager.Config{Directory: t.TempDir(), Hosts: []string{"localhost"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := manager.AutomaticCAPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := string(raw)
+	for _, mixed := range []string{"PRIVATE" + certificate, certificate + "-----BEGIN PRIVATE KEY-----\nPRIVATE\n", certificate + certificate, strings.Replace(certificate, "-----\n", "-----\nSecret: PRIVATE\n\n", 1)} {
+		a := newTLSSettingsAPI(t, &fakeTLSSettings{status: testTLSStatus(), automaticCAPEM: []byte(mixed)})
+		rr := httptest.NewRecorder()
+		a.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/settings/tls/ca", nil))
+		if rr.Code != 503 || strings.Contains(rr.Body.String(), "PRIVATE") || rr.Header().Get("Content-Disposition") != "" {
+			t.Fatal("mixed CA was not rejected", rr.Code)
+		}
+	}
 	settings := &fakeTLSSettings{
 		status:         testTLSStatus(),
 		automaticCAPEM: []byte(certificate),

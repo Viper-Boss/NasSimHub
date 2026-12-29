@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"strings"
@@ -182,6 +185,20 @@ func (api *API) tlsCertificateAuthority(
 		)
 		return
 	}
+	// A CA file may have been replaced with a certificate/key bundle. Never
+	// echo arbitrary bytes, PEM headers or a second block to the caller.
+	block, rest := pem.Decode(certificate)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 ||
+		len(bytes.TrimSpace(rest)) != 0 || !bytes.Equal(bytes.TrimSpace(certificate), bytes.TrimSpace(pem.EncodeToMemory(block))) {
+		writeError(response, http.StatusServiceUnavailable, "tls_ca_unavailable", "Invalid public CA certificate", "")
+		return
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !ca.IsCA {
+		writeError(response, http.StatusServiceUnavailable, "tls_ca_unavailable", "Invalid public CA certificate", "")
+		return
+	}
+	certificate = pem.EncodeToMemory(block)
 	response.Header().Set("Content-Type", "application/x-pem-file")
 	response.Header().Set(
 		"Content-Disposition",

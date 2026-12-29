@@ -240,7 +240,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <label class="check"><input v-model="form.recordings" class="ui-check" type="checkbox">{{t.include}}</label>
           <label>{{t.keep}}<input v-model.number="form.keep" type="number" min="1" max="10" required></label>
           <details v-if="rotation.length" class="warn">
-            <summary>{{t.rotate}} · {{rotation.length}}</summary>
+            <summary class="ui-disclosure-summary">{{t.rotate}} · {{rotation.length}}</summary>
             <div v-for="item in rotation" :key="item.name">{{item.name}}</div>
           </details>
           <label>{{t.drillDays}}<input v-model.number="form.drillDays" type="number" min="0" max="30" required></label>
@@ -264,7 +264,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <small>{{item.name}} · {{item.has_manifest?t.verifiedTag:t.noManifest}}</small>
             <small v-if="item.incremental">{{t.incremental}} · {{t.reuse}} {{item.reused_files??0}}</small>
             <details v-if="item.counts">
-              <summary>{{t.preview}}</summary>
+              <summary class="ui-disclosure-summary">{{t.preview}}</summary>
               <small>{{t.contactsLbl}} {{item.counts.contacts}} · {{t.messagesLbl}} {{item.counts.messages}} · {{t.callsLbl}} {{item.counts.calls}} · {{t.settingsCount}} {{item.counts.settings_files}}</small>
             </details>
             <small v-if="item.has_manifest">{{t.recIndex}} {{item.recording_index_count??0}} · {{t.recFiles}} {{item.recording_files_included??0}}<template v-if="(item.missing_recording_files??0)>0"> · {{t.recMissing}} {{item.missing_recording_files}}</template></small>

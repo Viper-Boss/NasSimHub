@@ -356,6 +356,21 @@ def read_request(request):
     version(data['tag'])
     return data
 
+def lan_report():
+    # Diagnostic only. Never change the firewall or turn an uncertain LAN
+    # observation into a rollback of a healthy installation.
+    helper = Path(__file__).with_name('lan_check.py')
+    try:
+        meta = helper.lstat()
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == 0 and not meta.st_mode & 0o022)
+        args = [sys.executable, '-I', str(helper)]
+        if FNOS:
+            args.extend(['--port', str(urlsplit(FNOS.address).port), '--media',
+                         os.environ.get('MODEMDECK_CALL_MEDIA_UDP_PORT') or '7881'])
+        subprocess.run(args, check=True, timeout=10)
+    except Exception:
+        print('LAN checks unavailable. Verify HTTPS and media manually.', file=sys.stderr)
+
 def main():
     global ROOT, DATA, FNOS
     os.umask(0o077)
@@ -377,6 +392,7 @@ def main():
     with (ROOT / 'native.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if FNOS and (FNOS.recover() or recovery):
+            lan_report()
             return 0
         request = DATA / 'homesim/native-request.json'
         tag=''
@@ -397,6 +413,7 @@ def main():
         request.unlink(missing_ok=True)
         if state == 'success':
             reclaim_native()
+        lan_report()
         return 0 if state!='rollback_failed' else 1
 
 if __name__=='__main__':

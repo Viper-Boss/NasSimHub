@@ -1301,19 +1301,22 @@ function subscribeEventSource(
     const current = new EventSource(path, { withCredentials: true })
     source = current
     const isActive = () => !stopped && source === current
-    const restart = (error: Error) => {
+    const restart = (error: Error, idle = false) => {
       if (!isActive()) return
       clearInactivityTimer()
       current.close()
       source = undefined
-      retryTimer = globalThis.setTimeout(connect, 1000 * 2 ** Math.min(retries++, 5))
       handlers.onError(error)
+      if (stopped) return
+      // An idle timeout already waited for the heartbeat interval.
+      if (idle || retries++ === 0) connect()
+      else retryTimer = globalThis.setTimeout(connect, 1000 * 2 ** Math.min(retries - 1, 5))
     }
     const markActivity = () => {
       if (!isActive() || !inactivityTimeoutMilliseconds) return
       clearInactivityTimer()
       inactivityTimer = globalThis.setTimeout(() => {
-        restart(new Error('事件流长时间没有响应'))
+        restart(new Error('事件流长时间没有响应'), true)
       }, inactivityTimeoutMilliseconds)
     }
     current.onopen = () => {
@@ -1323,7 +1326,7 @@ function subscribeEventSource(
     }
     current.onerror = () => {
       if (!isActive()) return
-      if (current.readyState === EventSource.CLOSED) restart(new Error('事件流已断开'))
+      if (current.readyState === 2) restart(new Error('事件流已断开'))
       else handlers.onError() // CONNECTING preserves the browser's Last-Event-ID.
     }
     bind(current, restart, isActive, () => {
@@ -1340,12 +1343,12 @@ function subscribeEventSource(
     globalThis.clearTimeout(retryTimer)
     connect()
   }
-  globalThis.addEventListener('online', resume)
+  globalThis.addEventListener?.('online', resume)
   connect()
   return () => {
     if (stopped) return
     stopped = true
-    globalThis.removeEventListener('online', resume)
+    globalThis.removeEventListener?.('online', resume)
     if (retryTimer !== undefined) globalThis.clearTimeout(retryTimer)
     clearInactivityTimer()
     source?.close()
