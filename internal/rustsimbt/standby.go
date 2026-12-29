@@ -54,5 +54,12 @@ func (f *Fleet) ClaimStandby(ctx context.Context, r NetworkRoute, code string, p
 	if err := f.CheckStandby(ctx, r); err != nil {
 		return DeviceView{}, err
 	}
-	return f.addLocked(ctx, Paths{WiFi: &r}, code, nil, policy)
+	// Do not publish the binding until the live device proves the new
+	// identity and its call state is known idle. A failed read after the
+	// owner grant is ambiguous and requires inspection at the stick.
+	credential, err := PairNetwork(ctx, r, code)
+	if err != nil {
+		return DeviceView{}, err
+	}
+	return f.addLocked(ctx, Paths{WiFi: &r}, "", &credential, policy)
 }

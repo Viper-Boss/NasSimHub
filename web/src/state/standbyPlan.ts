@@ -6,7 +6,9 @@ export type StandbyRoute = {
   send_sms: boolean
 }
 type Device = {
-  paths: { wifi?: { address: string; certificate: string } }
+  paths: { wifi?: { address: string; certificate: string }; usb?: { certificate: string } }
+  online?: boolean
+  in_call?: boolean
   policy: Pick<StandbyRoute, 'calls' | 'sync_sms' | 'send_sms'>
 }
 const version = 'NasSimHub.Standby.v1'
@@ -47,10 +49,14 @@ export function parsePlan(text: string): StandbyRoute[] {
   })
 }
 
-export function standbyRequest(row: StandbyRoute,code?: string) {
+export type StandbyMode = 'takeover' | 'failback'
+export type StandbyProof = { ticket: string; isolated: boolean; revoked: boolean; idle: boolean }
+
+export function standbyRequest(row: StandbyRoute, direction: StandbyMode, claim?: {code: string; proof: StandbyProof}) {
   const paths = {wifi:{address:row.address,certificate:row.certificate}}
-  if (code === undefined) return { action:'standby_check',paths }
-  if (!/^\d{6}$/.test(code)) throw Error()
-  return {action:'standby_claim',paths,code,
-    policy:{sync_sms:row.sync_sms, calls:row.calls, send_sms:row.send_sms, forward_sms:false}}
+  const policy = {sync_sms:row.sync_sms, calls:row.calls, send_sms:row.send_sms, forward_sms:false}
+  if (!claim) return { action:'standby_check', paths, policy, standby: {direction} }
+  const {code,proof} = claim
+  if (!/^\d{6}$/.test(code) || !proof.ticket || !proof.isolated || !proof.revoked || !proof.idle) throw Error()
+  return {action:'standby_claim',paths,code,policy,standby:{direction,...proof}}
 }

@@ -54,6 +54,12 @@ const hostAgentRequestTimeout = 15 * time.Second
 var version = "dev"
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "standby" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := hubbackup.RunStandby(ctx, os.Args[2:], os.Stdout)
+		cancel()
+		os.Exit(code)
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "migration" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		code := hubbackup.RunMigration(ctx, os.Args[2:], os.Stdout)

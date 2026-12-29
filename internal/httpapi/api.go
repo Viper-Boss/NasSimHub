@@ -367,6 +367,7 @@ type Options struct {
 }
 
 type API struct {
+	standbyChecks              standbyChecks
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
 	updateBusy                 sync.Mutex

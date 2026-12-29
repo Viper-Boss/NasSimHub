@@ -10,9 +10,12 @@ describe('standby grant',()=>{
  it('exports only LAN pins and communication flags',()=>{
   expect(doc).not.toMatch(/private|forward_sms|secret|phone/)
   const row=parsePlan(doc)[0]!
-  expect(standbyRequest(row)).toEqual({action:'standby_check',paths:{wifi}})
-  expect(standbyRequest(row,'001234')).toEqual({action:'standby_claim',code:'001234',paths:{wifi},policy:{...device.policy,forward_sms:false}})
-  expect(()=>standbyRequest(row,'')).toThrow()
+  const proof={ticket:'once',idle:true,revoked:true,isolated:true}
+  const policy={...device.policy,forward_sms:false}
+  expect(standbyRequest(row,'takeover')).toEqual({action:'standby_check',paths:{wifi},policy,standby:{direction:'takeover'}})
+  expect(standbyRequest(row,'failback',{code:'001234',proof})).toEqual({action:'standby_claim',code:'001234',paths:{wifi},policy,standby:{direction:'failback',...proof}})
+  expect(()=>standbyRequest(row,'takeover',{code:'',proof})).toThrow()
+  expect(()=>standbyRequest(row,'takeover',{code:'001234',proof:{...proof,revoked:false}})).toThrow()
  })
  it('rejects repeated identities, public addresses, extra fields and malformed plans',()=>{
   expect(()=>exportPlan([device,device])).toThrow()

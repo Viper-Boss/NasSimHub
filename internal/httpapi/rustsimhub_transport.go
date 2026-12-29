@@ -35,6 +35,7 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		Standby         *standbyConfirmation     `json:"standby"`
 		Changes         []rustsimbt.PolicyChange `json:"changes"`
 		IMSEpoch        uint64                   `json:"ims_epoch"`
 		PackageBytes    uint64                   `json:"package_bytes"`
@@ -176,20 +177,40 @@ func (api *API) rustSimHubTransport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "rsh_invalid", "Secure single-device standby request required", "")
 			return
 		}
-		if in.Action == "standby_check" {
-			if api.rustTransport.CheckStandby(ctx, *in.Paths.WiFi) != nil {
-				writeError(w, 409, "rsh_standby_check", "Check network, device identity and existing bindings", "")
-				return
-			}
-			writeJSON(w, 200, map[string]bool{"verified": true})
+		session, err := api.callLeaseHolder(ctx)
+		if err != nil || isMobileRequest(r) || in.Standby == nil || in.Policy == nil {
+			writeError(w, 403, "rsh_standby_session", "Admin web session and takeover details required", "")
 			return
 		}
-		if in.Policy == nil || !api.updateBusy.TryLock() {
-			writeError(w, 409, "rsh_busy", "Missing policy or update busy", "")
+		route := *in.Paths.WiFi
+		route.Certificate = strings.ToLower(route.Certificate)
+		target := standbyTarget{session, in.Standby.Direction, route, *in.Policy}
+		if !target.valid() || !api.updateBusy.TryLock() {
+			writeError(w, 409, "rsh_busy", "Invalid policy or update busy", "")
 			return
 		}
 		defer api.updateBusy.Unlock()
-		d, e := api.rustTransport.ClaimStandby(ctx, *in.Paths.WiFi, in.Code, *in.Policy)
+		if api.blockManualRollout(w) {
+			return
+		}
+		if in.Action == "standby_check" {
+			if in.Code != "" || api.rustTransport.CheckStandby(ctx, route) != nil {
+				writeError(w, 409, "rsh_standby_check", "Check network, device identity and existing bindings", "")
+				return
+			}
+			ticket := api.standbyChecks.issue(target, time.Now())
+			if ticket == "" {
+				writeError(w, 409, "rsh_busy", "Try a new verification later", "")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"verified": true, "ticket": ticket})
+			return
+		}
+		if !api.standbyChecks.consume(target, *in.Standby, time.Now()) {
+			writeError(w, 409, "rsh_standby_confirm", "Verify again and confirm isolation, revocation and idle state", "")
+			return
+		}
+		d, e := api.rustTransport.ClaimStandby(ctx, route, in.Code, *in.Policy)
 		if e != nil {
 			writeError(w, 409, "rsh_standby_unknown", "Refresh both devices before trying again", "")
 			return
