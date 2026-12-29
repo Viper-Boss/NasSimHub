@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, effectScope, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
+import { useI18n } from 'vue-i18n'
 import {
   Circle,
   Delete,

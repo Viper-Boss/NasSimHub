@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {fleetWord} from '../i18n/fleetHealth'
+import {fleetWord} from '../i18n/fleetEntry'
 const QualityPanel=defineAsyncComponent(()=>import('./QualityPanel.vue'))
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

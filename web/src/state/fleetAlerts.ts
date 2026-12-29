@@ -3,7 +3,7 @@ import { fixtureMode, writeJSON } from '../api/client'
 import { sessionState } from './session'
 import { showBrowserNotification } from './browserNotifications'
 import { stableAlerts } from './stableAlerts'
-import { issues, fleetWord } from '../i18n/fleetHealth'
+import { issues, fleetWord } from '../i18n/fleetEntry'
 
 export function alertCodes(data: unknown) {
   const result: Record<string, number> = {}
