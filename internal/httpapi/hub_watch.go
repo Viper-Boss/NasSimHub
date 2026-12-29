@@ -37,19 +37,21 @@ type hubSample struct {
 	Disk      *float64          `json:"disk"`
 }
 type hubJournal struct {
-	ForwardSeen        map[string]bool   `json:"forward_seen,omitempty"`
-	Pending            []hubNotice       `json:"pending,omitempty"`
-	Identities         map[string]string `json:"identities,omitempty"`
-	Events             []hubEvent        `json:"events"`
-	Samples            []hubSample       `json:"samples"`
-	ReadAt             int64             `json:"readAt"`
-	LastBackup         int64             `json:"lastBackup"`
-	LastBackupFailedAt int64             `json:"lastBackupFailedAt,omitempty"`
-	LastBackupError    string            `json:"lastBackupError,omitempty"`
-	LastDaily          string            `json:"lastDaily"`
-	Beat               int64             `json:"beat"`
-	Warnings           map[string]bool   `json:"warnings"`
-	Repairs            []int64           `json:"repairs"`
+	ForwardSeen        map[string]bool    `json:"forward_seen,omitempty"`
+	Pending            []hubNotice        `json:"pending,omitempty"`
+	Identities         map[string]string  `json:"identities,omitempty"`
+	Events             []hubEvent         `json:"events"`
+	Samples            []hubSample        `json:"samples"`
+	ReadAt             int64              `json:"readAt"`
+	LastBackup         int64              `json:"lastBackup"`
+	LastBackupFailedAt int64              `json:"lastBackupFailedAt,omitempty"`
+	LastBackupError    string             `json:"lastBackupError,omitempty"`
+	LastDrill          *backupDrillStatus `json:"lastDrill,omitempty"`
+	LastAutoDrill      int64              `json:"lastAutoDrill,omitempty"`
+	LastDaily          string             `json:"lastDaily"`
+	Beat               int64              `json:"beat"`
+	Warnings           map[string]bool    `json:"warnings"`
+	Repairs            []int64            `json:"repairs"`
 }
 
 func (h *hubRuntime) load() {
@@ -151,7 +153,6 @@ func (api *API) hubWatch(ctx context.Context) {
 	defer tick.Stop()
 	var count int
 	var previous []string
-	var lastTry time.Time
 	for ctx.Err() == nil {
 		now := time.Now()
 		opt := h.config()
@@ -298,18 +299,6 @@ func (api *API) hubWatch(ctx context.Context) {
 			h.failures = map[string]int{}
 			h.mu.Unlock()
 			previous = nil
-		}
-		if opt.Backup && now.Sub(lastTry) > time.Hour {
-			h.mu.Lock()
-			run := !h.busy && now.Sub(time.UnixMilli(h.journal.LastBackup)) >= 24*time.Hour
-			if run {
-				h.busy = true
-			}
-			h.mu.Unlock()
-			if run {
-				lastTry = now
-				_ = api.hubBackup(ctx)
-			}
 		}
 		select {
 		case <-ctx.Done():

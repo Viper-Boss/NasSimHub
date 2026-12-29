@@ -253,4 +253,72 @@ func TestHubBackupSnapshot(t *testing.T) {
 	if found != 3 {
 		t.Fatal(found)
 	}
+	h.options.Incremental = true
+	h.options.DrillDays = 7
+	h.options.Backup = true
+	h.journal.LastBackup = 0
+	a.runBackupSchedule(context.Background(), time.Now())
+	all := h.archives()
+	if len(all) != 1 || !all[0].Incremental || all[0].Counts == nil || all[0].Counts.SettingsFiles != 1 {
+		t.Fatal(all)
+	}
+	a.runBackupSchedule(context.Background(), time.Now())
+	if h.busy || h.journal.LastDrill == nil || !h.journal.LastDrill.Auto || !h.journal.LastDrill.Verified || h.journal.LastDrill.Name != all[0].Name {
+		t.Fatal(h.journal.LastDrill)
+	}
+	first := h.journal.LastAutoDrill
+	h.load()
+	a.runBackupSchedule(context.Background(), time.Now().Add(2*time.Hour))
+	if first == 0 || first != h.journal.LastAutoDrill {
+		t.Fatal("repeated after restart")
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM modemdeck_auth_sessions").Scan(&sessions); err != nil || sessions != 1 {
+		t.Fatal("drill touched source database")
+	}
+	// An unexpected file prevents rotation but must not schedule hourly copies.
+	extra := filepath.Join(h.archiveDir(), all[0].Name, "unexpected")
+	if err := os.WriteFile(extra, []byte("retain"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.hubBackup(context.Background()); err != errHubRetention || !h.journal.Warnings["backup"] || h.options.backupDue(time.Now().Add(2*time.Hour), h.journal) {
+		t.Fatal("retention status", err)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatal("unrelated file lost", err)
+	}
+}
+
+func TestBackupScheduleClockAndAlerts(t *testing.T) {
+	opt := hubDefaults()
+	now := time.Date(2026, 6, 1, 19, 30, 0, 0, time.UTC)
+	if opt.backupDue(now, hubJournal{}) || opt.Incremental || opt.DrillDays != 0 {
+		t.Fatal("not opt-in")
+	}
+	opt.Backup = true
+	opt.BackupAt = "03:30"
+	if opt.backupDue(now.Add(-time.Minute), hubJournal{}) || !opt.backupDue(now, hubJournal{}) || !opt.backupDue(now.Add(2*time.Hour), hubJournal{}) {
+		t.Fatal("wrong local time")
+	}
+	if opt.backupDue(now.Add(2*time.Hour), hubJournal{LastBackup: now.UnixMilli()}) || opt.backupDue(now, hubJournal{LastBackupFailedAt: now.Add(-time.Minute).UnixMilli()}) {
+		t.Fatal("duplicate run")
+	}
+	for _, raw := range []string{`{"backupAt":"24:01"}`, `{"backupAt":"8:00"}`, `{"drillDays":31}`, `{"drillDays":-1}`} {
+		if _, err := hubParse([]byte(raw)); err == nil {
+			t.Fatal("accepted invalid options", raw)
+		}
+	}
+	api := &API{}
+	h := &api.hub
+	h.dir = filepath.Join(t.TempDir(), "homesim")
+	h.ready = true
+	h.options = opt
+	h.options.Channel = "local-test"
+	for i := 0; i < 2; i++ {
+		if api.hubBackup(context.Background()) == nil {
+			t.Fatal("missing repository")
+		}
+	}
+	if !h.journal.Warnings["backup"] || len(h.journal.Pending) != 1 || strings.Contains(h.journal.Pending[0].Text, h.dir) {
+		t.Fatal("failure notification not deduplicated")
+	}
 }

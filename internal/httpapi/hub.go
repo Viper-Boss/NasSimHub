@@ -38,6 +38,9 @@ type hubOptions struct {
 	Heartbeat       bool           `json:"heartbeat"`
 	Repair          int            `json:"repair"`
 	Backup          bool           `json:"backup"`
+	BackupAt        string         `json:"backupAt"`
+	Incremental     bool           `json:"incremental"`
+	DrillDays       int            `json:"drillDays"`
 	Recordings      bool           `json:"recordings"`
 	Keep            int            `json:"keep"`
 	Quiet           bool           `json:"quiet"`
@@ -73,6 +76,9 @@ func hubParse(data []byte) (hubOptions, error) {
 	}
 	if !v.Screening.valid() {
 		return v, errors.New("invalid screening rules")
+	}
+	if _, err := time.Parse("15:04", v.BackupAt); (v.BackupAt != "" && (len(v.BackupAt) != 5 || err != nil)) || v.DrillDays < 0 || v.DrillDays > 30 {
+		return v, errors.New("invalid backup schedule")
 	}
 	seen := map[string]bool{}
 	for _, p := range append(append([]string{}, v.VIP...), v.Deny...) {
@@ -321,6 +327,7 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 	go api.watchUpgrades(ctx)
 	go api.hubWatch(ctx)
 	go api.dailyReports(ctx)
+	go api.watchBackupSchedule(ctx)
 	go api.hubCalls(ctx)
 }
 func (h *hubRuntime) config() hubOptions { h.mu.Lock(); defer h.mu.Unlock(); return h.options }

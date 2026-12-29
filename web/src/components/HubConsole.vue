@@ -10,6 +10,7 @@ import { fixtureMode, getForwarderSettings } from '../api/client'
 import { getHubData, putHubData } from '../api/hubExtras'
 import { defaults, hubStatus, runHubAction, safeReport, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
+import { rotationPreview } from '../api/hubOps'
 import { requestConfirmation } from '../state/confirmation'
 import MailboxClip from './MailboxClip.vue'
 import CallScreening from './CallScreening.vue'
@@ -73,9 +74,11 @@ async function runVerify(name:string){
   working.value=true;error.value='';note.value='';drillResult.value=null;drillArchive.value=name
   try{drillResult.value=await verifyHubBackup(name);note.value=drillResult.value.verified?t.value.verifyOk:t.value.verifyBad}
   catch{error.value=t.value.verifyErr}
-  finally{working.value=false}
+  finally{working.value=false;await refresh().catch(()=>{error.value=t.value.error})}
 }
 const status=ref<HubStatus>()
+const rotation=computed(()=>rotationPreview(status.value?.backups??[],form.value.keep))
+const lastDrill=computed(()=>status.value?.journal.lastDrill)
 const targets=ref<{value:string;label:string}[]>([])
 const channels=computed(()=>[{value:'',label:t.value.local},...targets.value])
 const working=ref(false),error=ref(''),note=ref(''),saved=ref(''),vip=ref(''),deny=ref('')
@@ -125,11 +128,12 @@ async function save(){
   if(!dirty.value||working.value)return
   if (missingVoice.value) {error.value=missingVoice.value;return}
   const p=payload.value
+  if(!Number.isInteger(p.keep)||p.keep<1||p.keep>10||!Number.isInteger(p.drillDays)||p.drillDays<0||p.drillDays>30){error.value=t.value.invalid;return}
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
   if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary||p.voiceNotify)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
-  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.screening.lookup||p.screening.rejectLocal||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  if((p.mailbox||p.repair||p.assistant||p.backup||p.drillDays||p.filter||p.screening.lookup||p.screening.rejectLocal||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
   finally{working.value=false}
@@ -225,9 +229,24 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
       <div class="columns">
         <section class="box"><h3><HardDriveDownload :size="19"/>{{ t.archive }}</h3>
           <p>{{ t.backupHint }}</p><p>{{t.path}}</p>
-          <label class="check"><input v-model="form.backup" class="ui-check" type="checkbox">{{t.auto}}</label>
+          <label class="check"><input v-model="form.backup" class="ui-check" type="checkbox">{{t.scheduled}}</label>
+          <label v-if="form.backup">{{t.backupTime}} · {{form.zone}}<input v-model="form.backupAt" type="time"></label>
+          <label class="check"><input v-model="form.incremental" class="ui-check" type="checkbox">{{t.incremental}}</label>
+          <p v-if="form.incremental || status?.backups.some(item=>item.incremental)">{{t.incHint}}</p>
           <label class="check"><input v-model="form.recordings" class="ui-check" type="checkbox">{{t.include}}</label>
           <label>{{t.keep}}<input v-model.number="form.keep" type="number" min="1" max="10" required></label>
+          <details v-if="rotation.length" class="warn">
+            <summary>{{t.rotate}} · {{rotation.length}}</summary>
+            <div v-for="item in rotation" :key="item.name">{{item.name}}</div>
+          </details>
+          <label>{{t.drillDays}}<input v-model.number="form.drillDays" type="number" min="0" max="30" required></label>
+          <p>{{t.drillHint}}</p>
+          <p v-if="status?.journal.warnings?.drill && !status.backups.length" class="warn">{{t.waitingBackup}}</p>
+          <div v-if="lastDrill" class="history" :class="{warn: !lastDrill.verified || lastDrill.counts.missing_recording_files}">
+            <b>{{t.lastDrill}} · {{lastDrill.auto?t.autoDrill:t.manualDrill}} · {{date(lastDrill.at)}}</b>
+            <small>{{lastDrill.name}} · {{lastDrill.verified?t.verifyOk:t.verifyBad}}</small>
+            <small v-if="lastDrill.verified">{{t.contactsLbl}} {{lastDrill.counts.contacts}} · {{t.messagesLbl}} {{lastDrill.counts.messages}} · {{t.callsLbl}} {{lastDrill.counts.calls}} · {{t.recIndex}} {{lastDrill.counts.recording_index_count}} · {{t.playableLbl}} {{lastDrill.structural}} · {{t.recMissing}} {{lastDrill.counts.missing_recording_files}}</small>
+          </div>
           <p class="warn">{{t.backupWarning}}</p>
         </section>
         <section class="box">
@@ -239,6 +258,11 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <div v-for="item in status?.backups" :key="item.name" class="history">
             <b>{{date(item.at)}}</b><span>{{(item.size/1048576).toFixed(2)}} MiB</span>
             <small>{{item.name}} · {{item.has_manifest?t.verifiedTag:t.noManifest}}</small>
+            <small v-if="item.incremental">{{t.incremental}} · {{t.reuse}} {{item.reused_files??0}}</small>
+            <details v-if="item.counts">
+              <summary>{{t.preview}}</summary>
+              <small>{{t.contactsLbl}} {{item.counts.contacts}} · {{t.messagesLbl}} {{item.counts.messages}} · {{t.callsLbl}} {{item.counts.calls}} · {{t.settingsCount}} {{item.counts.settings_files}}</small>
+            </details>
             <small v-if="item.has_manifest">{{t.recIndex}} {{item.recording_index_count??0}} · {{t.recFiles}} {{item.recording_files_included??0}}<template v-if="(item.missing_recording_files??0)>0"> · {{t.recMissing}} {{item.missing_recording_files}}</template></small>
             <button type="button" class="secondary-button" :disabled="fixtureMode||working||status?.busy" @click="runVerify(item.name)">{{t.verifyBtn}}</button>
           </div>
