@@ -453,7 +453,7 @@ func (api *API) authorizeAPI(response http.ResponseWriter, request *http.Request
 		*request = *request.WithContext(auth.ContextWithPrincipal(ctx, identity.principal))
 		return true
 	}
-	if len(request.Header.Values("Authorization")) > 0 {
+	if len(request.Header.Values("Authorization")) > 0 || mobileWebFrom(request) != nil {
 		return api.authorizeMobileAPI(response, request)
 	}
 	if api.authenticator == nil {

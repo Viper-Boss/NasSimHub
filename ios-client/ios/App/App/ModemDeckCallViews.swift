@@ -858,7 +858,9 @@ private struct ModemDeckDeskHandoffView: View {
                         Text(sourceLine(target)).foregroundStyle(.secondary)
                         if !ticket.isEmpty {
                             if invited {
-                                Text(text("原设备已授权，可在本机接听。", "Transfer approved. Accept on this device."))
+                                Text(target.assistantTakeover == true
+                                    ? text("确认接听后，电话助理将退出。", "The assistant will leave when you accept.")
+                                    : text("原设备已授权，可在本机接听。", "Transfer approved. Accept on this device."))
                                 Button(text("在本机接听", "Accept here")) { receiving = true }
                                     .disabled(receiving || Date() >= deadline)
                             } else {
@@ -877,11 +879,14 @@ private struct ModemDeckDeskHandoffView: View {
                                 VStack(alignment: .leading) {
                                     Text(call.displayName ?? call.remoteNumber).font(.headline)
                                     Text(sourceLine(call)).foregroundStyle(.secondary)
+                                    if call.assistantTakeover == true {
+                                        Text(text("电话助理代接中", "Assistant answering")).font(.caption)
+                                    }
                                 }
                             }
                         }
                     } header: {
-                        Text(text("选择通话以获取转接码", "Choose a call to get a transfer code"))
+                        Text(text("选择要转接或接管的通话", "Choose a call to transfer or take over"))
                     }
                 }
                 if busy || receiving { ProgressView() }
@@ -909,11 +914,19 @@ private struct ModemDeckDeskHandoffView: View {
                             return
                         }
                         ticket = token
-                        guard receipt.state == "waiting", let digits = receipt.code,
-                              digits.range(of: "^[0-9]{6}$", options: .regularExpression) != nil,
-                              let expiry = receipt.deadline else { throw ModemDeckAPIError.invalidResponse }
-                        code = digits
+                        guard let expiry = receipt.deadline, expiry > Date() else {
+                            throw ModemDeckAPIError.invalidResponse
+                        }
                         deadline = expiry
+                        if target.assistantTakeover == true && receipt.state == "invited" {
+                            invited = true
+                        } else {
+                            guard receipt.state == "waiting", let digits = receipt.code,
+                                  digits.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else {
+                                throw ModemDeckAPIError.invalidResponse
+                            }
+                            code = digits
+                        }
                     } else {
                         calls = try await controller.api.availableDeskCalls()
                         if calls.isEmpty {

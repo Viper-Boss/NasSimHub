@@ -51,6 +51,7 @@ final class ModemDeckSessionController: ObservableObject {
     private var transportFailureRevision = 0
     private let networkMonitor = NWPathMonitor()
     private var networkAvailable: Bool?
+    private var networkInterfaces = Set<String>()
     private var connectivityObserver: AnyCancellable?
     private lazy var recovery = ModemDeckConnectionRecovery { [weak self] in
         guard let self else { return .stop }
@@ -83,11 +84,14 @@ final class ModemDeckSessionController: ObservableObject {
             }
         networkMonitor.pathUpdateHandler = { [weak self] path in
             let available = path.status == .satisfied
+            let interfaces = Set(path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.name))
             Task { @MainActor [weak self] in
-                guard let self, self.networkAvailable != available else { return }
+                guard let self, self.networkAvailable != available || self.networkInterfaces != interfaces else { return }
+                self.networkInterfaces = interfaces
                 self.networkAvailable = available
                 guard self.phase == .paired else { return }
                 if available {
+                    ModemDeckPushCoordinator.shared.restartLiveCallStream()
                     self.recovery.connectionMayBeAvailable()
                 } else {
                     self.transportFailureRevision += 1
@@ -200,6 +204,13 @@ final class ModemDeckSessionController: ObservableObject {
             errorMessage = ""
             phase = .paired
             await refreshCollections()
+            guard generation == refreshGeneration, !Task.isCancelled else { return .stop }
+            if values.1.capabilities.webrtcAudio,
+               let calls = try? await api.activeCallSnapshot() {
+                guard generation == refreshGeneration, !Task.isCancelled else { return .stop }
+                let lines = Set(values.1.lines.map(\.id))
+                ModemDeckPushCoordinator.shared.recoverIncomingCall(calls, allowedLines: lines)
+            }
             guard generation == refreshGeneration, !Task.isCancelled else { return .stop }
             if transportFailureRevision == failuresBeforeCheck { connectionState = .online }
             NotificationCenter.default.post(name: .modemDeckRemoteNotification, object: self)

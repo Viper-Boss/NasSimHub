@@ -402,6 +402,7 @@ struct ModemDeckCallSession: Decodable, Identifiable, Hashable {
     let controlState: String
     let mediaAvailable: Bool
     let handoffAvailable: Bool?
+    let assistantTakeover: Bool?
     let createdAt: String
     let activeAt: String?
     let endedAt: String?
@@ -1104,10 +1105,15 @@ final class ModemDeckAPIClient {
         )
     }
 
-    func availableDeskCalls() async throws -> [ModemDeckCallSession] {
+    func activeCallSnapshot() async throws -> [ModemDeckCallSession] {
         struct Response: Decodable { let calls: [ModemDeckCallSession] }
         let snapshot = try await decode(Response.self, path: "/api/v1/calls/active")
-        return snapshot.calls.filter {
+        return snapshot.calls
+    }
+
+    func availableDeskCalls() async throws -> [ModemDeckCallSession] {
+        let calls = try await activeCallSnapshot()
+        return calls.filter {
             $0.phase == "active" && $0.controlState == "occupied" && $0.handoffAvailable == true
         }
     }

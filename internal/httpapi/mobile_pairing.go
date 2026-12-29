@@ -302,6 +302,7 @@ func (api *API) mobilePairing(
 				)
 				return
 			}
+			api.revokeMobileWeb(response, request, authentication.Digest)
 			api.endRevokedIOSSessionCall(request.Context(), authentication.Digest)
 			response.WriteHeader(http.StatusNoContent)
 			return

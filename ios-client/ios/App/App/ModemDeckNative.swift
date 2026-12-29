@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CallKit
+import CryptoKit
 import Contacts
 import Darwin
 import PushKit
@@ -476,6 +477,10 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             self.syncTokens()
             self.startRuntimeCallStream()
         }
+    }
+
+    func restartLiveCallStream() {
+        startRuntimeCallStream(forceRestart: true)
     }
 
     private func startRuntimeCallStream(forceRestart: Bool = false) {
@@ -1081,6 +1086,32 @@ final class ModemDeckPushCoordinator: NSObject, PKPushRegistryDelegate, CXProvid
             return
         }
         reportIncomingCall(from: call, completion: completion)
+    }
+
+    // Match the server's push identity so a delayed PushKit event cannot ring twice.
+    static func stableIncomingUUID(_ id: String) -> UUID {
+        let value = "callkit\0" + id.trimmingCharacters(in: .whitespacesAndNewlines)
+        var b = Array(SHA256.hash(data: Data(value.utf8)).prefix(16))
+        b[6] = (b[6] & 0x0f) | 0x50
+        b[8] = (b[8] & 0x3f) | 0x80
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                           b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+
+    func recoverIncomingCall(_ calls: [ModemDeckCallSession], allowedLines: Set<String>) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard UIApplication.shared.applicationState == .active,
+              callIDsByUUID.isEmpty, pendingOutgoingCalls.isEmpty,
+              let call = calls.first(where: {
+                  !$0.id.isEmpty && allowedLines.contains($0.lineId) &&
+                  $0.direction == "incoming" && $0.phase == "ringing" && $0.controlState == "available" &&
+                  !endedCallUUIDs.contains(Self.stableIncomingUUID($0.id))
+              }) else { return }
+        reportIncomingCall(from: [
+            "call_id": call.id, "uuid": Self.stableIncomingUUID(call.id).uuidString,
+            "line_id": call.lineId, "remote_number": call.remoteNumber,
+            "display_name": call.displayName ?? call.remoteNumber
+        ], completion: {})
     }
 
     private func reportIncomingCall(

@@ -14,6 +14,7 @@ import type {
 import { ApiError } from '../api/types'
 import { translate } from '../i18n'
 import { showBrowserNotification } from './browserNotifications'
+import { clearEndedAndroidCalls } from './androidCompanion'
 import { syncCallSounds } from './browserSounds'
 import {
   capabilityReason,
@@ -282,6 +283,8 @@ function reconcileActiveSnapshot(
   }
   callState.sessions = liveSessions
   callState.reservations = snapshot.reservations.slice()
+  clearEndedAndroidCalls(liveSessions.filter(call => call.direction === 'incoming' &&
+    call.phase === 'ringing' && call.control_state === 'available').map(call => call.id))
   for (const session of liveSessions) showIncomingCallNotification(session)
 
   const foreground = selectForegroundSession(liveSessions, preferredCallID)
@@ -419,6 +422,13 @@ function showIncomingCallNotification(session: CallSession): void {
       ? translate('runtime.incomingCallOnLine', { line: lineLabel(line) })
       : translate('runtime.incomingCall'),
     tag: `modemdeck-call-${session.id}`,
+    onCallAction: async action => {
+      if (generation !== runtimeGeneration) return
+      await requestActiveCallRefresh()
+      if (generation !== runtimeGeneration || !showActiveCallForLine(session.line_id, session.id)) return
+      if (action === 'answer') await answerCall(session.id)
+      else await rejectCall(session.id)
+    },
     onClick: () => {
       if (generation !== runtimeGeneration) return
       window.focus()
@@ -541,6 +551,7 @@ export function shutdownCallRuntime(): void {
   runtimeStarted = false
   runtimeGeneration += 1
   notifiedIncomingCallIDs.clear()
+  clearEndedAndroidCalls([])
   activeCallRefreshRequested = false
   deferredRuntimeCallRefresh = false
   activeRouter = undefined

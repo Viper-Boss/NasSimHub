@@ -393,6 +393,7 @@ type API struct {
 	mobileInviteMu             sync.Mutex
 	wireGuardMu                sync.Mutex
 	mobileInvites              map[[32]byte]mobileInvite
+	mobileWeb                  mobileWebSessions
 	homeSIMNKNClients          map[string]*homeSIMNKNClient
 	nknNode                    *nknNodeManager
 	nknNetwork                 *nknNetworkManager
@@ -599,6 +600,9 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		return
 	case mobilepairing.CloudflareProbePath:
 		api.mobileTunnelProbe(response, request)
+		return
+	}
+	if !api.prepareMobileWeb(response, request) {
 		return
 	}
 	if request.URL.Path == "/api/v1/session" {
