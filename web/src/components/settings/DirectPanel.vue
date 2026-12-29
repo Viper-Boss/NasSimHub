@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Cable, ChevronDown, KeyRound, Trash2 } from '@lucide/vue'
 import {
-  cancelDirectPairing, deleteDirectMessages, loadDirect, loadDirectMessages, readDirectMessages, removeDirectPeer,
+  cancelDirectPairing, deleteDirectMessages, loadDirect, loadDirectMessages, probeDirect, readDirectMessages, removeDirectPeer,
   saveDirect, saveDirectPeer, startDirectPairing, type DirectMessage, type DirectPeer, type DirectStatus
 } from '../../api/direct'
 import { directLabels, fill } from '../../i18n/direct'
@@ -219,6 +219,13 @@ onBeforeUnmount(() => { closed = true; clearTimeout(timer) })
             <p v-if="peer.relayed && peer.state !== 'connected'">{{ t.relayed }}</p>
             <p v-if="peer.reason && peer.state !== 'connected'" class="notice">{{ t.reasons[peer.reason] ?? peer.reason }}</p>
             <p v-if="peer.waiting" class="notice">{{ fill(t.queued, { count: peer.waiting }) }}</p>
+            <button type="button" class="secondary-button" :disabled="!!busy || !status.settings.enabled" @click="act('probe-'+peer.id, () => probeDirect(peer.id))">{{busy==='probe-'+peer.id?t.loading:t.probe}}</button>
+            <div v-if="peer.route" class="route-sample">
+              <strong>{{t.lastRoute}} · {{t.paths[peer.route.path] ?? t.carriers[peer.route.path] ?? '—'}}</strong>
+              <small v-if="peer.route.round_trip_ms">{{t.roundTrip}} · {{peer.route.round_trip_ms}} ms</small>
+              <small>{{time(peer.route.at)}} · {{t.switches[peer.route.reason] ?? '—'}}</small>
+              <small>{{t.switched}} · {{time(peer.route.changed)}}</small>
+            </div>
           </template>
           <p v-if="peer.last_seen && peer.state !== 'connected'">{{ fill(t.seen, { time: time(peer.last_seen) }) }}</p>
           <details>
@@ -277,6 +284,8 @@ onBeforeUnmount(() => { closed = true; clearTimeout(timer) })
 </template>
 
 <style scoped>
+.route-sample{display:flex;align-items:center;gap:.5rem 1rem;flex-wrap:wrap;padding:.75rem;margin-block:.6rem;border-radius:var(--radius-control);background:var(--surface);border:1px solid var(--border);font-size:.88rem}
+.route-sample small{color:var(--muted)}
 .direct, section, form, article { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 section {
   padding: clamp(14px, 2vw, 24px);

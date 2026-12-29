@@ -56,6 +56,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/mobile/enrollment/exchange": advPublic,
 
 	"/api/v1/mobile/session":                       advMember,
+	"/api/v1/client/capabilities":                  advMember,
 	"/api/v1/bootstrap":                            advMember,
 	"/api/v1/account/password":                     advMember,
 	"/api/v1/account/contact":                      advMember,
@@ -136,6 +137,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/homesim/wireguard":           advAdmin,
 	"/api/v1/settings/homesim/dht":                 advAdmin,
 	"/api/v1/settings/direct":                      advAdmin,
+	"/api/v1/settings/direct/probe":                advAdmin,
 	"/api/v1/settings/direct/pairing":              advAdmin,
 	"/api/v1/settings/direct/peers":                advAdmin,
 	"/api/v1/settings/direct/messages":             advAdmin,

@@ -1,4 +1,8 @@
 const zh = {
+  probe: '检测配对连接',
+  lastRoute:'最近一次传输', switched:'切换时间', roundTrip:'请求往返',
+  carriers: { nkn:'NKN 加密中继', peer:'配对 NAS 中继', direct:'直连', unreachable:'不可达' } as Record<string,string>,
+  switches: {lan:'优先使用局域网', direct:'直连可用', waiting:'暂时不可达，等待恢复', recovered:'已恢复直连', direct_unavailable:'直连未建立或无应答', relay_unavailable:'直连与 NKN 均不可用'} as Record<string,string>,
   title: 'NAS 直连',
   intro: '和另一台 NasSimHub 互相转交新短信和未接来电。两台 NAS 通过公共 BT 网络找到对方，数据加密后直接传送，不需要公网 IP 或中间服务器。',
   enable: '开启 NAS 直连', enableHint: '关闭时不占用端口，也不联网。',
@@ -42,6 +46,10 @@ const zh = {
   loading: '正在读取…', retry: '重试', failed: '操作未完成：{error}', demo: '演示模式，没有保存。'
 }
 const en: typeof zh = {
+  probe: 'Check paired route',
+  lastRoute:'Last transfer', switched:'Switched', roundTrip:'Request round trip',
+  carriers: { nkn:'Encrypted NKN relay', peer:'Paired NAS relay', direct:'Direct', unreachable:'Unreachable' },
+  switches: {lan:'Local network preferred', direct:'Direct available', waiting:'Unreachable, waiting to recover', recovered:'Direct connection restored', direct_unavailable:'Direct unavailable or unanswered', relay_unavailable:'Direct and NKN unavailable'},
   title: 'NAS direct link',
   intro: 'Pass new messages and missed calls to another NasSimHub. The two find each other on the public BitTorrent network and send encrypted data directly, with no public IP or server in between.',
   enable: 'Turn on the direct link', enableHint: 'While off, it opens no port and makes no connection.',

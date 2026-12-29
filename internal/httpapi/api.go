@@ -695,6 +695,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.nassimhubNodeUpdateRollback)
 	case "/api/v1/mobile/session":
 		api.getOnly(response, request, api.mobileSession)
+	case "/api/v1/client/capabilities":
+		api.getOnly(response, request, api.clientCapabilities)
 	case "/api/v1/bootstrap":
 		api.getOnly(response, request, api.bootstrap)
 	case "/api/v1/about":
@@ -913,6 +915,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.dhtSettingsHandler(response, request)
 	case "/api/v1/settings/direct":
 		api.directSettings(response, request)
+	case "/api/v1/settings/direct/probe":
+		api.postOnly(response, request, api.directProbe)
 	case "/api/v1/settings/direct/pairing":
 		api.directPairing(response, request)
 	case "/api/v1/settings/direct/peers":

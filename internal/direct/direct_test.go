@@ -235,6 +235,10 @@ func TestTwoNASPairConnectAndShareMessages(t *testing.T) {
 	home.share(office)
 	home.sms("first", "你好")
 	message := office.expect("你好")
+	eventually(t, "direct response sampled", func() bool {
+		s := home.peer(office).Route
+		return s != nil && s.Path != "nkn" && s.Path != "peer" && s.RoundTrip != nil
+	})
 	if message.Sender != "+12025550106" || message.PeerName != "家里" || message.Kind != store.NotificationIncomingSMS {
 		t.Fatalf("message = %+v", message)
 	}
@@ -291,6 +295,28 @@ func TestMessagesWaitForTheOtherNASAndSurviveItsRestart(t *testing.T) {
 	eventually(t, "nothing is left", func() bool { return home.peer(office).Waiting == 0 })
 }
 
+func TestRouteChangesRestoreDirectAfterRelay(t *testing.T) {
+	r := &Runtime{present: map[string]*presence{}}
+	record := func(path string) *RouteSample {
+		start := time.Now().Add(-time.Millisecond)
+		if path == "unreachable" {
+			start = time.Time{}
+		}
+		r.routeResult("other", path, start)
+		return r.present["other"].route
+	}
+	if s := record("unreachable"); s.RoundTrip != nil || s.Reason != "waiting" {
+		t.Fatal(s)
+	}
+	if s := record("nkn"); s.RoundTrip == nil || s.Reason != "direct_unavailable" {
+		t.Fatal(s)
+	}
+	sw := record("lan")
+	if sw.Reason != "recovered" || !record("lan").Changed.Equal(sw.Changed) {
+		t.Fatal("lost recovery event")
+	}
+}
+
 func TestNKNCarriesSealedMessagesWhenNoDirectPathExists(t *testing.T) {
 	t.Parallel()
 	_, bootstrap := dhttest.Start(t)
@@ -307,10 +333,23 @@ func TestNKNCarriesSealedMessagesWhenNoDirectPathExists(t *testing.T) {
 		eventually(t, "the port is gone", func() bool { return !n.status().Running })
 	}
 	home.share(office)
+	if err := home.runtime.Probe(t.Context(), office.runtime.identity.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := home.runtime.Probe(t.Context(), office.runtime.identity.id); !errors.Is(err, ErrProbeBusy) {
+		t.Fatal("unbounded probes")
+	}
+	if err := home.runtime.Probe(t.Context(), "other"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("unpaired probe")
+	}
 	home.sms("relayed", "绕路")
 	office.expect("绕路")
 	// The answer may still be on its way back.
 	eventually(t, "the other way is shown", func() bool { return home.peer(office).Relayed })
+	eventually(t, "NKN reply sampled", func() bool {
+		s := home.peer(office).Route
+		return s != nil && s.Path == "nkn" && s.Reason == "direct_unavailable" && s.RoundTrip != nil
+	})
 	if got := home.peer(office); got.State == StateConnected {
 		t.Fatalf("status claims a direct connection: %+v", got)
 	}

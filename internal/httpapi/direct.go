@@ -68,6 +68,33 @@ func (api *API) directSettings(w http.ResponseWriter, r *http.Request) {
 	api.writeDirectStatus(w, r)
 }
 
+func (api *API) directProbe(w http.ResponseWriter, r *http.Request) {
+	probe, ok := api.direct.(interface {
+		Probe(context.Context, string) error
+	})
+	if !ok {
+		writeError(w, 503, "direct_unavailable", "NAS 直连不可用", "")
+		return
+	}
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decodeJSONBody(w, r, &in) {
+		return
+	}
+	err := probe.Probe(r.Context(), in.ID)
+	switch {
+	case errors.Is(err, direct.ErrProbeBusy):
+		writeError(w, 429, "route_busy", "请稍后再试", "")
+	case errors.Is(err, direct.ErrDisabled), errors.Is(err, direct.ErrInvalid):
+		api.directFailed(w, r, err)
+	case err != nil:
+		writeError(w, 504, "route_unavailable", "未收到配对设备的应答", "")
+	default:
+		api.writeDirectStatus(w, r)
+	}
+}
+
 func (api *API) writeDirectStatus(w http.ResponseWriter, r *http.Request) {
 	status, err := api.direct.Status(r.Context())
 	if err != nil {

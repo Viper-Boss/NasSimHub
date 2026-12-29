@@ -4,6 +4,7 @@ import { API_ROOT, fixtureMode, get, writeJSON } from './client'
 
 export interface DirectSettings { enabled: boolean; name: string; listen_port: number; relay: boolean }
 export interface DirectPeer {
+  route?: { path: string; at: string; changed: string; reason: string; round_trip_ms?: number }
   id: string
   name: string
   check_code: string
@@ -80,6 +81,10 @@ async function change(path: string, method: 'POST' | 'PUT' | 'DELETE', input: un
 }
 
 export const loadDirect = async () => fixtureMode ? structuredClone(demo) : status(await get(root))
+export async function probeDirect(id: string) {
+  if (fixtureMode) throw new Error('demo')
+  return status(await writeJSON(root + '/probe','POST',{ id },200,undefined,45000))
+}
 export const saveDirect = (settings: DirectSettings) => change('', 'PUT', settings)
 export const startDirectPairing = (code: string) => change('/pairing', 'POST', { code })
 export const cancelDirectPairing = () => change('/pairing', 'DELETE', {})

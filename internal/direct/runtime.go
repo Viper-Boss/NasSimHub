@@ -42,6 +42,7 @@ var (
 
 	ErrTooManyPeers = errors.New("已达到可配对数量上限")
 	ErrDisabled     = errors.New("直连功能已关闭")
+	ErrProbeBusy    = errors.New("route check already requested")
 	ErrInvalid      = errors.New("设置无效")
 
 	retryDelays = []time.Duration{15 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute}
@@ -85,11 +86,13 @@ type peer struct {
 }
 
 type presence struct {
-	heard   time.Time // by any path
-	relayed time.Time
-	stored  time.Time
-	busy    bool // a delivery round is running
-	again   bool
+	probeAfter time.Time
+	route      *RouteSample
+	heard      time.Time // by any path
+	relayed    time.Time
+	stored     time.Time
+	busy       bool // a delivery round is running
+	again      bool
 }
 
 type Runtime struct {
@@ -324,7 +327,11 @@ func (r *Runtime) start(ctx context.Context, port uint16) (*endpoint, error) {
 func (r *Runtime) connected(id string, conn *quic.Conn) {
 	ctx, cancel := context.WithTimeout(conn.Context(), 10*time.Second)
 	defer cancel()
-	_, _ = request(ctx, conn, message{Kind: kindHello, At: time.Now().Unix(), NKN: r.relayAddress()})
+	start := time.Now()
+	if _, err := request(ctx, conn, message{Kind: kindHello, At: start.Unix(), NKN: r.relayAddress()}); err != nil {
+		return
+	}
+	r.routeResult(id, directKind(conn), start)
 	r.contacted(id, "", false)
 	if err := r.repository.HastenDirectDeliveries(ctx, id, time.Now()); err != nil && ctx.Err() == nil {
 		r.logger.Warn("waiting messages could not be resumed", "error", err)
@@ -386,6 +393,8 @@ func (r *Runtime) handle(id string, m message, direct bool) answer {
 		r.contacted(id, "", false)
 	}
 	switch {
+	case m.Kind == kindProbe:
+		return answer{OK: true}
 	case m.Kind == kindHello && direct:
 		r.contacted(id, m.NKN, false)
 		return answer{OK: true}
@@ -571,13 +580,18 @@ func (r *Runtime) send(ctx context.Context, id string, m message) (answer, strin
 	m.At = time.Now().Unix()
 	if conn := r.connection(id); conn != nil {
 		try, stop := context.WithTimeout(ctx, 10*time.Second)
+		start := time.Now()
 		result, err := request(try, conn, m)
 		stop()
 		if err == nil {
+			r.routeResult(id, directKind(conn), start)
 			return result, "direct", nil
 		}
 	}
 	result, err := r.sendRelayed(ctx, id, m)
+	if err != nil && ctx.Err() != context.Canceled {
+		r.routeResult(id, "unreachable", time.Time{})
+	}
 	return result, "relayed", err
 }
 
@@ -743,6 +757,7 @@ type PairingView struct {
 }
 
 type PeerStatus struct {
+	Route      *RouteSample  `json:"route,omitempty"`
 	ID         string        `json:"id"`
 	Name       string        `json:"name"`
 	CheckCode  string        `json:"check_code"`
@@ -816,6 +831,9 @@ func (r *Runtime) Status(ctx context.Context) (Status, error) {
 			view.LastSeen = &last
 		}
 		view.Relayed = time.Since(seen[p.ID].relayed) < relayFresh
+		if !p.Ended && settings.Enabled {
+			view.Route = seen[p.ID].route
+		}
 		status.Peers = append(status.Peers, view)
 	}
 	return status, nil
