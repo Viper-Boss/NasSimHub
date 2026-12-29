@@ -26,11 +26,12 @@ func (m *Manager) IncomingPlan(line string) IncomingPlan {
 		if r.LineID != line || len(r.Ring) == 0 {
 			continue
 		}
+		r, _ = r.effective(time.Now())
 		groups, interval := r.stages()
 		result := IncomingPlan{Action: r.NoAnswer, RingTime: time.Duration(len(groups)) * interval}
 		if g := m.gateway; g != nil {
 			g.mu.Lock()
-			result.Busy = g.busy[line] || g.paused
+			result.Busy = g.busy[line] || g.paused || len(g.noAnswerBlocked[line]) > 0
 			g.mu.Unlock()
 		}
 		return result

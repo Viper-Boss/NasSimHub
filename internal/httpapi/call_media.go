@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/human-agent65535/modemdeck/internal/callmedia"
 	"github.com/human-agent65535/modemdeck/internal/mediaapp"
 	"github.com/human-agent65535/modemdeck/internal/mobilepairing"
 	"github.com/human-agent65535/modemdeck/internal/rtcconfig"
@@ -41,6 +42,31 @@ func (api *API) callMediaExchange(
 	callID string,
 ) {
 	if !api.requireCallAccess(response, request, callID) {
+		return
+	}
+	if request.Method == http.MethodGet && request.URL.Query().Get("quality") == "1" {
+		response.Header().Set("Cache-Control", "no-store")
+		if api.callLeases == nil || isMobileRequest(request) {
+			writeError(response, http.StatusForbidden, "permission_denied", "Browser owner required", "")
+			return
+		}
+		holder, err := api.callLeaseHolder(request.Context())
+		if err == nil {
+			err = api.callLeases.Require(request.Context(), callID, holder)
+		}
+		if err != nil {
+			api.writeCallLeaseError(response, request, "authorize media quality", err)
+			return
+		}
+		if source, ok := api.callMedia.(interface {
+			PCMQuality(string) (callmedia.PCMQuality, bool)
+		}); ok {
+			if metrics, ok := source.PCMQuality(callID); ok {
+				writeJSON(response, http.StatusOK, metrics)
+				return
+			}
+		}
+		writeJSON(response, http.StatusOK, nil)
 		return
 	}
 	switch request.Method {

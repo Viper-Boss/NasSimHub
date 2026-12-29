@@ -750,6 +750,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMCallFilter(response, request)
 	case "/api/v1/followups":
 		api.postOnly(response, request, api.followups)
+	case "/api/v1/voicemail":
+		api.postOnly(response, request, api.voicemail)
 	case "/api/v1/daily":
 		api.postOnly(response, request, api.daily)
 	case "/api/v1/messages/library":

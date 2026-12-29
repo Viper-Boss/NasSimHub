@@ -18,6 +18,8 @@ import {
 } from '@lucide/vue'
 import { canRequestHandoff, handoff } from '../state/callHandoff'
 const DeskHandoff = defineAsyncComponent(() => import('./DeskHandoff.vue'))
+const PhoneControls = defineAsyncComponent(() => import('./PhoneControls.vue'))
+import { phoneWords } from '../i18n/phoneWords'
 import { PhoneHangup } from './PhoneHangupIcon'
 import {
   showActiveCallForLine,
@@ -134,11 +136,13 @@ const occupied = computed(
   () => Boolean(session.value?.control_state === 'occupied' && !terminal.value)
 )
 const occupiedLabel = computed(() =>
+  session.value?.held_by_me ? phoneWords(locale.value).held :
   session.value?.direction === 'incoming'
     ? t('calls.answeredElsewhere')
     : t('calls.lineInUse')
 )
 const occupiedDescription = computed(() =>
+  session.value?.held_by_me ? phoneWords(locale.value).heldHint :
   session.value?.direction === 'incoming'
     ? t('calls.answeredElsewhereDescription')
     : t('calls.lineInUseDescription')
@@ -361,12 +365,15 @@ onBeforeUnmount(() => {
           <button v-for="(other,index) in callState.sessions" :key="other.id" type="button"
             :aria-pressed="session?.id===other.id"
             :disabled="callState.busy || callState.owned || !(canRequestHandoff(other) ||
+              (other.held_by_me && session?.held_by_me) ||
               (other.control_state === 'available' && other.direction === 'incoming' && other.phase === 'ringing'))"
             @click="showActiveCallForLine(other.line_id,other.id)">
             {{queueLabel(other.line_id,index)}}
-            · {{other.phase==='ringing'&&other.direction==='incoming'&&other.control_state==='available'?(fleetWord(locale,'ringing')):(fleetWord(locale,'busy'))}}
+            · {{other.held_by_me ? phoneWords(locale).held : other.phase==='ringing'&&other.direction==='incoming'&&(other.control_state==='available'||other.waiting_for_me)?(fleetWord(locale,'ringing')):(fleetWord(locale,'busy'))}}
           </button>
         </div>
+        <PhoneControls v-if="session && !dtmfOpen && (session.phase==='active' || callState.sessions.some(c=>c.held_by_me))"
+          :key="session.id" :session="session" />
         <div class="call-surface__identity">
           <CommunicationAvatar
             channel="call"

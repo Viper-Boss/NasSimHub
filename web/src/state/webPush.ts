@@ -278,6 +278,10 @@ export async function threadReference(key: string): Promise<string> {
 async function openNotification(router: Router, target: string): Promise<void> {
   const url = new URL(target, location.origin)
   const reference = url.searchParams.get('push')
+  if (url.pathname === '/calls' && url.searchParams.get('voicemail') === '1') {
+    await router.push('/calls?voicemail=1')
+    return
+  }
   if (url.pathname !== '/messages' || !reference) {
     await router.push(url.pathname)
     return

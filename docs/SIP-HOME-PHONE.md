@@ -2,7 +2,10 @@
 
 NasSimHub 使用独立的 Asterisk PJSIP 交换机接入标准 SIP 电话。家庭分机之间的通话由 Asterisk 完成，SIM 外呼和来电通过 NasSimHub 的现有线路权限、通话租约和双向 PCM 媒体服务进行。
 
-[转接到手机的条件与限制 / Mobile transfer requirements](SIP-HANDOFF.md)
+- [总机、振铃时段与路由预览 / Switchboard and schedules](SIP-RING-SCHEDULE.md)
+- [跨端接力、保持与等待 / Transfers and local hold](SIP-HANDOFF.md)
+- [家庭语音信箱 / Family voicemail](operations/family-voicemail.md)
+- [本机交换机验收与实机检查表 / PBX acceptance](acceptance/home-pbx.md)
 
 ## 家庭组网
 

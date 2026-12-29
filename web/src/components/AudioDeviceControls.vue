@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch, useId } from 'vue'
+import { mediaWords } from '../i18n/mediaPath'
+import { useSpeakerTest } from '../state/speakerTest'
+import { callMediaState, reconnectCallInput } from '../state/callMedia'
 import { AlertCircle, LoaderCircle, Mic, Square, Volume2 } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -25,7 +28,10 @@ const props = withDefaults(
   }
 )
 
-const { t } = useI18n()
+const { t,locale } = useI18n()
+const words=computed(()=>mediaWords(locale.value))
+const {status:speakerTest,stop:stopSpeaker,toggle:toggleSpeaker}=useSpeakerTest()
+const testLabel=useId()
 const missingInput = computed(() => inputDeviceMissing())
 const missingOutput = computed(() => outputDeviceMissing())
 const microphoneTestRunning = computed(
@@ -82,15 +88,20 @@ function useDefaultOutput(): void {
 }
 
 function toggleMicrophoneTest(): void {
+  stopSpeaker()
   if (microphoneTestRunning.value) stopMicrophoneTest()
   else void startMicrophoneTest()
 }
+
+watch(()=>[audioState.selectedOutputID,audioState.callVolume,missingOutput.value,callMediaState.callID],
+  ()=>stopSpeaker(),{flush:'sync'})
 
 onMounted(() => {
   if (props.refreshOnMount) void refreshAudioDevices()
 })
 
 onBeforeUnmount(() => {
+  stopSpeaker()
   stopMicrophoneTest()
 })
 </script>
@@ -144,9 +155,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <section class="microphone-test" aria-labelledby="microphone-test-title">
+    <section class="microphone-test" :aria-labelledby="testLabel">
       <div>
-        <strong id="microphone-test-title">{{ t('audio.microphoneTest') }}</strong>
+        <strong :id="testLabel">{{ t('audio.microphoneTest') }}</strong>
         <small v-if="audioState.microphoneTestStatus === 'active'">
           {{ t('common.durationSeconds', { count: audioState.microphoneTestSeconds }) }}
         </small>
@@ -164,7 +175,6 @@ onBeforeUnmount(() => {
       <button
         class="secondary-button microphone-test__button"
         type="button"
-        :disabled="audioState.microphoneTestStatus === 'requesting'"
         @click="toggleMicrophoneTest"
       >
         <LoaderCircle
@@ -179,6 +189,20 @@ onBeforeUnmount(() => {
       <p v-if="audioState.microphoneTestError" class="field-error">
         {{ audioState.microphoneTestError }}
       </p>
+      <p v-else-if="audioState.microphoneAccessStatus==='denied'" class="field-error">{{ words.denied }}</p>
+      <button v-if="callMediaState.status==='active' && !callMediaState.inputRunning && !callMediaState.muted"
+        type="button" class="text-button" :disabled="missingInput || audioState.inputRoutingStatus==='switching'"
+        @click="reconnectCallInput">{{words.reconnect}}</button>
+    </section>
+
+    <section class="microphone-test">
+      <button type="button" class="secondary-button microphone-test__button"
+        :disabled="missingOutput || microphoneTestRunning" @click="toggleSpeaker">
+        <Square v-if="speakerTest==='playing'" :size="14" />
+        <Volume2 v-else :size="15" />
+        {{speakerTest==='playing'?words.playing:words.speaker}}
+      </button>
+      <small role="status">{{speakerTest==='idle'||speakerTest==='playing'?words.localOnly:words[speakerTest]}}</small>
     </section>
 
     <p v-if="audioState.devicesStatus === 'error'" class="audio-device-controls__error" role="alert">

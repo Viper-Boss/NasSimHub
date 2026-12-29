@@ -49,6 +49,7 @@ var (
 
 type Repository interface {
 	QueueDueReminders(context.Context, time.Time) error
+	ExpireVoiceNotes(context.Context, time.Time) error
 	WebPushAudience(context.Context) ([]store.WebPushDelivery, error)
 	WebPushIdentity(context.Context) (store.WebPushIdentity, bool, error)
 	ReplaceWebPushIdentity(context.Context, store.WebPushIdentity) error
@@ -303,6 +304,9 @@ func (runtime *Runtime) nextSweep(ctx context.Context) time.Duration {
 }
 
 func (runtime *Runtime) drain(ctx context.Context) {
+	if err := runtime.repository.ExpireVoiceNotes(ctx, runtime.now()); err != nil && ctx.Err() == nil {
+		runtime.logger.Warn("Mailbox cleanup unavailable", "error", err)
+	}
 	if err := runtime.repository.QueueDueReminders(ctx, runtime.now()); err != nil && ctx.Err() == nil {
 		runtime.logger.Warn("Reminder queue unavailable", "error", err)
 	}
@@ -472,6 +476,10 @@ func (runtime *Runtime) AnnounceRemote(ctx context.Context, message store.Direct
 }
 
 func notificationFor(delivery store.WebPushDelivery, now time.Time) notification {
+	if delivery.EventType == store.NotificationVoicemail {
+		return notification{Kind: "voicemail", Tag: delivery.EventKey, Language: delivery.Subscription.Language,
+			Silent: quiet(delivery.Subscription, now), At: delivery.OccurredAt.UnixMilli()}
+	}
 	if delivery.EventType == store.NotificationReminder {
 		// Never include a number, sender, message, line or internal record ID.
 		return notification{Kind: "reminder", Tag: delivery.EventKey, Language: delivery.Subscription.Language,

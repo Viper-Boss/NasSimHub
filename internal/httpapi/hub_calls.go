@@ -170,6 +170,18 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 	if !valid || live.Assistant != opt.Assistant || live.Mailbox != opt.Mailbox || live.LocalVoiceASR != opt.LocalVoiceASR || live.Greeting != opt.Greeting || (action == "answer" && api.pausedForLine(c.LineID, true, time.Now())) {
 		return
 	}
+	// The same greeting, pause rules and exclusive lease cover both the
+	// administrator inbox and delegated per-SIM family mailboxes.
+	var revision string
+	if action == "answer" && opt.Mailbox {
+		if repo, ok := api.repository.(familyMailboxStore); ok {
+			revision, err = repo.ActiveMailbox(check, c.LineID)
+			if err != nil {
+				h.event("warning", "家庭信箱已满或收件人失去授权，保留人工接听")
+				return
+			}
+		}
+	}
 	owner := calllease.Owner{HolderID: "assistant-" + uuid.NewString(), SubjectID: "nas-assistant"}
 	if _, err = api.callLeases.ClaimFor(check, c.ID, owner); err != nil {
 		return
@@ -200,6 +212,14 @@ func (api *API) hubHandleCall(ctx context.Context, c store.Call, action string, 
 		return
 	}
 	if !h.config().answering() {
+		return
+	}
+	if revision != "" {
+		if !h.config().Mailbox || api.deliverFamilyNote(ctx, c.LineID, revision, hubWave(rate, samples)) != nil {
+			h.event("warning", "家庭留言未保存，请核对信箱容量、收件人及线路权限")
+		} else {
+			h.event("ok", "家庭留言已保存")
+		}
 		return
 	}
 	api.storeVoicemail(ctx, c.ID, hubWave(rate, samples), opt)

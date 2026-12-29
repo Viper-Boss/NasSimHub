@@ -2,8 +2,8 @@ export const statuses: Record<string,string> = {failed:'失败',unknown:'待核�
 
 export function dailyCopy(zh:boolean) {
   const labels = zh ?
-  {contact:'联系人',sms:'短信',call:'通话',recording:'录音转录',chat:'聊天',device:'设备',offline:'离线',system:'系统',upgrade:'升级',missed:'未接来电'} :
-  {contact:'Contacts',sms:'SMS',call:'Calls',recording:'Transcripts',chat:'Chat',device:'Devices',offline:'Offline',system:'System',upgrade:'Updates',missed:'Missed calls'}
+  {contact:'联系人',sms:'短信',call:'通话',recording:'录音转录',chat:'聊天',device:'设备',offline:'离线',system:'系统',upgrade:'升级',missed:'未接来电',voicemail:'语音留言'} :
+  {contact:'Contacts',sms:'SMS',call:'Calls',recording:'Transcripts',chat:'Chat',device:'Devices',offline:'Offline',system:'System',upgrade:'Updates',missed:'Missed calls',voicemail:'Voicemail'}
   return { labels,
     title: zh ? '通知中心' : 'Notifications',
     placeholder: zh ? '搜索联系人、短信正文、通话、设备…' : 'Search contacts, SMS, calls, devices…',

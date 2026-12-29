@@ -103,6 +103,8 @@ function foregroundPriority(session: CallSession): number {
   ) {
     return 1
   }
+  // After transferring the foreground call away, keep our parked SIM reachable.
+  if (session.held_by_me && session.phase === 'active') return 1.5
   if (session.control_state === 'occupied') return 2
   return 3
 }
@@ -479,6 +481,11 @@ async function finishCallMutation(): Promise<void> {
 export async function reconcileCallHeartbeat(): Promise<void> {
   if (!runtimeStarted) return
   void renewActiveCallLease()
+  for (const held of callState.sessions) {
+    if (held.held_by_me && held.phase === 'active') {
+      void gateway.renewCallLease(held.id).catch(() => { /* The next snapshot reconciles expiry. */ })
+    }
+  }
   if (!runtimeStarted || callState.busy) return
   if (callState.sessions.length || callState.reservations.length) {
     await requestActiveCallRefresh()

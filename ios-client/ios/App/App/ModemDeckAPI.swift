@@ -1112,8 +1112,8 @@ final class ModemDeckAPIClient {
         }
     }
 
-    func handoff(callID: String, action: String, ticket: String? = nil) async throws -> ModemDeckHandoffReceipt {
-        struct Payload: Encodable { let action: String; let ticket: String? }
+    func handoff(callID: String, action: String, ticket: String? = nil, target: String? = nil) async throws -> ModemDeckHandoffReceipt {
+        struct Payload: Encodable { let action: String; let ticket: String?; let target: String? }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let id = callID.addingPercentEncoding(withAllowedCharacters: allowed), !id.isEmpty else {
             throw ModemDeckAPIError.invalidResponse
@@ -1122,7 +1122,7 @@ final class ModemDeckAPIClient {
             ModemDeckHandoffReceipt.self,
             path: "/api/v1/calls/\(id)/handoff",
             method: "POST",
-            body: try encoder.encode(Payload(action: action, ticket: ticket))
+            body: try encoder.encode(Payload(action: action, ticket: ticket, target: target))
         )
     }
 

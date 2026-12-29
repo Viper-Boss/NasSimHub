@@ -227,6 +227,8 @@ let refreshPromise: Promise<void> | undefined
 let startupAccessAttempted = false
 let startupAccessPromise: Promise<void> | undefined
 let microphonePermissionGranted = false
+let observedPermission: PermissionStatus | undefined
+let permissionGeneration = 0
 // Call media, waiting tones, and notifications can route at the same time.
 // Only a newer request for the same element should cancel an in-flight request.
 const outputApplyGenerations = new WeakMap<HTMLMediaElement, number>()
@@ -299,9 +301,10 @@ export function outputDeviceMissing(): boolean {
 }
 
 export function setSelectedAudioInput(deviceID: string): void {
+  if(deviceID.trim()!==audioState.selectedInputID)stopMicrophoneTest()
   audioState.selectedInputID = deviceID.trim()
   persistDeviceID(INPUT_STORAGE_KEY, audioState.selectedInputID)
-  updateInputSelectionStatus()
+  updateInputSelectionStatus(false)
 }
 
 export function setSelectedAudioOutput(deviceID: string): void {
@@ -387,6 +390,7 @@ export function refreshAudioDevices(): Promise<void> {
       }
       updateInputSelectionStatus()
       updateOutputSelectionStatus()
+      if (selectedDeviceMissing('input') && microphoneTestStream) stopMicrophoneTest()
     } catch (error) {
       audioState.devicesStatus = 'error'
       audioState.devicesError =
@@ -406,10 +410,15 @@ async function refreshAudioDevicesAfterPermission(): Promise<void> {
 
 async function microphonePermissionState(): Promise<PermissionState | undefined> {
   if (!navigator.permissions?.query) return undefined
+  const generation=permissionGeneration
   try {
     const status = await navigator.permissions.query({
       name: 'microphone' as PermissionName
     })
+    if(deviceListenerActive && generation===permissionGeneration && !observedPermission) {
+      observedPermission=status
+      status.addEventListener?.('change', onPermissionChange)
+    }
     return status.state
   } catch {
     return undefined
@@ -479,7 +488,7 @@ export function initializeBrowserAudio(): Promise<void> {
       for (const track of temporaryStream?.getTracks() || []) track.stop()
       await refreshAudioDevicesAfterPermission()
 
-      if (permissionGranted) {
+      if (permissionGranted && microphonePermissionGranted) {
         if (audioState.devicesStatus === 'error') {
           audioState.microphoneAccessStatus = 'error'
           audioState.microphoneAccessError =
@@ -498,13 +507,24 @@ export function initializeBrowserAudio(): Promise<void> {
 }
 
 function onDeviceChange(): void {
-  void refreshAudioDevices()
+  void refreshAudioDevicesAfterPermission()
+}
+
+function onPermissionChange() {
+  const permission=observedPermission?.state
+  if(!permission)return
+  microphonePermissionGranted=permission==='granted'
+  audioState.microphoneAccessStatus=permission
+  audioState.microphoneAccessError=''
+  if(!microphonePermissionGranted)stopMicrophoneTest()
+  void refreshAudioDevicesAfterPermission()
 }
 
 export function initializeAudioDevices(): void {
   if (deviceListenerActive || !navigator.mediaDevices?.addEventListener) return
   navigator.mediaDevices.addEventListener('devicechange', onDeviceChange)
   deviceListenerActive = true
+  void microphonePermissionState()
 }
 
 export function shutdownAudioDevices(): void {
@@ -512,6 +532,9 @@ export function shutdownAudioDevices(): void {
     navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange)
   }
   deviceListenerActive = false
+  permissionGeneration++
+  observedPermission?.removeEventListener?.('change',onPermissionChange)
+  observedPermission=undefined
   stopMicrophoneTest()
 }
 
@@ -659,9 +682,19 @@ export async function startMicrophoneTest(): Promise<void> {
     }
 
     microphoneTestStream = stream
+    microphonePermissionGranted=true
+    audioState.microphoneAccessStatus='granted'
+    audioState.microphoneAccessError=''
+    stream.getAudioTracks()[0]?.addEventListener?.('ended',()=>{
+      if(token!==microphoneTestGeneration)return
+      stopMicrophoneTest()
+      audioState.microphoneTestError=translate('runtime.microphoneUnavailable')
+      onDeviceChange()
+    },{once:true})
     const context = new AudioContext()
     microphoneTestContext = context
     await context.resume()
+    if(token!==microphoneTestGeneration)return
     const analyser = context.createAnalyser()
     analyser.fftSize = 256
     const gain = context.createGain()
@@ -704,5 +737,9 @@ export async function startMicrophoneTest(): Promise<void> {
     audioState.microphoneTestLevel = 0
     audioState.microphoneTestSeconds = 0
     audioState.microphoneTestError = microphoneTestError(error)
+    if(error instanceof DOMException&&error.name==='NotAllowedError') {
+      microphonePermissionGranted=false
+      audioState.microphoneAccessStatus='denied'
+    }
   }
 }

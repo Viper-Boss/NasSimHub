@@ -37,6 +37,16 @@ const sms = {
   from: '演示联系人', line: '主卡', body: '演示短信', at: 1
 }
 
+test('voicemail alerts omit caller previews and open the family inbox', async () => {
+  const sw = worker()
+  await sw.push({ ...sms, kind: 'voicemail', tag: 'voicemail-test' })
+  const [item] = sw.shown
+  assert.equal(item.title, '收到一条语音留言')
+  assert.equal(item.body.includes(sms.body), false)
+  await sw.click(item)
+  assert.deepEqual(sw.opened, ['/calls?voicemail=1'])
+})
+
 test('reminders remain private even with legacy SMS preview fields and open the task list', async () => {
   const sw = worker()
   await sw.push({ ...sms, kind: 'reminder', tag: 'followup-demo' })

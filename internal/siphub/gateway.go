@@ -16,15 +16,18 @@ import (
 )
 
 type Gateway struct {
-	config    Configuration
-	backend   airsimgw.Backend
-	ari       *ariClient
-	logger    *slog.Logger
-	mu        sync.Mutex
-	busy      map[string]bool
-	channels  map[string]*phoneLeg
-	paused    bool
-	connected atomic.Bool
+	connectionCtx   context.Context
+	config          Configuration
+	backend         airsimgw.Backend
+	ari             *ariClient
+	logger          *slog.Logger
+	mu              sync.Mutex
+	busy            map[string]bool
+	channels        map[string]*phoneLeg
+	channelLines    map[string]string
+	noAnswerBlocked map[string]map[string]bool
+	paused          bool
+	connected       atomic.Bool
 }
 
 type phoneLeg struct {
@@ -68,6 +71,7 @@ func (g *Gateway) register(id string) *phoneLeg {
 func (g *Gateway) unregister(id string) {
 	g.mu.Lock()
 	delete(g.channels, id)
+	delete(g.channelLines, id)
 	g.mu.Unlock()
 }
 
@@ -153,9 +157,12 @@ func (g *Gateway) serveConnection(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(parent)
+	g.mu.Lock()
+	g.connectionCtx = ctx
+	g.mu.Unlock()
 	g.connected.Store(true)
 	defer g.connected.Store(false)
-	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() { cancel(); _ = conn.Close(); workers.Wait() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -205,6 +212,7 @@ func (g *Gateway) serveConnection(parent context.Context) error {
 }
 
 func (g *Gateway) outbound(parent context.Context, line, number, phoneID string, leg *phoneLeg, extension string) {
+	g.trackLine(phoneID, line)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	go func() {
@@ -276,6 +284,13 @@ func (g *Gateway) watchLine(ctx context.Context, route LineRoute) {
 					delete(seen, id)
 				}
 			}
+			g.mu.Lock()
+			for id := range g.noAnswerBlocked[identity.LineID] {
+				if !live[id] {
+					delete(g.noAnswerBlocked[identity.LineID], id)
+				}
+			}
+			g.mu.Unlock()
 		}
 		select {
 		case <-ctx.Done():
@@ -309,11 +324,27 @@ func (g *Gateway) inbound(parent context.Context, route LineRoute, call airsimgw
 	identity := g.identity(route.LineID)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	// hubCalls may answer only after SIP has exhausted the full plan. An
+	// interrupted ring or failed authorization must not count as no answer.
+	g.mu.Lock()
+	if g.noAnswerBlocked == nil {
+		g.noAnswerBlocked = map[string]map[string]bool{}
+	}
+	if g.noAnswerBlocked[route.LineID] == nil {
+		g.noAnswerBlocked[route.LineID] = map[string]bool{}
+	}
+	g.noAnswerBlocked[route.LineID][call.ID] = true
+	g.mu.Unlock()
 	if g.backend.Authorize(ctx, identity) != nil {
 		return
 	}
-	phone := g.ringStages(ctx, identity, route, call)
+	phone, unanswered := g.ringStagesOutcome(ctx, identity, route, call)
 	if phone == nil {
+		if unanswered && ctx.Err() == nil {
+			g.mu.Lock()
+			delete(g.noAnswerBlocked[route.LineID], call.ID)
+			g.mu.Unlock()
+		}
 		return
 	}
 	defer g.dropPhone(phone)
@@ -432,6 +463,12 @@ func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, 
 		return err
 	}
 	defer pcm.Close()
+	return g.connectBridge(ctx, identity, callID, phoneID, leg, extension, pcm, nil)
+}
+
+// For reverse calls the new SIP leg and its RTP endpoint must exist before
+// the old browser peer gives up either call control or audio.
+func (g *Gateway) connectBridge(ctx context.Context, identity airsimgw.Identity, callID, phoneID string, leg *phoneLeg, extension string, pcm airsimgw.PCMStream, take func() (airsimgw.PCMStream, error)) error {
 	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return err
@@ -466,6 +503,13 @@ func (g *Gateway) connectMedia(ctx context.Context, identity airsimgw.Identity, 
 	}
 	if err = g.ari.addToBridge(ctx, bridgeID, phoneID, mediaID); err != nil {
 		return err
+	}
+	if take != nil {
+		pcm, err = take()
+		if err != nil {
+			return err
+		}
+		defer pcm.Close()
 	}
 	mediaCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

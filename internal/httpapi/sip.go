@@ -43,6 +43,28 @@ func (api *API) sipSettings(response http.ResponseWriter, request *http.Request)
 			return
 		}
 		writeJSON(response, http.StatusOK, map[string]any{"available": true, "status": api.sipManager.Snapshot(request.Context())})
+	case http.MethodPost:
+		var input struct {
+			Route siphub.LineRoute `json:"route"`
+			When  string           `json:"when"`
+		}
+		if !decodeJSONBody(response, request, &input) {
+			return
+		}
+		principal, ok := auth.PrincipalFromContext(request.Context())
+		if !ok || principal.Role != auth.RoleAdmin || !slices.Contains(principal.AllowedLineIDs, input.Route.LineID) {
+			writeError(response, http.StatusForbidden, "line_not_assigned", "SIP owner must be assigned the selected SIM", "")
+			return
+		}
+		if !api.requireLineAccess(response, request, input.Route.LineID) {
+			return
+		}
+		preview, err := siphub.PreviewRoute(input.Route, input.When)
+		if err != nil {
+			writeError(response, http.StatusBadRequest, "invalid_sip_configuration", "Invalid route, schedule or local time", "")
+			return
+		}
+		writeJSON(response, http.StatusOK, preview)
 	case http.MethodPut:
 		if api.sipManager == nil {
 			writeError(response, http.StatusServiceUnavailable, "sip_not_configured", "SIP service is not configured on this host", "")
@@ -52,7 +74,7 @@ func (api *API) sipSettings(response http.ResponseWriter, request *http.Request)
 			Revision      string               `json:"revision"`
 			Configuration siphub.Configuration `json:"configuration"`
 		}
-		if !decodeJSONBody(response, request, &input) {
+		if !decodeJSONBodyWithLimit(response, request, &input, 256<<10) {
 			return
 		}
 		principal, ok := auth.PrincipalFromContext(request.Context())
@@ -83,7 +105,7 @@ func (api *API) sipSettings(response http.ResponseWriter, request *http.Request)
 			writeJSON(response, http.StatusOK, map[string]any{"available": true, "status": api.sipManager.Snapshot(request.Context()), "issued_passwords": issued})
 		}
 	default:
-		response.Header().Set("Allow", "GET, PUT")
-		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET and PUT are supported", "")
+		response.Header().Set("Allow", "GET, POST, PUT")
+		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "Only GET, POST and PUT are supported", "")
 	}
 }

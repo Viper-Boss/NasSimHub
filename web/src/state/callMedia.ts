@@ -242,13 +242,21 @@ async function createMicrophonePipeline(
     meter.fftSize = 1024
     limiter.connect(meter)
     const samples = new Float32Array(meter.fftSize)
+    const input=capture.getAudioTracks()[0]
+    input?.addEventListener?.('ended',()=>{
+      if(microphonePipeline?.context!==context)return
+      callMediaState.inputRunning=false
+      markAudioInputError(translate('runtime.microphoneUnavailable'))
+      void refreshAudioDevices()
+    },{once:true})
     const meterTimer = window.setInterval(() => {
       if (microphonePipeline?.context !== context) return
       meter.getFloatTimeDomainData(samples)
       let peak = 0
       for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
       callMediaState.inputLevel = callMediaState.muted ? 0 : Math.min(100, Math.round(peak * 100))
-      callMediaState.inputRunning = context.state === 'running' && track.enabled
+      callMediaState.inputRunning = context.state === 'running' && track.enabled &&
+        !!input && input.readyState!=='ended' && !input.muted && input.enabled
       callMediaState.inputDevice = capture.getAudioTracks()[0]?.label || ''
     }, 100)
     return { capture, context, source, gain, limiter, destination, track, meter, meterTimer }
@@ -356,22 +364,25 @@ function waitForICEGathering(connection: RTCPeerConnection): Promise<void> {
   })
 }
 
+let playRevision=0
 async function playRemoteAudio(): Promise<void> {
   const element = remoteAudio
   if (!element) return
   element.volume = audioState.callVolume / 100
-  if (!(await applySelectedAudioOutput(element))) {
+  const revision=++playRevision
+  const applied=await applySelectedAudioOutput(element)
+  if(revision!==playRevision || remoteAudio!==element)return
+  if (!applied) {
     element.pause()
-    callMediaState.playbackBlocked = false
+    callMediaState.playbackBlocked = true
     return
   }
-  if (remoteAudio !== element) return
   await element.play().then(
     () => {
-      callMediaState.playbackBlocked = false
+      if(revision===playRevision&&remoteAudio===element)callMediaState.playbackBlocked = false
     },
     () => {
-      callMediaState.playbackBlocked = true
+      if(revision===playRevision&&remoteAudio===element)callMediaState.playbackBlocked = true
     }
   )
 }
@@ -379,7 +390,7 @@ async function playRemoteAudio(): Promise<void> {
 function attachRemoteAudio(stream: MediaStream): void {
   if (!remoteAudio) {
     remoteAudio = document.createElement('audio')
-    remoteAudio.autoplay = true
+    remoteAudio.autoplay = false
     remoteAudio.setAttribute('playsinline', '')
     remoteAudio.hidden = true
     document.body.append(remoteAudio)
@@ -903,6 +914,9 @@ async function replaceCallInput(deviceID: string): Promise<void> {
       .find(candidate => candidate.track?.kind === 'audio')
     if (!newTrack || !sender) throw new Error(translate('runtime.microphoneTrackMissing'))
 
+    // Switching an unplugged headset must never unmute a private call.
+    for(const track of replacement.getAudioTracks())track.enabled=!callMediaState.muted
+    newTrack.enabled=!callMediaState.muted
     await sender.replaceTrack(newTrack)
     if (
       token !== inputReplaceGeneration ||
@@ -919,7 +933,8 @@ async function replaceCallInput(deviceID: string): Promise<void> {
     replacement = undefined
     replacementPipeline = undefined
     stopMicrophonePipeline(pipeline)
-    callMediaState.muted = false
+    for(const track of localStream.getAudioTracks())track.enabled=!callMediaState.muted
+    newTrack.enabled=!callMediaState.muted
     markAudioInputActive()
     void refreshAudioDevices()
   } catch (error) {
@@ -928,6 +943,10 @@ async function replaceCallInput(deviceID: string): Promise<void> {
     if (token !== inputReplaceGeneration || callID !== currentCallID) return
     markAudioInputError(mediaError(error))
   }
+}
+
+export function reconnectCallInput() {
+  if(peer && localStream && currentCallID) queueCallInputReplacement(audioState.selectedInputID)
 }
 
 function queueCallInputReplacement(deviceID: string): void {
@@ -955,6 +974,20 @@ export async function releaseCallMediaForSessionEnd(): Promise<void> {
   shutdownCallMedia()
   if (ownership?.claimed) await ownership.cleanup
 }
+
+watch(
+  () => audioState.microphoneAccessStatus,
+  (state,previous)=>{
+    if(!localStream||!currentCallID)return
+    if(state==='denied'||(state==='prompt'&&previous==='granted')) {
+      inputReplaceGeneration++
+      queuedInputDeviceID=undefined
+      for(const track of localStream.getAudioTracks())track.stop()
+      callMediaState.inputRunning=false
+      markAudioInputError(translate('runtime.microphoneUnauthorized'))
+    }
+  }, {flush:'sync'}
+)
 
 watch(
   () => [audioState.selectedOutputID, audioState.devicesRevision] as const,

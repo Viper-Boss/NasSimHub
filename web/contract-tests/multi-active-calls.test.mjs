@@ -79,6 +79,15 @@ test('foreground selection prefers owned, then answerable, then occupied calls',
   )
 })
 
+test('after B transfers, my held SIM A remains reachable ahead of B, below incoming C', () => {
+  const a = call({ id:'a', line_id:'sim-a', phase:'active', control_state:'occupied', held_by_me:true })
+  const b = call({ id:'b', line_id:'sim-b', phase:'active', control_state:'occupied' })
+  const c = call({ id:'c', line_id:'sim-c' })
+  assert.equal(selectForegroundSession([b, a], b.id)?.id, a.id)
+  assert.equal(selectForegroundSession([b, a, c], b.id)?.id, c.id)
+  assert.equal(selectForegroundSession([{...b, control_state:'owned'}, a], a.id)?.id, b.id)
+})
+
 test('foreground remains stable among calls with the same priority', () => {
   const first = call({
     id: 'call-first',

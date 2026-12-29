@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { fixtureMode, writeJSON } from '../../api/client'
 import { sessionState } from '../../state/session'
 
-export type Kind = 'contact' | 'sms' | 'call' | 'device' | 'recording' | 'chat' | 'missed' | 'offline' | 'upgrade' | 'system'
+export type Kind = 'contact' | 'sms' | 'call' | 'device' | 'recording' | 'chat' | 'missed' | 'offline' | 'upgrade' | 'system' | 'voicemail'
 export interface DailyRow {
   kind: Kind
   id: string

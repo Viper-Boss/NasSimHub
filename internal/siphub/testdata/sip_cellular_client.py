@@ -129,13 +129,14 @@ def incoming(a,b,c,d,trigger):
  calls=calls[1:]
  exchange([(ua,ua.rtp_target(msg),expected) for ua,msg,expected in calls])
  print("SIM A phone retained audio until client commit, then SIM B continued",flush=True)
- # Hang up from the phones using the incoming dialog's reversed parties.
- for ua,msg,expected in calls:
-  fields=msg[1]
-  uri=fields["contact"].strip("<>").split(";")[0]
-  ua.request("BYE",uri,fields["call-id"],1,fields["to"]+";tag="+ua.tag,fields["from"])
- for ua,_,_ in calls:ua.response(200)
- time.sleep(.4)
+ # The cellular call vanishes without a SIP hangup from this phone.
+ pathlib.Path(trigger+".drop-b").touch()
+ bye=b.receive_method("BYE")
+ assert bye[1]["call-id"]==calls[0][1][1]["call-id"]
+ b.respond(bye,200,"OK")
+ time.sleep(.6)
+ outbound([(b,"910012",2500)])
+ print("Abrupt SIM B loss released its exact phone dialog and allowed redial",flush=True)
 
 a=UA("201","FixtureSip201Only2026")
 b=UA("202","FixtureSip202Only2026")
@@ -150,4 +151,16 @@ try:
  c.register();d.register()
  incoming(a,b,c,d,sys.argv[1])
  print("Two inbound SIMs rang the intended extensions",flush=True)
+ pathlib.Path(sys.argv[1]+".return").touch()
+ refused=c.receive_invite()
+ c.respond(refused,486,"Busy Here",to_tag=c.tag)
+ c.receive_method("ACK")
+ accepted=a.receive_invite()
+ a.respond(accepted,200,"OK",body=a.sdp(),to_tag=a.tag)
+ a.receive_method("ACK")
+ exchange([(a,a.rtp_target(accepted),1200)])
+ pathlib.Path(sys.argv[1]+".end-return").touch()
+ returned_bye=a.receive_method("BYE")
+ a.respond(returned_bye,200,"OK")
+ print("Rejected transfer kept source; accepted reverse transfer delivered audio",flush=True)
 finally:a.close();b.close();c.close();d.close()

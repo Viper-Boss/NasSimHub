@@ -50,15 +50,16 @@ type Extension struct {
 }
 
 type LineRoute struct {
-	GroupID       string   `json:"group_id,omitempty"`
-	NoAnswer      string   `json:"no_answer,omitempty"`
-	LineID        string   `json:"line_id"`
-	Selector      int      `json:"selector"`
-	Ring          []string `json:"ring"`
-	Sequential    bool     `json:"sequential,omitempty"`
-	RingSeconds   int      `json:"ring_seconds,omitempty"`
-	Fallback      []string `json:"fallback,omitempty"`
-	AllowTransfer bool     `json:"allow_transfer,omitempty"`
+	Schedule      *RingSchedule `json:"schedule,omitempty"`
+	GroupID       string        `json:"group_id,omitempty"`
+	NoAnswer      string        `json:"no_answer,omitempty"`
+	LineID        string        `json:"line_id"`
+	Selector      int           `json:"selector"`
+	Ring          []string      `json:"ring"`
+	Sequential    bool          `json:"sequential,omitempty"`
+	RingSeconds   int           `json:"ring_seconds,omitempty"`
+	Fallback      []string      `json:"fallback,omitempty"`
+	AllowTransfer bool          `json:"allow_transfer,omitempty"`
 }
 
 func (c Configuration) Validate() error {
@@ -156,6 +157,9 @@ func (c Configuration) Validate() error {
 			}
 			seen[extension] = true
 		}
+		if err := route.validateSchedule(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -224,6 +228,7 @@ func (c Configuration) clone() Configuration {
 		c.Extensions[i].AllowedLines = slices.Clone(c.Extensions[i].AllowedLines)
 	}
 	for i := range c.Lines {
+		c.Lines[i].Schedule = c.Lines[i].Schedule.clone()
 		c.Lines[i].Ring = slices.Clone(c.Lines[i].Ring)
 		c.Lines[i].Fallback = slices.Clone(c.Lines[i].Fallback)
 	}

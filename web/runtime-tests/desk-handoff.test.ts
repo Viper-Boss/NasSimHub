@@ -34,7 +34,7 @@ it('renders only the short code and requires a separate click after the desk pho
     props: { session: callState.session, now: Date.now() },
     global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN' })] }
   })
-  expect(panel.get('button').text()).toBe('获取座机转接码')
+  expect(panel.get('button').text()).toBe('获取接力码')
   await panel.get('button').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
   expect(panel.text()).toContain('**345678#')
@@ -47,7 +47,7 @@ it('renders only the short code and requires a separate click after the desk pho
   await panel.get('button').trigger('click')
   expect(syncCallMedia).toHaveBeenCalledWith(callState.session, 'private-ticket')
   await panel.get('button.cancel').trigger('click')
-  expect(panel.get('button').text()).toBe('获取座机转接码')
+  expect(panel.get('button').text()).toBe('获取接力码')
   expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'cancel', ticket: 'private-ticket' })
   panel.unmount()
 })

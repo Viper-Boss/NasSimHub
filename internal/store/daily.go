@@ -71,6 +71,13 @@ func (s *Store) DailyCommunications(ctx context.Context, action, term string) ([
    ORDER BY m.id DESC LIMIT 6`
 		args = append(append([]any{term}, args...), term, term, p.UserID, term)
 	case "notices":
+		notes, err := s.VoiceNotes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range notes[:min(60, len(notes))] {
+			out = append(out, DailyItem{Kind: "voicemail", ID: n.ID, Line: n.Line, At: n.Created})
+		}
 		query = `SELECT * FROM (SELECT 'sms',CAST(m.id AS TEXT),m.line_id,m.peer,'',` + smsAt + ` AS stamp FROM sms m
    WHERE m.deleted_at IS NULL AND m.type=1 AND ` + sms + ` ORDER BY m.id DESC LIMIT 60)
    UNION ALL SELECT * FROM (SELECT 'missed',ch.id,ch.line_id,ch.remote_number,'',` + callAt + ` AS stamp

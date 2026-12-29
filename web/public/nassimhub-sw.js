@@ -7,7 +7,9 @@ async function showPush(data) {
   let message = {}
   try { message = data.json() ?? {} } catch { /* A notification must still be shown. */ }
   const zh = message.language ? message.language === 'zh' : navigator.language.startsWith('zh')
-  const label = message.kind === 'reminder'
+  const label = message.kind === 'voicemail'
+    ? (zh ? '收到一条语音留言' : 'New voicemail')
+    : message.kind === 'reminder'
     ? (zh ? '通信待办已到期' : 'Follow-up due')
     : message.kind === 'missed'
     ? (zh ? '未接来电' : 'Missed call')
@@ -17,7 +19,7 @@ async function showPush(data) {
   const hint = message.kind === 'test'
     ? (zh ? '关闭网页后也能收到新短信和未接来电。' : 'New messages and missed calls arrive even when this page is closed.')
     : (zh ? '点按打开 NasSimHub 查看' : 'Open NasSimHub to view it')
-  const from = message.kind === 'reminder' ? '' : [message.from, message.line].filter(Boolean).join(' · ')
+  const from = message.kind === 'reminder' || message.kind === 'voicemail' ? '' : [message.from, message.line].filter(Boolean).join(' · ')
   // An open page already alerted with the same tag; replace it quietly.
   // Always show something: browsers withdraw permission from silent pushes.
   const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
@@ -30,7 +32,7 @@ async function showPush(data) {
     silent: Boolean(message.silent || watching),
     timestamp: message.at || Date.now(),
     data: {
-      path: message.kind === 'reminder' ? '/center/followups' : message.remote ? '/network/direct' : message.kind === 'missed'
+      path: message.kind === 'voicemail' ? '/calls?voicemail=1' : message.kind === 'reminder' ? '/center/followups' : message.remote ? '/network/direct' : message.kind === 'missed'
         ? '/calls'
         : /^[a-f0-9]{16}$/.test(message.thread) ? '/messages?push=' + message.thread
           : message.kind === 'test' ? '/center/companion' : '/messages'

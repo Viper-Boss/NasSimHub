@@ -174,19 +174,23 @@ type harness struct {
 	now     time.Time
 }
 
-func freeAddress(t *testing.T) string {
+func freeAddresses(t *testing.T) (string, string, string) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var addresses [3]string
+	for i := range addresses {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		addresses[i] = listener.Addr().String()
 	}
-	defer listener.Close()
-	return listener.Addr().String()
+	return addresses[0], addresses[1], addresses[2]
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	control, pcm, pairing := freeAddress(t), freeAddress(t), freeAddress(t)
+	control, pcm, pairing := freeAddresses(t)
 	gateway, err := New(Config{
 		ControlAddress: control, PCMAddress: pcm, PairingAddress: pairing,
 		StatePath: filepath.Join(t.TempDir(), "airsim.json"),

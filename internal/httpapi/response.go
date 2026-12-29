@@ -76,6 +76,9 @@ type messagesResponse struct {
 
 type callSessionResponse struct {
 	HandoffAvailable bool    `json:"handoff_available,omitempty"`
+	HeldByMe         bool    `json:"held_by_me,omitempty"`
+	WaitingForMe     bool    `json:"waiting_for_me,omitempty"`
+	LocalHold        bool    `json:"local_hold,omitempty"`
 	ID               string  `json:"id"`
 	LineID           string  `json:"line_id"`
 	Direction        string  `json:"direction"`

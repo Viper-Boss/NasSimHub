@@ -47,11 +47,18 @@ func (p *PendingHandoff) stage(id, token string) (*callLifetime, *mediaOwner, er
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	current := c.owners[id]
-	if current == nil || current.token != p.sourceToken || current.token == token || current.ctx.Err() != nil {
+	if current == nil || p.sourceToken == "" || current.token == token || current.ctx.Err() != nil {
 		return nil, nil, ErrCallInUse
 	}
-	link, ok := current.session.(*PCMLink)
-	if !ok || link.ctx.Err() != nil {
+	expected := current.token
+	if _, web := current.session.(*Session); web {
+		expected = current.handoffID
+	}
+	if expected != p.sourceToken {
+		return nil, nil, ErrCallInUse
+	}
+	_, _, alive := sourceMedia(current)
+	if !alive {
 		return nil, nil, ErrCallInUse
 	}
 	lifetime, err := c.activeLifetimeLocked(id)
@@ -102,14 +109,15 @@ func (p *PendingHandoff) Switch(transfer func(swap func() error) error) (bool, e
 	if c.closed || c.owners[s.callID] != p.source || c.lifetimes[s.callID] != p.lifetime || p.lifetime.ctx.Err() != nil {
 		return false, ErrCanceled
 	}
-	link := p.source.session.(*PCMLink)
-	if link.hub != s.hub {
+	hub, gate, alive := sourceMedia(p.source)
+	if !alive || hub != s.hub {
 		return false, ErrCallInUse
 	}
 	err := transfer(func() error {
-		link.uplink.Lock()
-		defer link.uplink.Unlock()
-		if p.closed || link.ctx.Err() != nil || s.ctx.Err() != nil || s.peer.ConnectionState() != webrtc.PeerConnectionStateConnected {
+		gate.Lock()
+		defer gate.Unlock()
+		_, _, alive := sourceMedia(p.source)
+		if p.closed || !alive || s.ctx.Err() != nil || s.peer.ConnectionState() != webrtc.PeerConnectionStateConnected {
 			return ErrCanceled
 		}
 		select {
@@ -126,7 +134,7 @@ func (p *PendingHandoff) Switch(transfer func(swap func() error) error) (bool, e
 		p.next.connected = true
 		c.owners[s.callID] = p.next
 		p.closed = true
-		link.cancel()
+		p.source.session.stop(nil)
 		return nil
 	})
 	if !p.closed {

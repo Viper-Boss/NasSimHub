@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/human-agent65535/modemdeck/internal/airsimgw"
@@ -22,8 +23,10 @@ var ErrSettingsBusy = errors.New("SIP calls or another configuration update are 
 var ErrSettingsStale = errors.New("SIP configuration was changed by another administrator")
 
 type EndpointStatus struct {
-	Number string `json:"number"`
-	State  string `json:"state"`
+	Number   string   `json:"number"`
+	State    string   `json:"state"`
+	Activity string   `json:"activity"`
+	Lines    []string `json:"lines,omitempty"`
 }
 
 type Snapshot struct {
@@ -31,6 +34,7 @@ type Snapshot struct {
 	Revision      string           `json:"revision"`
 	Connected     bool             `json:"connected"`
 	Endpoints     []EndpointStatus `json:"endpoints"`
+	Plans         []RingPreview    `json:"plans"`
 }
 
 // Manager owns an optional dedicated local Asterisk instance. Its two
@@ -119,6 +123,10 @@ func (m *Manager) stage(config Configuration) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Do not activate a generation that the bounded startup reader cannot load.
+	if len(data) > 256<<10 {
+		return "", ErrInvalidConfig
+	}
 	file, err := os.OpenFile(filepath.Join(directory, "config.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
@@ -194,22 +202,16 @@ func (m *Manager) Close() {
 func (m *Manager) Snapshot(ctx context.Context) Snapshot {
 	m.mu.Lock()
 	result := Snapshot{Configuration: m.config.Redacted(), Revision: m.revision, Endpoints: []EndpointStatus{}}
+	g := m.gateway
 	if m.gateway != nil {
 		result.Connected = m.gateway.connected.Load()
 	}
 	m.mu.Unlock()
-	var endpoints []struct {
-		Technology string `json:"technology"`
-		Resource   string `json:"resource"`
-		State      string `json:"state"`
+	now := time.Now()
+	for _, r := range result.Configuration.Lines {
+		result.Plans = append(result.Plans, r.preview(now))
 	}
-	if m.ari.request(ctx, http.MethodGet, "/endpoints/PJSIP", nil, &endpoints) == nil {
-		for _, endpoint := range endpoints {
-			if _, ok := result.Configuration.Extension(endpoint.Resource); ok {
-				result.Endpoints = append(result.Endpoints, EndpointStatus{Number: endpoint.Resource, State: endpoint.State})
-			}
-		}
-	}
+	result.Endpoints = m.endpointStates(ctx, result.Configuration, g)
 	return result
 }
 

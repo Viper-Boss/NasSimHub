@@ -321,6 +321,10 @@ func (s *Store) webPushRows(ctx context.Context, condition string, limit int, ar
 				WHERE access.user_id = user.id AND access.line_id = event.line_id
 			) THEN 1 ELSE 0 END,
 			CASE event.event_type
+				WHEN 'sip_voicemail' THEN EXISTS (
+				  SELECT 1 FROM sip_voicemail v WHERE v.id=event.resource_id
+				   AND v.owner=user.id AND v.line_id=event.line_id AND v.expires>unixepoch()*1000
+				)
 				WHEN 'followup_due' THEN EXISTS (
 					SELECT 1 FROM communication_reminder_events reminder
 					JOIN communication_followups f ON f.owner=reminder.owner

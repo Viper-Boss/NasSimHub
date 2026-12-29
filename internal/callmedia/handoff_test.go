@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+func TestHandoffSourceExpiresAcrossWebReconnect(t *testing.T) {
+	ctx := t.Context()
+	core := &Core{owners: map[string]*mediaOwner{}}
+	reconnect := func() string {
+		core.owners["call"] = &mediaOwner{token: "same-browser", ctx: ctx, connected: true, session: &Session{ctx: ctx}}
+		return core.WebSource("call")
+	}
+	old := reconnect()
+	if old == "" || old != core.WebSource("call") || reconnect() == old {
+		t.Fatal("source ID must identify exactly one peer")
+	}
+	p := &PendingHandoff{core: core, sourceToken: old}
+	_, _, err := p.stage("call", "new-browser")
+	assertErrorIs(t, err, ErrCallInUse)
+	_, err = core.MoveToPCM("call", old, "new-phone", func(func() error) error { t.Fatal("stale invitation reached transfer"); return nil })
+	assertErrorIs(t, err, ErrCallInUse)
+}
+
 func TestHandoffRequiresLivePCMAndRTP(t *testing.T) {
 	ctx := context.Background()
 	core, open, _ := testCore(t, testFormat(8000))

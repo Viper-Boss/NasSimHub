@@ -858,12 +858,12 @@ private struct ModemDeckDeskHandoffView: View {
                         Text(sourceLine(target)).foregroundStyle(.secondary)
                         if !ticket.isEmpty {
                             if invited {
-                                Text(text("座机已授权，可在本机接听。", "Desk phone approved. Accept on this device."))
+                                Text(text("原设备已授权，可在本机接听。", "Transfer approved. Accept on this device."))
                                 Button(text("在本机接听", "Accept here")) { receiving = true }
                                     .disabled(receiving || Date() >= deadline)
                             } else {
-                                Text(text("在通话中的座机上按", "On the desk phone in this call, dial"))
-                                Text(verbatim: "**\(code)#").font(.title.monospacedDigit().bold())
+                                Text(verbatim: code).font(.title.monospacedDigit().bold())
+                                Text(verbatim: text("在原通话的网页或手机上输入这六位数字。座机请按 **\(code)#。", "Enter these six digits on the original web or mobile call. On a desk phone, dial **\(code)#."))
                             }
                             Text(deadline, style: .timer).font(.subheadline.monospacedDigit())
                         }
@@ -881,13 +881,13 @@ private struct ModemDeckDeskHandoffView: View {
                             }
                         }
                     } header: {
-                        Text(text("选择座机通话以获取转接码", "Choose a desk call to get a transfer code"))
+                        Text(text("选择通话以获取转接码", "Choose a call to get a transfer code"))
                     }
                 }
                 if busy || receiving { ProgressView() }
                 if !message.isEmpty { Text(message) }
             }
-            .navigationTitle(text("座机转接", "Desk phone transfer"))
+            .navigationTitle(text("接收转接", "Receive transfer"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -917,7 +917,7 @@ private struct ModemDeckDeskHandoffView: View {
                     } else {
                         calls = try await controller.api.availableDeskCalls()
                         if calls.isEmpty {
-                            message = text("暂无可转接的座机通话。", "No eligible desk calls.")
+                            message = text("暂无可转接的通话。网页或手机请先发起转接。", "No available calls. On web or mobile, start a transfer first.")
                         }
                     }
                 } catch {
@@ -1077,7 +1077,7 @@ struct ModemDeckCallsView: View {
             ModemDeckPageHeader(title: controller.text("通话", "Calls"))
             if controller.bootstrap?.capabilities.webrtcAudio == true {
                 Button { showingHandoff = true } label: {
-                    Label(controller.text("接收座机转接", "Receive desk call"), systemImage: "phone.arrow.down.left")
+                    Label(controller.text("接收转接", "Receive transfer"), systemImage: "phone.arrow.down.left")
                         .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .sheet(isPresented: $showingHandoff) { ModemDeckDeskHandoffView(controller: controller) }
@@ -2495,6 +2495,132 @@ struct ModemDeckRecordingDetailView: View {
     }
 }
 
+private struct ModemDeckOfferView: View {
+    @ObservedObject var controller: ModemDeckSessionController
+    @ObservedObject var callController: ModemDeckCallController
+    let callID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var target = ""
+    @State private var deadline: Date?
+    @State private var invited = false
+    @State private var busy = false
+    @State private var message = ""
+
+    private func text(_ zh: String, _ en: String) -> String { controller.text(zh, en) }
+
+    private var current: Bool {
+        guard let active = callController.call else { return false }
+        return active.callID == callID && active.state == "active" && !active.testCall
+    }
+
+    private var validTarget: Bool {
+        let pattern = deadline == nil ? "^[1-8][0-9]{2,3}$" : "^[0-9]{6}$"
+        return target.range(of: pattern, options: .regularExpression) == target.startIndex..<target.endIndex
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let expiry = deadline {
+                    Section {
+                        Text(expiry, style: .timer).font(.headline.monospacedDigit())
+                        if invited {
+                            Text(text("已邀请，等待对方接听。", "Invitation sent. Waiting for an answer."))
+                        } else {
+                            Text(text("在另一台手机或网页上选择「接收转接」，选中本次通话，将显示的六位码输入这里。", "Choose Receive transfer on another phone or browser, select this call, then enter its six-digit code here."))
+                            TextField(text("六位转接码", "Six-digit code"), text: $target).keyboardType(.numberPad)
+                            Button(text("邀请接听", "Invite to answer")) { Task { await send("invite") } }
+                                .disabled(!validTarget)
+                        }
+                    }
+                    .task(id: expiry) {
+                        let seconds = min(90, max(0, expiry.timeIntervalSinceNow))
+                        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                        guard !Task.isCancelled, deadline == expiry else { return }
+                        deadline = nil
+                        invited = false
+                        target = ""
+                        message = text("转接已超时，可重新发起。", "Transfer expired. You can start again.")
+                    }
+                } else {
+                    Section {
+                        TextField(text("座机分机号（3 到 4 位）", "Desk extension (3–4 digits)"), text: $target)
+                            .keyboardType(.numberPad)
+                        Button(text("呼叫分机", "Ring extension")) { Task { await send("desk") } }
+                            .disabled(!validTarget)
+                    }
+                    Button(text("转到网页或另一台手机", "Transfer to web or another phone")) {
+                        Task { await send("offer") }
+                    }
+                }
+                if busy { ProgressView() }
+                if !message.isEmpty { Text(message).foregroundStyle(.orange) }
+                Text(text("对方接听前，请保持当前通话。", "Stay on this call until the other device answers."))
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(busy || !current || callController.busy)
+            .navigationTitle(text("转接通话", "Transfer call"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(deadline == nil ? text("关闭", "Close") : text("撤销转接", "Withdraw")) {
+                        if deadline == nil { dismiss() }
+                        else { Task { await send("withdraw") } }
+                    }
+                    .disabled(busy)
+                }
+            }
+        }
+        .interactiveDismissDisabled(busy || (deadline != nil && message.isEmpty))
+        .task(id: deadline) {
+            guard let expiry = deadline else { return }
+            let delay = max(0, min(90, expiry.timeIntervalSinceNow))
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            catch { return }
+            guard !Task.isCancelled, deadline == expiry else { return }
+            deadline = nil
+            invited = false
+            target = ""
+            message = text("接力窗口已过期，请核对当前通话后再试。", "Transfer window expired. Check the active call before retrying.")
+        }
+        .onChange(of: current) { live in if !live { dismiss() } }
+    }
+
+    @MainActor
+    private func send(_ action: String) async {
+        guard current, !busy, !callController.busy else { return }
+        let needsTarget = action == "desk" || action == "invite"
+        guard !needsTarget || validTarget,
+              (action == "invite" || action == "withdraw") == (deadline != nil),
+              action != "invite" || (!invited && (deadline ?? .distantPast) > Date()) else { return }
+        busy = true
+        message = ""
+        defer { busy = false }
+        do {
+            let receipt = try await controller.api.handoff(callID: callID, action: action, target: needsTarget ? target : nil)
+            guard current else { return }
+            switch (action, receipt.state) {
+            case ("desk", "accepted"), ("withdraw", "cancelled"):
+                deadline = nil
+                dismiss()
+            case ("offer", "offered"):
+                guard let expiry = receipt.deadline else { throw ModemDeckAPIError.invalidResponse }
+                deadline = expiry
+                target = ""
+            case ("invite", "invited"):
+                guard deadline != nil else { return }
+                invited = true
+                target = ""
+            default:
+                throw ModemDeckAPIError.invalidResponse
+            }
+        } catch {
+            if current {
+                message = text("未确认转接结果，请检查目标和网络。无需挂断原通话。", "Transfer unconfirmed. Check the target and connection. Keep this call open.")
+            }
+        }
+    }
+}
+
 struct ModemDeckActiveCallView: View {
     let call: ModemDeckPresentedCall
     @ObservedObject var controller: ModemDeckSessionController
@@ -2502,6 +2628,7 @@ struct ModemDeckActiveCallView: View {
 
     @State private var showingKeypad = false
     @State private var dtmfDigits = ""
+    @State private var transferCall: ModemDeckPresentedCall?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isRinging: Bool { call.state == "ringing" }
@@ -2573,6 +2700,9 @@ struct ModemDeckActiveCallView: View {
         .onChange(of: canSendDTMF) { available in
             if !available { showingKeypad = false }
         }
+        .sheet(item: $transferCall) { source in
+            ModemDeckOfferView(controller: controller, callController: callController, callID: source.callID)
+        }
     }
 
     private var callBackground: some View {
@@ -2618,15 +2748,26 @@ struct ModemDeckActiveCallView: View {
                     )
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else if isActive {
-                    ModemDeckCallControl(
-                        title: call.muted
-                            ? controller.text("取消静音", "Unmute")
-                            : controller.text("静音", "Mute"),
-                        icon: call.muted ? "mic.slash.fill" : "mic.fill",
-                        selected: call.muted,
-                        disabled: callController.muteBusy
-                    ) {
-                        Task { await callController.setMuted(!call.muted) }
+                    HStack(spacing: 34) {
+                        ModemDeckCallControl(
+                            title: call.muted
+                                ? controller.text("取消静音", "Unmute")
+                                : controller.text("静音", "Mute"),
+                            icon: call.muted ? "mic.slash.fill" : "mic.fill",
+                            selected: call.muted,
+                            disabled: callController.muteBusy
+                        ) {
+                            Task { await callController.setMuted(!call.muted) }
+                        }
+                        if !call.testCall {
+                            ModemDeckCallControl(
+                                title: controller.text("转接", "Transfer"),
+                                icon: "phone.arrow.up.right",
+                                disabled: callController.busy
+                            ) {
+                                transferCall = call
+                            }
+                        }
                     }
                 }
 
@@ -2748,7 +2889,7 @@ struct ModemDeckActiveCallView: View {
                 : controller.text("ModemDeck 测试通话", "ModemDeck Test Call")
         }
         if call.direction == "handoff" && !isActive {
-            return controller.text("正在连接座机通话…", "Connecting desk phone audio…")
+            return controller.text("正在连接转接通话…", "Connecting transferred audio…")
         }
         switch call.state {
         case "ringing": return controller.text("来电", "Incoming Call")

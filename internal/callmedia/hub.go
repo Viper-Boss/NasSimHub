@@ -103,6 +103,7 @@ func (s *DuplexSubscription) fail(err error) {
 }
 
 type mediaHub struct {
+	counters pcmCounters
 	callID   string
 	format   PCMFormat
 	endpoint MediaEndpoint
@@ -257,6 +258,9 @@ func (h *mediaHub) offerPCM(frame []byte) (bool, error) {
 		return false, ErrEndpointUnavailable
 	}
 	if len(h.uplink) == cap(h.uplink) {
+		h.counters.mu.Lock()
+		h.counters.dropped++
+		h.counters.mu.Unlock()
 		return false, nil
 	}
 	h.uplink <- append([]byte(nil), frame...)
@@ -356,6 +360,7 @@ func (h *mediaHub) playbackWorker() {
 			h.initiate(fmt.Errorf("write PCM endpoint: %w", ErrEndpointIO))
 			return
 		}
+		h.counters.frame(&h.counters.playback, time.Now(), h.format.FrameDuration)
 		h.rememberPlayed(frame)
 		select {
 		case <-ticker.C:
@@ -393,6 +398,7 @@ func (h *mediaHub) captureWorker() {
 			h.initiate(fmt.Errorf("read PCM endpoint: %w", ErrEndpointIO))
 			return
 		}
+		h.counters.frame(&h.counters.capture, time.Now(), h.format.FrameDuration)
 		sequence++
 		uplink := make([]byte, h.format.FrameBytes())
 		select {

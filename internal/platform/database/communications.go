@@ -6,6 +6,9 @@ import (
 )
 
 func ensureCommunications(ctx context.Context, db *sql.DB) error {
+	if err := ensureVoicemail(ctx, db); err != nil {
+		return err
+	}
 	_, err := db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS contact_dial_rules(
    owner TEXT PRIMARY KEY REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,

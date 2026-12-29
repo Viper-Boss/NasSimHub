@@ -59,6 +59,7 @@ type Core struct {
 }
 
 type callLifetime struct {
+	held   bool // guarded by Core.mu
 	ctx    context.Context
 	cancel context.CancelFunc
 }
@@ -73,6 +74,7 @@ type ownerSession interface {
 }
 
 type mediaOwner struct {
+	handoffID string // server-only identity, never reused by a reconnect
 	token     string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -720,6 +722,10 @@ func (c *Core) reserve(
 		return nil, nil, err
 	}
 	var superseded *mediaOwner
+	if lifetime.held {
+		c.mu.Unlock()
+		return nil, nil, ErrCallInUse
+	}
 	if existing := c.owners[callID]; existing != nil {
 		if existing.token != ownerToken {
 			c.mu.Unlock()

@@ -4,6 +4,8 @@ import { soundMeter, type DuplexReadings } from '../utils/voiceLevels'
 import { adaptiveAudio, levelHistory, readHistory, type LevelHistory } from './linkQuality'
 import { reactive, ref } from 'vue'
 import { sessionState } from './session'
+import { get, fixtureMode } from '../api/client'
+import { interruptionClock, pcmStats, readPath, type PathTiming } from '../utils/mediaPath'
 
 type Sample = {
   uplink?:{at:number;loss:number|null;jitter:number|null;delay:number|null}
@@ -11,7 +13,7 @@ type Sample = {
   delay:number|null; jitter:number|null; codec:string; path:string
   concealed:number|null; samples:number|null
 }
-export type Report = { sound?:DuplexReadings; timing?:MediaTiming; history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
+export type Report = { links?:PathTiming; sound?:DuplexReadings; timing?:MediaTiming; history?:LevelHistory; at:number; seconds:number; codec:string; path:string; delay:number|null; jitter:number|null; loss:number|null; concealment?:number|null; firstAudioMs?:number|null; issue:string; interruptions:number }
 function blank():Sample { return { rx:null, tx:null, lost:null, level:null, delay:null, jitter:null, codec:'', path:'', concealed:null, samples:null } }
 const ms=(v?:number)=>Number.isFinite(v)&&v!>=0?Math.round(v!*1000):null
 const count=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null
@@ -70,14 +72,14 @@ export function decodeStats(stats:RTCStatsReport):Sample {
   if(c?.mimeType)s.codec=String(c.mimeType).split('/').pop()!.toUpperCase()+(c.clockRate?' · '+c.clockRate/1000+' kHz':'')
   return s
 }
-const emptyMetrics=()=>({loss:null as number|null,concealment:null as number|null,firstAudioMs:null as number|null})
+const emptyMetrics=()=>({links:undefined as PathTiming|undefined,loss:null as number|null,concealment:null as number|null,firstAudioMs:null as number|null})
 export const quality=reactive({sound:undefined as DuplexReadings|undefined, ...blank(),...emptyMetrics(),active:false,muted:false,recording:false,blocked:false,issue:'',seconds:0,up:[] as (number|null)[],down:[] as (number|null)[],interruptions:0 })
 export const reports=ref<Report[]>([])
 let owner=''
 function key(){return 'nsh.quality.v1.'+sessionState.userID}
 export function loadReports(){
   owner=key()
-  try{const data=JSON.parse(sessionStorage.getItem(owner)??'[]');reports.value=Array.isArray(data)?data.filter(x=>x&&Number.isFinite(x.at)).slice(0,20).map(row=>({...row,timing:readTiming(row.timing),history:readHistory(row.history)})):[]}catch{reports.value=[]}
+  try{const data=JSON.parse(sessionStorage.getItem(owner)??'[]');reports.value=Array.isArray(data)?data.filter(x=>x&&Number.isFinite(x.at)).slice(0,20).map(row=>({...row,timing:readTiming(row.timing),history:readHistory(row.history),links:readPath(row.links)})):[]}catch{reports.value=[]}
 }
 export function clearReports(){reports.value=[];try{sessionStorage.removeItem(key())}catch{/* ephemeral */}}
 type AudioState={callID?:string;muted:boolean;inputLevel:number;inputRunning:boolean;playbackBlocked:boolean}
@@ -117,6 +119,21 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   const elapsed=()=>clock()/1000
   let statsLevel:number|null=null,statsAt=0,lastFeedback=0
   const packets=ratio(),samples=ratio()
+  const clockFaults=interruptionClock()
+  let pcm:PathTiming['pcm'], readingPCM=false,lastPCM=-Infinity
+  async function probePCM() {
+    if(!callID || sessionState.status!=='authenticated'||fixtureMode||readingPCM||user!==key())return
+    readingPCM=true
+    try {
+      const row=await get('/api/v1/calls/'+encodeURIComponent(callID)+'/media?quality=1')
+      if(!stopped && user===key() && callID===m.callID) {
+        pcm=pcmStats(row)
+        lastPCM=clock()
+      }
+    } catch { pcm=undefined } finally { readingPCM=false }
+  }
+  void probePCM()
+  const pcmTimer=setInterval(probePCM,3000)
   let noRx=0,noTx=0,delay=0,n=0,maxJitter:number|null=null
   Object.assign(quality,blank(),emptyMetrics(),{sound:undefined,active:true,muted:m.muted,recording:m.inputRunning,blocked:m.playbackBlocked,issue:'',up:[],down:[],seconds:0,interruptions:0})
   async function sample(){
@@ -183,6 +200,11 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
       }catch{source?.disconnect();meter=undefined;source=undefined}
     }
     const connected=getPeer()?.connectionState==='connected'
+    const nowMS=clock()
+    const fresh=Date.now()-statsAt<=2500
+    quality.links={...clockFaults(nowMS,m.playbackBlocked||(!m.muted&&!m.inputRunning),
+      !connected || (fresh && (noRx>=4 || (noTx>=4 && !m.muted)))),
+      pcm:nowMS-lastPCM<6500?pcm:undefined}
     if(!connected||Date.now()-statsAt>2500){
       quality.loss=quality.concealment=quality.delay=quality.jitter=null
     }
@@ -223,13 +245,13 @@ export function observeQuality(getPeer:()=>RTCPeerConnection|undefined,m:AudioSt
   },160)
   return ()=>{
     if(stopped)return
-    stopped=true;source?.disconnect();clearInterval(timer);clearInterval(levels)
+    stopped=true;source?.disconnect();clearInterval(timer);clearInterval(levels);clearInterval(pcmTimer)
     quality.active=false
     if(user!==key()||(!old&&!history.data.up.length))return
     const {codec,path,firstAudioMs,interruptions}=quality
     timing.spanMs=clock()
     const report={sound:quality.sound?{...quality.sound,upLoss,upJitter}:undefined,timing,codec,path,loss:packets.overall(),concealment:samples.overall(),firstAudioMs,interruptions,seconds:Math.round(elapsed()),at:started,delay:n?Math.round(delay/n):null,jitter:maxJitter,issue:'',history:history.data}
-    reports.value=[report,...reports.value].slice(0,20)
+    reports.value=[{...report,links:readPath(quality.links)},...reports.value].slice(0,20)
     try{sessionStorage.setItem(user,JSON.stringify(reports.value))}catch{/* session storage optional */}
   }
 }
