@@ -1,7 +1,7 @@
 import { reactive, readonly } from 'vue'
 import type { Router } from 'vue-router'
 import { translate } from '../i18n'
-import { initializeAndroidCompanion, shutdownAndroidCompanion, sendAndroidNotification } from './androidCompanion'
+import { initializeAndroidCompanion, shutdownAndroidCompanion, sendAndroidNotification } from './androidBridge'
 
 const notificationPreferenceKey = 'modemdeck.browserNotifications'
 

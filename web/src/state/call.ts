@@ -14,7 +14,7 @@ import type {
 import { ApiError } from '../api/types'
 import { translate } from '../i18n'
 import { showBrowserNotification } from './browserNotifications'
-import { clearEndedAndroidCalls } from './androidCompanion'
+import { clearEndedAndroidCalls } from './androidBridge'
 import { syncCallSounds } from './browserSounds'
 import {
   capabilityReason,

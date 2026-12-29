@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import * as bridge from '../src/state/androidBridge'
 import {
   clearEndedAndroidCalls,
   initializeAndroidCompanion,
@@ -20,11 +21,32 @@ function connect() {
 }
 
 afterEach(() => {
+  bridge.shutdownAndroidCompanion()
   shutdownAndroidCompanion()
   vi.restoreAllMocks()
   window.localStorage.removeItem('nassimhub.push')
   document.documentElement.classList.remove('hub-private')
   Reflect.deleteProperty(window, 'isSecureContext')
+})
+
+it('drops a queued Android alert when logout precedes the lazy module load', async () => {
+  Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Browser')
+  const alert = { tag: 'modemdeck-call-1', onClick: vi.fn() }
+  bridge.initializeAndroidCompanion()
+  expect(bridge.sendAndroidNotification(alert)).toBe(false)
+  ua.mockReturnValue('WebView NasSimHubAndroid/1')
+  bridge.initializeAndroidCompanion()
+  expect(bridge.sendAndroidNotification(alert)).toBe(true)
+  bridge.shutdownAndroidCompanion()
+  await vi.dynamicImportSettled()
+  expect(sendAndroidNotification(alert)).toBe(false)
+  bridge.initializeAndroidCompanion()
+  await vi.dynamicImportSettled()
+  const port = connect()
+  expect(port.postMessage).toHaveBeenCalledTimes(1)
+  expect(bridge.sendAndroidNotification(alert)).toBe(true)
+  expect(port.postMessage).toHaveBeenCalledTimes(2)
 })
 
 it('redacts identifiers, rejects stale actions and routes each call once', () => {

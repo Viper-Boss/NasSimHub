@@ -1,3 +1,5 @@
+import { sipEntry } from './sipEntry'
+
 const zh: Record<string, string> = {
   "Idle": "空闲",
   "Busy": "忙线中",
@@ -120,7 +122,7 @@ const zh: Record<string, string> = {
   "The phone system must be idle when applying changes.": "保存时电话系统须处于空闲状态。",
   "Applying…": "正在应用…",
   "Save and apply": "保存并应用",
-  "SIP phones": "SIP 家庭电话",
+  ...sipEntry,
   "Household extensions, SIM routes and incoming ring groups": "家庭分机互拨、SIM 路由和来电振铃组"
 }
 

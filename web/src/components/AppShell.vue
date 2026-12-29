@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { sipText } from '../i18n/sipMessages'
+import { sipEntryLabel } from '../i18n/sipEntry'
 import { useHandheld } from '../composables/useHandheld'
 import { directTitle } from '../i18n/directEntry'
 import { useFleetAlerts } from '../state/fleetAlerts'
@@ -320,7 +320,7 @@ const sectionLabels = computed<Record<string, string>>(() => ({
     'call-services': t('settings.callServices'),
     'call-integrations': t('homesim.navigation.callIntegrations'),
     airsim: t('settings.airsim'),
-    sip: sipText(locale.value, 'SIP phones'),
+    sip: sipEntryLabel(locale.value),
     'rustsimhub-bluetooth': t('homesim.navigation.bluetooth'),
     'net-switches': t('settings.netSwitches'),
     'nkn-node': t('settings.nknNode'),
