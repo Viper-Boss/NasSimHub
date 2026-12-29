@@ -15,6 +15,8 @@ import { requestConfirmation } from '../state/confirmation'
 import MailboxClip from './MailboxClip.vue'
 import CallScreening from './CallScreening.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
+import HubSystemTrends from './HubSystemTrends.vue'
+import HubSpaceManager from './HubSpaceManager.vue'
 import SelectControl from './SelectControl.vue'
 const props = defineProps<{tab:string}>()
 const route = useRoute()
@@ -173,6 +175,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
   <div v-if="revision<0" role="status" class="box">{{error||t.saving}}</div>
   <fieldset v-else :disabled="working">
     <template v-if="tab==='operations'">
+      <HubSystemTrends :samples="samples" :enabled="form.enabled" />
       <div class="telemetry">
         <div><span>{{t.agent}}</span><strong>{{!latest?'—':latest.agent?t.on:t.offline}}</strong><small>{{latest?.lines??'—'}} {{t.lines}}</small></div>
         <div><span>NKN</span><strong>{{network(latest?.nkn)}}</strong><small>{{latest?date(latest.at):t.noHistory}}</small></div>
@@ -188,7 +191,6 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <b>{{latest?.signals[name]??'—'}}%</b>
           </div>
           <p v-if="!signals.length" class="empty">{{latest?t.noSignal:t.absent}}</p>
-          <p v-if="latest" class="mono">CPU {{latest.temp?.toFixed(1)??'—'}} °C · RAM {{latest.ram?.toFixed(0)??'—'}}% · SSD/Flash {{latest.disk?.toFixed(0)??'—'}}%</p>
           <label class="check"><input v-model="form.enabled" type="checkbox" class="ui-check">{{t.monitor}}</label>
           <p>{{ t.monitorHint }} {{t.nextMinute}}</p>
           <div class="row">
@@ -224,6 +226,8 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <p>{{ t.quietHint }}</p>
         </section>
       </div>
+      <HubSpaceManager v-model:clip-days="form.clipDays" v-model:log-days="form.logDays" :dirty="dirty"
+        :disabled="fixtureMode||working||!!status?.busy" :revision="revision" @refresh="refreshJournal" />
     </template>
     <template v-if="tab==='backup'">
       <div class="columns">

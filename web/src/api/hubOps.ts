@@ -11,6 +11,7 @@ export type HubOptions = {
   backupAt:string; incremental:boolean; drillDays:number
   mailbox:boolean; localVoiceASR:boolean; voiceNotify:boolean
   maintenance:boolean; maintenanceFrom:string; maintenanceTo:string
+  clipDays:number; logDays:number
   enabled:boolean; temp:number; ram:number; disk:number; channel:string; fallback?:string; daily:boolean; heartbeat:boolean; repair:number
   backup:boolean; recordings:boolean; keep:number; quiet:boolean; from:number; to:number; zone:string
   vip:string[]; filter:boolean; deny:string[]; assistant:boolean; unknownOnly:boolean; delay:number; duration:number; greeting:string; pushSummary:boolean
@@ -20,11 +21,16 @@ export const defaults = ():HubOptions => ({
   backupAt:'',incremental:false,drillDays:0,
   mailbox:false,localVoiceASR:false,voiceNotify:false,
   maintenance:false,maintenanceFrom:'03:00',maintenanceTo:'05:00',
+  clipDays:0,logDays:0,
   enabled:true,temp:80,ram:90,disk:90,channel:'',daily:false,heartbeat:false,repair:0,
   backup:false,recordings:false,keep:3,quiet:false,from:23,to:7,zone:'Asia/Shanghai',
   vip:[],filter:false,deny:[],assistant:false,unknownOnly:true,delay:20,duration:120,greeting:'您好，机主暂时不方便接听，请说明来意和回电时间。',pushSummary:false
 })
-export type Sample={at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null}
+export type Sample={
+  at:number;agent:boolean;nkn:string;dht:string;peers:number;bluetooth:string;lines:number;signals:Record<string,number>;temp:number|null;disk:number|null;ram:number|null
+  cpu?:number|null;databaseMs?:number|null;clipDisk?:number|null;freeBytes?:number|null;clipFreeBytes?:number|null
+  issues?:Record<string,string>
+}
 export type HubEvent={at:number;level:string;text:string}
 export type SpeechCue={start:number;end:number;text:string}
 export type HubNote={voice_id?:string;tasks?:string[];cues?:SpeechCue[];local?:boolean;segment?:string;at:number;call:string;source:string;summary:string;transcript:string}

@@ -1043,6 +1043,10 @@ func (s *Store) DeleteRecordingSegment(
 	ctx context.Context,
 	callID, segmentID string,
 ) error {
+	return s.removeRecordingSegment(ctx, callID, segmentID, "")
+}
+
+func (s *Store) removeRecordingSegment(ctx context.Context, callID, segmentID, guard string, args ...any) error {
 	if !validRecordingIdentifier(callID) || !validRecordingIdentifier(segmentID) {
 		return ErrRecordingValidation
 	}
@@ -1056,11 +1060,8 @@ func (s *Store) DeleteRecordingSegment(
 		ctx,
 		`DELETE FROM modemdeck_call_recordings
 		 WHERE call_id = ? AND id = ? AND status NOT IN (?, ?)
-         AND NOT EXISTS(SELECT 1 FROM recording_protection WHERE segment=modemdeck_call_recordings.id)`,
-		callID,
-		segmentID,
-		RecordingSegmentPending,
-		RecordingSegmentRecording,
+         AND NOT EXISTS(SELECT 1 FROM recording_protection WHERE segment=modemdeck_call_recordings.id)`+guard,
+		append([]any{callID, segmentID, RecordingSegmentPending, RecordingSegmentRecording}, args...)...,
 	)
 	if err != nil {
 		return fmt.Errorf("delete recording segment: %w", err)

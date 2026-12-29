@@ -56,6 +56,8 @@ type hubOptions struct {
 	Duration        int            `json:"duration"`
 	Greeting        string         `json:"greeting"`
 	PushSummary     bool           `json:"pushSummary"`
+	ClipDays        int            `json:"clipDays"`
+	LogDays         int            `json:"logDays"`
 }
 
 func hubDefaults() hubOptions {
@@ -67,6 +69,9 @@ func hubParse(data []byte) (hubOptions, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&v); err != nil {
 		return v, err
+	}
+	if v.ClipDays < 0 || v.ClipDays > 3650 || v.LogDays < 0 || v.LogDays > 3650 {
+		return v, errors.New("invalid retention period")
 	}
 	if v.Mailbox && v.Assistant || v.VoiceNotify && v.Channel == "" || v.LocalVoiceASR && !v.Mailbox || !v.validWindow() || v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
 		return v, errors.New("invalid hub settings")
@@ -103,6 +108,7 @@ type hubRuntime struct {
 	journal        hubJournal
 	busy           bool
 	ready          bool
+	spacePlan      *spacePlan
 	dir            string
 	inbox          sync.Mutex
 	recordings     string
@@ -354,8 +360,9 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 }
 func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Action string `json:"action"`
-		Name   string `json:"name,omitempty"`
+		Action  string `json:"action"`
+		Name    string `json:"name,omitempty"`
+		Confirm bool   `json:"confirm,omitempty"`
 	}
 	if !decodeJSONBody(w, r, &input) {
 		return
@@ -390,6 +397,9 @@ func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 	case "diagnose", "inspect":
 		w.Header().Set("Cache-Control", "no-store")
 		api.hubDiagnose(w, r, input.Action == "inspect")
+		return
+	case "space-preview", "space-clean":
+		api.spaceAction(w, r, input.Action, input.Name, input.Confirm)
 		return
 	case "read":
 		h.mu.Lock()
