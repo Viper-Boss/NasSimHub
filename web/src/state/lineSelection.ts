@@ -1,6 +1,7 @@
 import { reactive, shallowReactive, watch } from 'vue'
 import type { CommunicationCapabilityName, LineSummary } from '../api/types'
 import { isRegisteredNetwork } from '../utils/operatorNetwork'
+import { hasSIMIdentity, lineIdentityChanged, lineIdentitySnapshot } from '../utils/lineIdentity'
 import {
   bootstrapResource,
   contactForNumber,
@@ -35,8 +36,8 @@ export const lineSelectionState = reactive({
 // lines it has persisted, and a line is not necessarily among them (a Node's
 // line that has no history yet); without this, such a line going offline would
 // look like a line that never existed and the selection would be given up --
-// the silent switch again, by another route. Used to NAME an offline line and
-// for nothing else: the readings in a remembered record are a past session's.
+// the silent switch again, by another route. Remembered records name offline
+// lines and identify SIM changes. Their service readings are never current.
 const seenLines = shallowReactive(new Map<string, LineSummary>())
 
 function liveLine(id: string): LineSummary | undefined {
@@ -91,6 +92,16 @@ export function selectedLineRecord(): LineSummary | undefined {
   return liveLine(id) ?? offlineLineRecord(id)
 }
 
+// A call record names the original line, but does not carry a SIM snapshot.
+// After a reassignment, that ID alone cannot authorize one-click callbacks.
+const reassignedLineIDs = shallowReactive(new Set<string>())
+const interruptedAnonymousLines = new Set<string>()
+
+export function lineNeedsConfirmation(id: string, requireContinuity = false): boolean {
+  const key = id.trim()
+  return reassignedLineIDs.has(key) || (requireContinuity && interruptedAnonymousLines.has(key))
+}
+
 /** What a draft (a call about to be placed, a message about to be sent) uses. */
 export interface LineChoice {
   /** The chosen line's ID, or '' when nothing names a line. */
@@ -99,6 +110,8 @@ export interface LineChoice {
   line?: LineSummary
   /** True when `id` is a known line that is not up right now. */
   offline: boolean
+  /** A strictly requested line is absent from both live and historical data. */
+  missing?: boolean
 }
 
 /**
@@ -122,9 +135,9 @@ export interface LineChoice {
  *   it cannot do what is asked. The caller says so.
  *
  * A named context or contact line stays selected even if it lacks the
- * capability; the action is disabled until the user chooses another SIM. An ID that
- * names no line the gateway or this session has ever listed is skipped too --
- * there is nothing to show for it.
+ * capability; the action is disabled until the user chooses another SIM.
+ * By default an unrecognised ID is skipped for compatibility. Drafts that
+ * requireKnownLine retain that ID, so it cannot become a different SIM.
  */
 export function resolveLineChoice(
   capability: CommunicationCapabilityName,
@@ -132,6 +145,7 @@ export function resolveLineChoice(
     contextKey?: string
     preferredLineID?: string
     number?: string
+    requireKnownLine?: boolean
   } = {}
 ): LineChoice {
   const contact =
@@ -150,11 +164,13 @@ export function resolveLineChoice(
       return { id, line, offline: false }
     }
     if (lineIsOffline(id)) return { id, offline: true }
+    if (options.requireKnownLine) return { id, offline: false, missing: true }
   }
   const selected = lineSelectionState.selectedLineID
   const line = liveLine(selected)
   if (line) return { id: selected, line, offline: false }
   if (lineIsOffline(selected)) return { id: selected, offline: true }
+  if (selected && options.requireKnownLine) return { id: selected, offline: false, missing: true }
   const fallback = resolveLine(capability)
   return fallback
     ? { id: lineKey(fallback), line: fallback, offline: false }
@@ -166,20 +182,34 @@ watch(
     [
       bootstrapResource.data?.lines,
       bootstrapResource.data?.line_catalog,
-      bootstrapResource.data?.line_settings.default_line_id
+      bootstrapResource.data?.line_settings.default_line_id,
+      bootstrapResource.data?.lines.map(lineIdentitySnapshot)
     ] as const,
-  ([lines, , defaultLineID]) => {
+  ([lines, , defaultLineID], previous) => {
     if (!bootstrapResource.data) {
       // Signed out: the next session starts from its own default, and knows
       // nothing of the lines this one saw.
       lineSelectionState.selectedLineID = ''
       lineSelectionState.explicit = false
       seenLines.clear()
+      reassignedLineIDs.clear()
+      interruptedAnonymousLines.clear()
       return
+    }
+    // A device can return with the same ID and no reported SIM identifiers.
+    // Its line is still selectable, but no longer safe for a one-click call.
+    const liveIDs = new Set((lines || []).map(lineKey))
+    for (const [key, record] of seenLines) {
+      if (!liveIDs.has(key) && !hasSIMIdentity(record)) interruptedAnonymousLines.add(key)
     }
     for (const line of lines || []) {
       const key = lineKey(line)
-      if (key) seenLines.set(key, line)
+      if (!key) continue
+      const prior = seenLines.get(key) ?? previous?.[1]?.find(candidate => lineKey(candidate) === key)
+      if (lineIdentityChanged(prior, line) || lineIdentityChanged(pastLine(key), line)) {
+        reassignedLineIDs.add(key)
+      }
+      seenLines.set(key, { ...line })
     }
     if (lineSelectionState.explicit) return
     const known = (id: string) => Boolean(id) && (liveLine(id) !== undefined || pastLine(id) !== undefined)

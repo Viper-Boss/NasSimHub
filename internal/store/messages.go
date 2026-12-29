@@ -41,6 +41,18 @@ const contactNameForNumberSQL = `COALESCE((
 	LIMIT 1
 ), '')`
 
+// The conversation list and the follow-up queue must agree about device
+// receipts. A paired stick's read acknowledgement never reads a member's SMS.
+func unreadMessageSQL(principal auth.Principal) string {
+	predicate := `unread_message.type = 1
+		AND unread_message.deleted_at IS NULL
+		AND unread_message.id > COALESCE(user_state.last_read_sms_id, 0)`
+	if principal.IsAdmin() {
+		predicate += " AND NOT EXISTS (SELECT 1 FROM rustsimhub_sms_reads r WHERE r.sms_id = unread_message.id)"
+	}
+	return predicate
+}
+
 func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]MessageThread, error) {
 	limit := queryLimit(query.Limit, query.Lookahead)
 	contactOwner := contactOwnerSQL(ctx, "contacts")
@@ -53,18 +65,12 @@ func (s *Store) MessageThreads(ctx context.Context, query ThreadQuery) ([]Messag
 			ON user_state.user_id = ` + viewerUserIDSQL + `
 			AND user_state.line_id = sc.line_id
 			AND user_state.peer = sc.peer`
-		sharedRead := ""
-		if principal.IsAdmin() {
-			sharedRead = " AND NOT EXISTS (SELECT 1 FROM rustsimhub_sms_reads r WHERE r.sms_id = unread_message.id)"
-		}
 		unreadExpression = `(
 			SELECT COUNT(*)
 			FROM sms AS unread_message
 			WHERE unread_message.line_id = sc.line_id
 				AND unread_message.peer = sc.peer
-				AND unread_message.type = 1
-				AND unread_message.deleted_at IS NULL
-				AND unread_message.id > COALESCE(user_state.last_read_sms_id, 0)` + sharedRead + `
+				AND ` + unreadMessageSQL(principal) + `
 		)`
 		markedUnreadExpression = "COALESCE(user_state.marked_unread, 0)"
 		favoriteExpression = "COALESCE(user_state.is_favorite, 0)"

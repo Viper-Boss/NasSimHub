@@ -241,11 +241,11 @@ test('dialer keeps reservations as line status without making them call surfaces
   assert.match(dialer, /v-else-if="occupiedLineCount > 0"/)
   assert.match(
     dialer,
-    /const selectedStillExists = dialLines\.value\.some\([\s\S]*Boolean\(number\.value\.trim\(\)\)/
+    /function syncResolvedLine\(force = false\)[\s\S]*?if \(!force && \(lineSelectionOverridden\.value[\s\S]{0,120}number\.value\.trim\(\)\)\) return/
   )
   assert.doesNotMatch(
     dialer,
-    /const selectedStillExists = availableDialLines\.value\.some/
+    /const selectedStillExists = (?:availableDialLines|dialLines)\.value\.some/
   )
   assert.match(
     dialer,

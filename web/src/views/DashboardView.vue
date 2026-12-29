@@ -152,6 +152,7 @@ import { accessTechnologyLabel } from '../utils/phoneRegion'
 import { skin } from '../state/appearance'
 // Only the skins need it; the classic home page stays in this view.
 const SkinHome = defineAsyncComponent(() => import('../components/SkinHome.vue'))
+const FollowupEntry = defineAsyncComponent(() => import('../components/followups/FollowupEntry.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -898,6 +899,7 @@ onBeforeUnmount(() => {
     <div class="home-overview__content">
       <header class="home-overview__heading">
         <h1>{{ t('dashboard.overview') }}</h1>
+        <FollowupEntry />
         <RouterLink class="secondary-button" :to="{ name: 'dashboard', query: { item: 'activity' } }">
           {{ t('dashboard.activity') }}
         </RouterLink>

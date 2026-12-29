@@ -116,7 +116,9 @@ test('every dialer request has a monotonic event revision even for the same numb
     dialer,
     /beginDraft\(uiState\.dialTarget, uiState\.dialLabel, focus, uiState\.dialLineKey\)/
   )
-  assert.match(dialer, /if \(dialImmediately\) void nextTick\(placeCall\)/)
+  assert.match(dialer, /if \(!dialImmediately\) return/)
+  assert.match(dialer, /if \(!requestedLine\) \{[\s\S]{0,160}lineReview\.value = 'missing'\s*return/)
+  assert.match(dialer, /void nextTick\(\(\) => \{\s*if \(uiState\.dialerOpen[\s\S]{0,100}revision === uiState\.dialRequestRevision[\s\S]{0,140}selectedLineId\.value === requestedLine[\s\S]{0,120}void placeCall\(\)/)
   assert.doesNotMatch(dialer, /\(\) => \[uiState\.dialTarget, uiState\.dialLabel\]/)
   closeDialer()
 })

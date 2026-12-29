@@ -32,6 +32,7 @@ import ListSkeleton from '../components/ListSkeleton.vue'
 import ListSelectionToggle from '../components/ListSelectionToggle.vue'
 import MessageThreadListItem from '../components/MessageThreadListItem.vue'
 import SmsEvidence from './messages/SmsEvidence.vue'
+import FollowupShortcut from '../components/followups/FollowupShortcut.vue'
 import SmsCodeShelf from '../components/SmsCodeShelf.vue'
 import SelectControl from '../components/SelectControl.vue'
 import SimOverviewButton from '../components/SimOverviewButton.vue'
@@ -66,10 +67,13 @@ import {
 import SmsScheduleDialog from '../components/workspace/SmsScheduleDialog.vue'
 import type { ScheduledSMSDraft } from '../api/scheduledSMS'
 import { homeTime } from '../components/workspace/communicationTime'
-import { sessionReplies, composeDestinations } from './messages/sessionDrafts'
+import { sessionReplies, smsDispatches, smsSessionRevision } from './messages/sessionDrafts'
+import { latestMatchingSMS, smsEnvelope, validSMSRecipient, type SMSDispatch } from './messages/smsDispatch'
+import { smsDispatchLabels } from './messages/smsDispatchLabels'
 import { useReplyDrafts } from './messages/replyDrafts'
 import { showError, showSuccess } from '../state/feedback'
 import { requestConfirmation } from '../state/confirmation'
+import { sessionState } from '../state/session'
 import { openDialer } from '../state/ui'
 import { formatRelativeDate, phoneDestination } from '../utils/format'
 import {
@@ -112,11 +116,12 @@ import {
 } from '../state/workspace'
 import {
   lineSelectionState,
+  lineNeedsConfirmation,
   offlineLineRecord,
   resolveLineChoice,
   selectLine
 } from '../state/lineSelection'
-import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
+import { hasSIMIdentity, lineIdentityChanged, lineIdentitySnapshot, lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 import {
   findRecipientThread,
   messageReturnRoute,
@@ -155,6 +160,8 @@ const route = useRoute()
 const router = useRouter()
 const i18n = useI18n()
 const { t } = i18n
+const sendCopy = computed(() => smsDispatchLabels(i18n.locale.value))
+const SmsSendReview = defineAsyncComponent(() => import('./messages/SmsSendReview.vue'))
 const SmsLibrary=defineAsyncComponent(()=>import('../components/SmsLibrary.vue'))
 const library=ref<LibraryView>()
 async function locateSMS(row:LibraryRow){
@@ -235,7 +242,6 @@ const newRecipientName = ref(props.initialRecipientName)
 const selectedLineKey = ref('')
 const selectedRecipientPreferredLineID = ref('')
 const composeContextLineKey = ref(props.contextLineKey)
-const restoredLine = ref('')
 const sending = ref(false)
 // The guard's copy loads with this view rather than with the app, and is
 // flushed synchronously so the first render has it rather than briefly
@@ -293,9 +299,14 @@ const selectedKey = computed(() =>
   messageThreadKeyFromReference(route.params.threadRef)
 )
 const composeSlot = computed(() => 'compose:' + String(route.query.compose || ''))
-const { draft, discard, snapshot, replies } = useReplyDrafts(
+const { draft, discard, snapshot, replies, record, retarget } = useReplyDrafts(
   selectedKey, composingNew, embedded.value ? undefined : sessionReplies,
-  embedded.value ? undefined : composeSlot
+  embedded.value ? undefined : composeSlot,
+  () => ({
+    recipient: activeRecipient.value,
+    line: intendedLineID.value,
+    identity: lineIdentitySnapshot(activeLine.value ?? offlineSendingLine.value)
+  })
 )
 const scheduler = ref<{ message?: ScheduledSMSDraft; booked?: () => void } | null>(null)
 let disposed = false
@@ -351,7 +362,8 @@ const replyThreadKey = computed(() => {
 })
 const messageUnavailable = computed(() => capabilityReason('message'))
 const messageWriteUnavailable = computed(() =>
-  threadsResource.status === 'forbidden'
+  threadsResource.status === 'forbidden' || sessionState.status !== 'authenticated' ||
+  (sessionState.role !== 'admin' && Boolean(intendedLineID.value) && !sessionState.allowedLineIDs.includes(intendedLineID.value))
     ? t('messages.sendForbidden')
     : messageUnavailable.value
 )
@@ -390,7 +402,7 @@ const filteredThreads = computed(() => {
       thread.peer.toLocaleLowerCase().includes(query) ||
       (digits.length > 0 && thread.peer.replace(/\D/g, '').includes(digits)) ||
       (thread.last_content || '').toLocaleLowerCase().includes(query) ||
-      (replies.get(thread.key) || '').toLocaleLowerCase().includes(query) ||
+      (replies.get(thread.key)?.text || '').toLocaleLowerCase().includes(query) ||
       messageResources[thread.key]?.data.some(message => message.content.toLocaleLowerCase().includes(query))
     )
   })
@@ -421,13 +433,28 @@ const activeLineID = computed(() => (activeLine.value ? lineKey(activeLine.value
 const offlineSendingLine = computed(() =>
   offlineLineRecord(composingNew.value ? selectedLineKey.value : selectedThread.value?.line_id || '')
 )
+const intendedLineID = computed(() => composingNew.value ? selectedLineKey.value : selectedThread.value?.line_id || '')
+const destination = computed(() => record.value?.destination)
+const changedSIM = computed(() => Boolean(destination.value && activeLine.value && (
+  lineIdentityChanged(destination.value.identity, activeLine.value) ||
+  (lineNeedsConfirmation(activeLineID.value) && !destination.value.confirmed)
+)))
+const envelope = computed(() => smsEnvelope({
+  to: activeRecipient.value, line_id: intendedLineID.value, content: draft.value
+}, (activeLine.value ?? offlineSendingLine.value)?.home_country_iso))
+const dispatch = computed(() => draft.value.trim() ? smsDispatches.get(envelope.value) : undefined)
+const dispatchWarning = computed(() => dispatch.value
+  ? dispatch.value.state === 'pending' ? sendCopy.value.pending : sendCopy.value.uncertain
+  : '')
 const sendDisabledReason = computed(() => {
   if (messageWriteUnavailable.value) return messageWriteUnavailable.value
-  if (composingNew.value && restoredLine.value && selectedLineKey.value !== restoredLine.value) return copy.value.otherLine
   if (selectedThreadIsOneWay.value) return t('messages.senderDoesNotAcceptReplies')
   if (!activeRecipient.value) return t('messages.selectRecipient')
   if (offlineSendingLine.value) return t('lines.deviceOfflineNoSwitch')
+  if (intendedLineID.value && !activeLineID.value) return copy.value.otherLine
   if (!activeLineID.value) return t('messages.selectLine')
+  if (changedSIM.value) return sendCopy.value.changed
+  if (!validSMSRecipient(activeRecipient.value)) return sendCopy.value.invalid
   if (lineSupports(activeLine.value, 'message') === false) {
     return t('messages.lineUnsupported')
   }
@@ -514,6 +541,12 @@ async function contactSaved(contact: Contact): Promise<void> {
 
 function syncComposeLine(force = false): void {
   if (!composingNew.value) return
+  // The resolved SIM becomes part of the draft. A background refresh or a
+  // change to the global selection cannot move written text to a different SIM.
+  if (destination.value?.line) {
+    selectedLineKey.value = destination.value.line
+    return
+  }
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
   // A line the user chose stays chosen when its device goes offline. Only a
   // line that is no longer known at all gives the choice up.
@@ -526,7 +559,8 @@ function syncComposeLine(force = false): void {
   selectedLineKey.value = resolveLineChoice('message', {
     contextKey: composeContextLineKey.value,
     preferredLineID: selectedRecipientPreferredLineID.value,
-    number: newRecipient.value
+    number: newRecipient.value,
+    requireKnownLine: true
   }).id
 }
 
@@ -574,12 +608,11 @@ watch(
       : undefined
     if (context) {
       composingNew.value = true
-      const saved = replies.has(composeSlot.value) ? composeDestinations.get(composeSlot.value) : undefined
+      const saved = replies.get(composeSlot.value)?.destination
       newRecipient.value = saved?.recipient ?? context.recipient
       newRecipientName.value = newRecipient.value === context.recipient ? context.name : ''
       selectedRecipientPreferredLineID.value = ''
-      restoredLine.value = saved?.line || ''
-      composeContextLineKey.value = restoredLine.value || context.lineKey
+      composeContextLineKey.value = saved?.line || context.lineKey
       lineSelectionOverridden = false
       syncComposeLine(true)
       return
@@ -968,6 +1001,7 @@ function editRecipient(value: string): void {
   newRecipient.value = value
   newRecipientName.value = ''
   selectedRecipientPreferredLineID.value = ''
+  retarget()
 }
 
 function backToList(): void {
@@ -993,8 +1027,8 @@ function changeSendingLine(): void {
   // Choosing a sending line chooses THE line: the top bar and the dialer read
   // the same selection.
   if (composingNew.value) {
-    restoredLine.value = ''
     composeContextLineKey.value = selectedLineKey.value
+    retarget()
     selectLine(selectedLineKey.value)
   }
   sendError.value = ''
@@ -1002,25 +1036,51 @@ function changeSendingLine(): void {
 }
 
 function openSchedule(): void {
-  if (sendDisabledReason.value || sending.value) return
+  if (sendDisabledReason.value || sending.value || dispatch.value) return
   const outgoing = snapshot()
   const message = { to: activeRecipient.value, line_id: activeLineID.value, content: draft.value.trim() }
   scheduler.value = {
     message,
     booked: () => {
-      if (outgoing.unchanged() && message.to === activeRecipient.value && message.line_id === activeLineID.value) draft.value = ''
+      scheduler.value = {}
+      if (!disposed && !changedSIM.value && outgoing.unchanged() && message.to === activeRecipient.value && message.line_id === activeLineID.value) draft.value = ''
     }
   }
 }
 
 async function submit(): Promise<void> {
   if (sendDisabledReason.value || sending.value) return
+  if (!dispatch.value) await sendDraft()
+}
+
+async function reviewSend(attempt: SMSDispatch, retry: boolean): Promise<void> {
+  if (attempt !== dispatch.value || attempt.state !== 'uncertain' || sending.value) return
+  const current = snapshot()
+  const generation = composerGeneration
+  const labels = sendCopy.value
+  const confirmed = await requestConfirmation({
+    title: retry ? labels.retryTitle : labels.releaseTitle,
+    message: retry ? labels.retryBody : labels.releaseBody,
+    confirmLabel: retry ? labels.retry : labels.release
+  })
+  if (!confirmed || disposed || generation !== composerGeneration ||
+    !current.unchanged() || dispatch.value !== attempt || messageWriteUnavailable.value) return
+  if (retry) await sendDraft(attempt)
+  else smsDispatches.close(attempt)
+}
+
+async function sendDraft(retry?: SMSDispatch): Promise<void> {
+  if (sendDisabledReason.value || sending.value || disposed ||
+    lineIdentityChanged(retry?.identity, activeLine.value)) return
   const outgoing = snapshot()
   const generation = composerGeneration
+  const session = smsSessionRevision.value
   const recipient = activeRecipient.value
   const lineID = activeLineID.value
-  const ownsDraft = () => !disposed && generation === composerGeneration &&
-    activeRecipient.value === recipient && activeLineID.value === lineID && outgoing.unchanged()
+  const attempt = smsDispatches.start(envelope.value, lineIdentitySnapshot(activeLine.value), retry)
+  if (!attempt) return
+  const ownsDraft = () => !disposed && generation === composerGeneration && session === smsSessionRevision.value &&
+    activeRecipient.value === recipient && activeLineID.value === lineID && !changedSIM.value && outgoing.unchanged()
   sending.value = true
   sendError.value = ''
   smsGuardBlocked.value = false
@@ -1028,18 +1088,20 @@ async function submit(): Promise<void> {
     const replyKey = replyThreadKey.value
     const result = await sendMessage({
       thread_key: replyKey,
+      request_id: attempt.id,
       line_id: activeLineID.value,
       to: activeRecipient.value,
       content: draft.value.trim()
     })
+    if (!latestMatchingSMS([result.message], attempt)) throw new ApiError(sendCopy.value.uncertain, 0, 'invalid_response')
+    if (!smsDispatches.close(attempt)) return
     // Late responses must not wipe new text or navigate out of another thread.
     const current = ownsDraft()
-    outgoing.clearReply()
+    if (!lineIdentityChanged(attempt.identity, lineForKey(lineID))) outgoing.clearReply()
     if (!current) {
       if (!disposed) showSuccess(t('messages.sent'))
       return
     }
-    draft.value = ''
     const sentThread = result.thread
     if (props.embeddedCompose) {
       emit('sent', sentThread?.key)
@@ -1054,8 +1116,10 @@ async function submit(): Promise<void> {
     }
     scrollToEnd()
   } catch (error) {
+    if (session !== smsSessionRevision.value) return
+    smsDispatches.fail(attempt, error, retry)
     if (!ownsDraft()) {
-      if (!disposed) showError(t('messages.sendFailed'))
+      if (!disposed) showError(smsDispatches.get(attempt) ? sendCopy.value.uncertain : t('messages.sendFailed'))
       return
     }
     if (error instanceof ApiError && error.code === 'fraud_guard') {
@@ -1065,10 +1129,10 @@ async function submit(): Promise<void> {
       smsGuardBlocked.value = true
       sendError.value = ''
     } else {
-      sendError.value = error instanceof Error ? error.message : t('messages.sendFailed')
+      sendError.value = dispatch.value ? '' : error instanceof Error ? error.message : t('messages.sendFailed')
     }
   } finally {
-    sending.value = false
+    if (session === smsSessionRevision.value) sending.value = false
   }
 }
 
@@ -1105,7 +1169,7 @@ function callCurrent(): void {
   openDialer(
     activeRecipient.value,
     composingNew.value ? newRecipientName.value : selectedThread.value?.contact_name || '',
-    activeLineID.value
+    intendedLineID.value
   )
 }
 
@@ -1139,14 +1203,31 @@ onMounted(() => {
 watch(draft, () => {
   void nextTick(resizeComposer)
 })
-watch([draft, newRecipient, selectedLineKey, composingNew], ([text, recipient, line, composing]) => {
-  if (!composing || embedded.value) return
-  if (text) composeDestinations.set(composeSlot.value, { recipient, line: restoredLine.value || line })
-  else {
-    restoredLine.value = ''
-    composeDestinations.delete(composeSlot.value)
-  }
+watch([activeLine, intendedLineID], ([line, id]) => {
+  if (record.value && !destination.value?.identity && line && id) retarget()
 })
+watch([record, selectedKey], () => {
+  sendError.value = ''
+  smsGuardBlocked.value = false
+})
+watch([record, sendDisabledReason, dispatch, selectedKey], () => {
+  // A scheduled message is only valid while this exact draft can still send.
+  if (scheduler.value?.message) scheduler.value = null
+})
+watch(smsSessionRevision, () => {
+  composerGeneration++
+  replies.clear()
+  scheduler.value = null
+  sending.value = false
+  sendError.value = ''
+  smsGuardBlocked.value = false
+  newRecipient.value = ''
+  newRecipientName.value = ''
+  composeContextLineKey.value = ''
+  selectedRecipientPreferredLineID.value = ''
+  selectedLineKey.value = ''
+  lineSelectionOverridden = false
+}, { flush: 'sync' })
 
 onBeforeUnmount(() => {
   disposed = true
@@ -1367,7 +1448,7 @@ onBeforeUnmount(() => {
             >
               <MessageThreadListItem
                 :thread="thread"
-                :has-draft="Boolean(replies.get(thread.key)?.trim())"
+                :has-draft="Boolean(replies.get(thread.key)?.text.trim())"
                 :name="displayNameForThread(thread)"
                 :peer="threadDisplayNumber(thread)"
                 :show-sender="Boolean(signatureFilter || topicFilter)"
@@ -1645,6 +1726,7 @@ onBeforeUnmount(() => {
                   >
                     · {{ statusLabel(message.delivery_status) }}
                   </template>
+                  <FollowupShortcut v-if="/^[1-9][0-9]*$/.test(message.id)" kind="message" :source-id="message.id" />
                 </span>
                 <SmsEvidence v-if="/^[1-9][0-9]*$/.test(message.id)" :message="message" />
               </div>
@@ -1678,16 +1760,16 @@ onBeforeUnmount(() => {
               @input="resizeComposer"
               @keydown="handleComposerKeydown"
             />
-            <button type="button" class="icon-button schedule-control" :disabled="Boolean(sendDisabledReason) || sending"
-              :title="sendDisabledReason || copy.schedule" :aria-label="copy.schedule" @click="openSchedule">
+            <button type="button" class="icon-button schedule-control" :disabled="Boolean(sendDisabledReason || dispatch) || sending"
+              :title="sendDisabledReason || dispatchWarning || copy.schedule" :aria-label="copy.schedule" @click="openSchedule">
               <CalendarClock :size="19" />
             </button>
             <button
               class="send-button"
               type="button"
-              :disabled="Boolean(sendDisabledReason) || sending"
+              :disabled="Boolean(sendDisabledReason || dispatch) || sending"
               :aria-label="t('messages.send')"
-              :title="sendDisabledReason || t('messages.send')"
+              :title="sendDisabledReason || dispatchWarning || t('messages.send')"
               @click="submit"
             >
               <LoaderCircle v-if="sending" class="spin" :size="19" />
@@ -1701,6 +1783,12 @@ onBeforeUnmount(() => {
           <p v-if="messageWriteUnavailable" class="unavailable-note">
             {{ messageWriteUnavailable }}
           </p>
+          <div v-else-if="changedSIM" class="sms-guard" role="alert">
+            <strong>{{ sendCopy.changed }}</strong>
+            <button type="button" class="secondary-button" :disabled="!hasSIMIdentity(activeLine) || sending" @click="retarget(true)">
+              {{ sendCopy.accept }}
+            </button>
+          </div>
           <div v-else-if="smsGuardBlocked" class="sms-guard" role="alert">
             <strong>{{ t('homesim.fraudGuard.smsTitle') }}</strong>
             <p>{{ t('homesim.fraudGuard.smsBody') }}</p>
@@ -1710,6 +1798,15 @@ onBeforeUnmount(() => {
               {{ t('homesim.fraudGuard.ack') }}
             </button>
           </div>
+          <SmsSendReview
+            v-else-if="dispatch?.state === 'uncertain'"
+            :key="dispatch.id"
+            :attempt="dispatch"
+            :blocked="sendDisabledReason || (lineIdentityChanged(dispatch.identity, activeLine) ? sendCopy.changed : '')"
+            @retry="reviewSend(dispatch, true)"
+            @release="reviewSend(dispatch, false)"
+          />
+          <p v-else-if="dispatch" class="unavailable-note" role="status">{{ dispatchWarning }}</p>
           <p v-else-if="sendError" class="field-error" role="alert">{{ sendError }}</p>
           <p v-else-if="sendDisabledReason && (offlineSendingLine || draft.trim())" class="unavailable-note" role="status">{{ sendDisabledReason }}</p>
         </footer>

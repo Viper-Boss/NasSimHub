@@ -247,6 +247,15 @@ test('a draft opened from a record of an offline line stays on that line', () =>
   // An ID that names no line at all is passed over (nothing could be shown
   // for it), and a live line is used as it always was.
   assert.equal(resolveLineChoice('dial', { contextKey: 'line-never-existed' }).id, 'line-host')
+  assert.deepEqual(resolveLineChoice('dial', {
+    contextKey: ' line-never-existed ',
+    requireKnownLine: true
+  }), { id: 'line-never-existed', offline: false, missing: true })
+  assert.deepEqual(resolveLineChoice('message', {
+    preferredLineID: 'line-never-existed',
+    contextKey: 'line-host',
+    requireKnownLine: true
+  }), { id: 'line-never-existed', offline: false, missing: true })
   assert.equal(resolveLineChoice('dial', { contextKey: 'line-host' }).line?.id, 'line-host')
 })
 
@@ -266,9 +275,11 @@ test('the dialer and the composer disable the action with the reason and place n
   const sync = dialer.slice(dialer.indexOf('function syncResolvedLine'), dialer.indexOf('function beginDraft'))
   assert.match(sync, /selectedLineId\.value = choice\.id/)
   assert.doesNotMatch(code(sync), /availableDialLines\.value\[0\]|dialLines\.value\[0\]/)
-  // A draft on an offline line is not re-resolved away from it.
-  assert.match(sync, /\(selectedStillExists \|\| Boolean\(selectedOfflineLine\.value\)\) &&\s*\(lineSelectionOverridden\.value \|\| Boolean\(number\.value\.trim\(\)\)\)/)
-  assert.match(sync, /if \(!selectedStillExists && !selectedOfflineLine\.value\) lineSelectionOverridden\.value = false/)
+  // Losing voice capability or even the entire catalog entry must not release
+  // a line the user chose, a callback context or a partially typed draft.
+  assert.match(sync, /if \(!force && \(lineSelectionOverridden\.value \|\| lineReview\.value \|\|\s*draftContextLineKey\.value \|\| number\.value\.trim\(\)\)\) return/)
+  assert.match(sync, /requireKnownLine: true/)
+  assert.doesNotMatch(code(sync), /lineSelectionOverridden\.value = false/)
   assert.match(dialer, /const selectedOfflineLine = computed\(\(\) => offlineLineRecord\(selectedLineId\.value\)\)/)
   // The reason is part of what disables the call button and guards placeCall.
   const reason = dialer.slice(dialer.indexOf('const callUnavailableReason'), dialer.indexOf('const disabledReason'))

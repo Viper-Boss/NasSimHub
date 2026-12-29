@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { hubWord } from '../i18n/hubTools'
+import FollowupShortcut from '../components/followups/FollowupShortcut.vue'
 import { useCommunicationLabels } from '../components/workspace/communicationLabels'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -56,7 +57,6 @@ import {
   recordingCatalogState,
   refreshRecordingWorkspace
 } from '../state/recording'
-import { lineIsOffline } from '../state/lineSelection'
 import { openDialer, openDialerAndCall } from '../state/ui'
 import {
   bootstrapResource,
@@ -304,8 +304,8 @@ function callLineFallback(call: CallRecord): string {
 }
 
 function actionLineKey(call: CallRecord): string {
-  const line = lines.value.find(candidate => lineKey(candidate) === call.line_id)
-  return line || lineIsOffline(call.line_id) ? call.line_id : ''
+  // The record owns this context even when the device vanished from the catalog.
+  return call.line_id.trim()
 }
 
 function selectCall(call: CallRecord): void {
@@ -506,12 +506,6 @@ function onSelectionKeydown(event: KeyboardEvent): void {
 
 function callBack(call: CallRecord): void {
   if (dialUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
-  // An old SIM may no longer be in the catalog. Never immediately redial on
-  // a different SIM just because the originating line cannot be resolved.
-  if (call.line_id && !actionLineKey(call)) {
-    openDialer(call.remote_number, displayName(call))
-    return
-  }
   openDialerAndCall(call.remote_number, displayName(call), actionLineKey(call))
 }
 
@@ -956,6 +950,7 @@ onBeforeUnmount(() => {
                 </button>
               </template>
               <template #secondary>
+                <FollowupShortcut v-if="selected.ended_at" kind="call" :source-id="selected.id" />
                 <ContactNumberActions
                   :number="selected.remote_number"
                   :contact="selectedContact"

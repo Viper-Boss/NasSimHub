@@ -8,6 +8,37 @@ export type LineTagLine = Pick<LineSummary, 'id' | 'line_label' | 'line_color'>
 
 type DisplayLine = Pick<LineSummary, 'id'> & Partial<LineSummary>
 
+// A draft needs a value snapshot. A bootstrap refresh may mutate the same
+// reactive object in place. Keep these identifiers in memory, never in labels,
+// storage, routes or requests.
+export type LineIdentity = Pick<LineSummary, 'iccid' | 'imsi' | 'device_imei'>
+
+export function lineIdentitySnapshot(line?: LineIdentity): LineIdentity | undefined {
+  if (!line) return undefined
+  return {
+    iccid: line.iccid?.trim() || '',
+    imsi: line.imsi?.trim() || '',
+    device_imei: line.device_imei?.trim() || ''
+  }
+}
+
+/** Missing lines are dealt with separately by the draft's availability guard. */
+export function lineIdentityChanged(before?: LineIdentity, now?: LineIdentity): boolean {
+  const original = lineIdentitySnapshot(before)
+  const current = lineIdentitySnapshot(now)
+  if (!original || !current) return false
+  if (original.iccid && original.iccid !== current.iccid) return true
+  if (original.imsi && original.imsi !== current.imsi) return true
+  // A stable SIM can move between devices. A different device is a reason
+  // to reconfirm only when the original SIM identifiers were both unavailable.
+  return !original.iccid && !original.imsi &&
+    Boolean(original.device_imei) && original.device_imei !== current.device_imei
+}
+
+export function hasSIMIdentity(line?: LineIdentity): boolean {
+  return Boolean(line?.iccid?.trim() || line?.imsi?.trim())
+}
+
 function carrierName(...candidates: (string | undefined)[]): string {
   for (const candidate of candidates) {
     const value = candidate?.trim()

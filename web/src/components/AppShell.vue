@@ -107,6 +107,7 @@ import PopoverTransition from './PopoverTransition.vue'
 const RuntimeStatusCard = defineAsyncComponent(() => import('./RuntimeStatusCard.vue'))
 // Loaded after the shell: it only draws something while an update is on its way.
 const UpdateButton = defineAsyncComponent(() => import('./UpdateButton.vue'))
+const ReminderPulse = defineAsyncComponent(() => import('./followups/ReminderPulse.vue'))
 import { profileAvatarState } from '../state/profileAvatar'
 
 import type { NKNNetworkStatus } from '../api/client'
@@ -583,6 +584,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
+    <ReminderPulse v-if="!fixtureMode" :muted="hubLayout.privacy || activeCallPresent || uiState.dialerOpen" />
     <OverlayDialog :open="hubLayout.privacy" layer="critical" placement="center" :close-on-backdrop="false" :close-on-escape="false" :label="privateCopy[0]" surface-class="privacy-surface">
       <div class="privacy-curtain">
         <div v-if="bootstrapResource.data?.lines.length" class="safe-grid">

@@ -4,7 +4,7 @@ import { homeTime } from '../components/workspace/communicationTime'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { AudioLines, Download, Star, Trash2 } from '@lucide/vue'
+import { AudioLines, Download, Phone, Star, Trash2 } from '@lucide/vue'
 import type { RecordingEntry } from '../api/types'
 import { sessionState } from '../state/session'
 import { hubStatus, requestTranscript, type HubNote } from '../api/hubOps'
@@ -44,6 +44,7 @@ import { useListArrivals } from '../composables/useListArrivals'
 import { useListSelection } from '../composables/useListSelection'
 import { skeletonPreviewEnabled } from '../composables/useSkeletonPreview'
 import { requestConfirmation } from '../state/confirmation'
+import { openDialerAndCall } from '../state/ui'
 import {
   clearRecordingCatalog,
   loadRecordingEntries,
@@ -57,6 +58,7 @@ import {
 import { deleteRecording, deleteRecordings, reconcileDetail, protectRecording, setRecordingsFavorite } from '../state/recordingDetail'
 import {
   bootstrapResource,
+  capabilityReason,
   contactForNumber,
   displayPhoneNumber,
   lineForKey,
@@ -65,6 +67,7 @@ import {
   refreshContacts
 } from '../state/workspace'
 import { formatDateTime, formatDuration, formatRelativeDate } from '../utils/format'
+import { isContactPhoneCandidate } from '../utils/communicationAddress'
 import { lineTagFallback, lineTagLine } from '../utils/lineIdentity'
 
 const route = useRoute()
@@ -257,6 +260,14 @@ function recordingDisplayNumber(recording: RecordingEntry): string {
     recording.call.remote_number,
     recording.call.line_id
   )
+}
+
+const dialUnavailable = computed(() => capabilityReason('dial'))
+
+function callBack(recording: RecordingEntry): void {
+  const call = recording.call
+  if (dialUnavailable.value || !isContactPhoneCandidate(call.remote_number)) return
+  openDialerAndCall(call.remote_number, displayName(recording), call.line_id.trim())
 }
 
 function avatar(recording: RecordingEntry): string {
@@ -778,6 +789,18 @@ onBeforeUnmount(() => {
           <template #actions>
             <WorkspaceDetailActions>
               <template #primary>
+                <button
+                  v-if="isContactPhoneCandidate(selected.call.remote_number)"
+                  class="workspace-detail-command workspace-detail-command--primary"
+                  type="button"
+                  :disabled="Boolean(dialUnavailable)"
+                  :title="dialUnavailable || t('dashboard.callBack')"
+                  :aria-label="t('calls.callBackName', { name: displayName(selected) })"
+                  @click="callBack(selected)"
+                >
+                  <Phone :size="17" />
+                  <span>{{ t('dashboard.callBack') }}</span>
+                </button>
                 <FavoriteActionButton
                   :active="selected.favorite"
                   :disabled="Boolean(favoritePendingCallID)"

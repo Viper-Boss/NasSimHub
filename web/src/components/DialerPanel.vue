@@ -38,15 +38,20 @@ import {
   loadContacts
 } from '../state/workspace'
 import {
+  lineNeedsConfirmation,
   lineSelectionState,
   offlineLineRecord,
   resolveLineChoice,
   selectLine
 } from '../state/lineSelection'
+import type { LineSummary } from '../api/types'
 import { unlockCallGuard } from '../api/client'
 import { loadRedialNumber, redialNumbers } from '../state/redial'
 import { redialLabel } from '../i18n/redialCopy'
+import { dialLineReview } from '../i18n/dialLineReview'
 import { normalizeDialTarget } from '../utils/dialTarget'
+import { hasSIMIdentity, lineIdentityChanged, lineIdentitySnapshot, type LineIdentity } from '../utils/lineIdentity'
+import { isVoiceServiceReady } from '../utils/operatorNetwork'
 import { phoneDestination } from '../utils/format'
 import { phoneKeypad } from '../utils/phoneKeypad'
 import BaseAvatar from './BaseAvatar.vue'
@@ -75,6 +80,8 @@ const selectedContactPreferredLineID = ref('')
 const inputAutofocus = ref(false)
 const draftContextLineKey = ref('')
 const lineSelectionOverridden = ref(false)
+const draftIdentity = ref<LineIdentity>()
+const lineReview = ref<'' | 'missing' | 'changed'>('')
 const numberFocused = ref(false)
 const numberTouched = ref(false)
 const validationAttempted = ref(false)
@@ -124,9 +131,18 @@ const voiceCallingAvailable = computed(
     bootstrapResource.data?.capabilities.dial === true &&
     bootstrapResource.data?.capabilities.webrtc_audio === true
 )
+function voiceRestricted(line: LineSummary): boolean {
+  return Boolean(
+    line.module_only || line.emergency_only ||
+    (line.radio_desired_enabled_known && !line.radio_desired_enabled) ||
+    (line.trust_notice?.enforced && !line.trust_notice.outgoing_allowed) ||
+    (line.registration_state_known && line.registration_state !== 'registered' && !isVoiceServiceReady(line)) ||
+    ['failed', 'locked', 'disabled', 'disabling', 'searching', 'offline'].includes(line.state || '')
+  )
+}
 const dialLines = computed(() =>
   voiceCallingAvailable.value
-    ? lines.value.filter(lineCanPlaceVoiceCall)
+    ? lines.value.filter(lineCanPlaceVoiceCall).filter(line => !voiceRestricted(line))
     : []
 )
 const occupiedLineIDs = computed(() =>
@@ -137,7 +153,7 @@ const unavailableDialLineIDs = computed(() =>
   lines.value
     .filter(
       line =>
-        !voiceCallingAvailable.value || !lineCanPlaceVoiceCall(line)
+        !voiceCallingAvailable.value || !lineCanPlaceVoiceCall(line) || voiceRestricted(line)
     )
     .map(lineKey)
 )
@@ -153,14 +169,18 @@ const lineSwitcherID = computed({
   get: () =>
     (showingCall.value || callState.owned)
       ? callState.pendingDial?.lineID || callState.session?.line_id || selectedLineId.value
-      : selectedLineId.value,
+      : lineReview.value && !selectedOfflineLine.value ? '' : selectedLineId.value,
   set: (lineID: string) => {
     if (callState.owned) return
     if (lineHasActiveCall(lineID)) {
       showActiveCallForLine(lineID)
       return
     }
+    const line = dialLines.value.find(candidate => lineKey(candidate) === lineID)
+    if (!line) return
     selectedLineId.value = lineID
+    draftIdentity.value = lineIdentitySnapshot(line)
+    lineReview.value = ''
     lineSelectionOverridden.value = true
     // Choosing a line here chooses it everywhere: the top bar and the message
     // composer read the same selection.
@@ -175,10 +195,28 @@ const defaultLineID = computed(
 const selectedLine = computed(() =>
   dialLines.value.find(line => lineKey(line) === selectedLineId.value)
 )
+const liveDraftLine = computed(() =>
+  lines.value.find(line => lineKey(line) === selectedLineId.value)
+)
 // The draft's line when its device has gone offline. The draft keeps it: the
 // selector lists it as selected and unavailable, and the call button says why
 // it is disabled. Nothing here moves the draft to a line that happens to be up.
 const selectedOfflineLine = computed(() => offlineLineRecord(selectedLineId.value))
+// Keep a snapshot even when the device disappears. If we had no verifiable
+// SIM identity, a reconnect on the same port needs an explicit user choice.
+watch(
+  () => [selectedLineId.value, lineIdentitySnapshot(liveDraftLine.value)] as const,
+  ([id, identity], [previousID]) => {
+    if (!id || id !== previousID || lineReview.value) return
+    if (lineIdentityChanged(draftIdentity.value, identity) ||
+        (!identity && !hasSIMIdentity(draftIdentity.value))) {
+      lineReview.value = 'changed'
+    } else if (identity) {
+      draftIdentity.value = identity
+    }
+  },
+  { flush: 'sync' }
+)
 const selectedLineBusy = computed(() =>
   selectedLine.value
     ? occupiedLineIDs.value.has(lineKey(selectedLine.value))
@@ -188,12 +226,15 @@ const dialUnavailable = computed(() => capabilityReason('dial'))
 const activeCallUnavailable = computed(() => {
   return callState.owned ? t('dialer.activeCall') : ''
 })
-const redialNumber = computed(() => redialNumbers[selectedLineId.value] || '')
-const redialAvailable = computed(() => !number.value.trim() && Boolean(redialNumber.value))
+// Do not retrieve or expose a previous SIM's last number while the line is
+// missing, offline or awaiting confirmation. A filled callback needs no read.
+const redialLineID = computed(() =>
+  !number.value.trim() && !lineReview.value && selectedLine.value ? selectedLineId.value : ''
+)
+const redialNumber = computed(() => redialLineID.value ? redialNumbers[redialLineID.value] || '' : '')
+const redialAvailable = computed(() => Boolean(redialNumber.value))
 const callButtonLabel = computed(() => redialAvailable.value ? redialLabel(locale.value) : t('calls.dial'))
 const callButtonTitle = computed(() => redialAvailable.value ? `${callButtonLabel.value} ${redialNumber.value}` : callButtonLabel.value)
-watch(selectedLineId, lineID => { void loadRedialNumber(lineID) }, { immediate: true })
-watch(() => uiState.dialerOpen, open => { if (open) void loadRedialNumber(selectedLineId.value) })
 const dialTarget = computed(() => normalizeDialTarget(number.value.trim() || redialNumber.value))
 const validationError = computed(() => {
   switch (dialTarget.value.error) {
@@ -214,11 +255,15 @@ const validationVisible = computed(
 )
 const callUnavailableReason = computed(
   () =>
-    dialUnavailable.value ||
     activeCallUnavailable.value ||
     // Before "no lines": when the draft's line is the only one and its device
     // is offline, the reason is that device, not an empty system.
     (selectedOfflineLine.value ? t('lines.deviceOfflineNoSwitch') : '') ||
+    (lineReview.value ? dialLineReview(locale.value, lineReview.value) : '') ||
+    (lineIdentityChanged(draftIdentity.value, liveDraftLine.value)
+      ? dialLineReview(locale.value, 'changed')
+      : '') ||
+    dialUnavailable.value ||
     (dialLines.value.length === 0 ? t('dialer.noLines') : '') ||
     (!selectedLineId.value ? t('dialer.selectLine') : '') ||
     (selectedLineBusy.value ? t('calls.lineInUse') : '') ||
@@ -246,40 +291,23 @@ function focusNumber(): void {
 }
 
 function syncResolvedLine(force = false): void {
-  const selectedStillExists = dialLines.value.some(
-    line => lineKey(line) === selectedLineId.value
-  )
-  // Only a line that is no longer a line at all gives the user's choice up;
-  // one whose device is merely offline is still the line that was chosen.
-  if (!selectedStillExists && !selectedOfflineLine.value) lineSelectionOverridden.value = false
-  // A draft the user has put a number or a line into keeps its line -- also
-  // when that line's device has just gone offline. It used to be re-resolved
-  // then, which silently moved a half-typed call onto another modem.
-  if (
-    !force &&
-    (selectedStillExists || Boolean(selectedOfflineLine.value)) &&
-    (lineSelectionOverridden.value || Boolean(number.value.trim()))
-  ) {
-    return
-  }
+  // Capability, occupancy and the live catalog can all change while the user
+  // is typing. None of them gives permission to move the draft to a new SIM.
+  if (!force && (lineSelectionOverridden.value || lineReview.value ||
+    draftContextLineKey.value || number.value.trim())) return
 
-  // Context, then the contact's preference, then THE selected line.
   const choice = resolveLineChoice('dial', {
     contextKey: draftContextLineKey.value,
     preferredLineID: selectedContactPreferredLineID.value,
-    number: number.value
+    number: number.value,
+    requireKnownLine: true
   })
-  // A line whose device is offline is the draft's line all the same: it is
-  // shown as offline and the call button says why it is disabled. It is never
-  // a cue to pick some other line -- least of all the modem on the NAS for a
-  // call that was meant for a Node's SIM.
-  if (choice.offline) {
-    selectedLineId.value = choice.id
-    return
-  }
-  // Keep the chosen SIM even when busy or incapable of voice. Only an
-  // explicit selection may move a draft to another device or billable SIM.
   selectedLineId.value = choice.id
+  draftIdentity.value = lineIdentitySnapshot(choice.line ?? selectedOfflineLine.value)
+  if (choice.missing || (!choice.id && number.value.trim())) lineReview.value = 'missing'
+  else if (lineNeedsConfirmation(choice.id, true) || (choice.offline && !hasSIMIdentity(draftIdentity.value))) {
+    lineReview.value = 'changed'
+  }
 }
 
 function beginDraft(target = '', label = '', focus = false, contextLineKey = ''): void {
@@ -287,8 +315,9 @@ function beginDraft(target = '', label = '', focus = false, contextLineKey = '')
   number.value = target
   contactLabel.value = label
   selectedContactPreferredLineID.value = ''
-  draftContextLineKey.value = contextLineKey
+  draftContextLineKey.value = contextLineKey.trim()
   lineSelectionOverridden.value = false
+  lineReview.value = ''
   numberTouched.value = false
   validationAttempted.value = false
   syncResolvedLine(true)
@@ -299,9 +328,26 @@ function beginDraft(target = '', label = '', focus = false, contextLineKey = '')
 
 function applyDialRequest(focus: boolean): void {
   const dialImmediately = uiState.dialImmediately
+  const revision = uiState.dialRequestRevision
+  const requestedLine = uiState.dialLineKey.trim()
+  const target = uiState.dialTarget
   uiState.dialImmediately = false
   beginDraft(uiState.dialTarget, uiState.dialLabel, focus, uiState.dialLineKey)
-  if (dialImmediately) void nextTick(placeCall)
+  if (!dialImmediately) return
+  if (!requestedLine) {
+    selectedLineId.value = ''
+    draftIdentity.value = undefined
+    lineReview.value = 'missing'
+    return
+  }
+  if (!target.trim() || callUnavailableReason.value || callState.busy) return
+  // A newer request, a close, an edit or a manual switch cancels this
+  // one-click action. Never submit whatever happens to be in the next draft.
+  void nextTick(() => {
+    if (uiState.dialerOpen && panelRef.value && revision === uiState.dialRequestRevision &&
+        number.value === target && selectedLineId.value === requestedLine &&
+        !lineSelectionOverridden.value && !showingCall.value) void placeCall()
+  })
 }
 
 watch(
@@ -472,7 +518,9 @@ function chooseContact(suggestion: {
   selectedContactPreferredLineID.value = suggestion.contact.preferred_line_id || ''
   numberTouched.value = false
   validationAttempted.value = false
-  syncResolvedLine(true)
+  if (!lineSelectionOverridden.value && !draftContextLineKey.value && !lineReview.value) {
+    syncResolvedLine(true)
+  }
 }
 
 function focusNumberInput(): void {
@@ -502,6 +550,9 @@ async function placeCall(): Promise<void> {
   }
   const recordingReady = dialerRecordingState.status === 'ready'
   const recordingEnabled = dialerRecordingState.enabled
+  const revision = uiState.dialRequestRevision
+  const submittedNumber = number.value
+  const submittedLine = selectedLineId.value
   const placed = await dial(
     dialTarget.value.original,
     selectedLineId.value,
@@ -511,7 +562,8 @@ async function placeCall(): Promise<void> {
   if (recordingReady && callState.session) {
     rememberCallRecordingPreference(callState.session.id, recordingEnabled)
   }
-  beginDraft()
+  if (revision === uiState.dialRequestRevision && number.value === submittedNumber &&
+      selectedLineId.value === submittedLine) beginDraft()
 }
 
 function changeRecording(): void {
@@ -566,6 +618,10 @@ function trapCallFocus(event: KeyboardEvent): void {
 
 onMounted(() => {
   applyDialRequest(false)
+  // Resolve any pending request first so mounting cannot read the wrong SIM's history.
+  watch([redialLineID, () => uiState.dialerOpen], ([lineID, open]) => {
+    if (lineID && (props.permanent || open)) void loadRedialNumber(lineID)
+  }, { immediate: true })
   void loadContacts()
 })
 
@@ -739,8 +795,8 @@ onBeforeUnmount(() => {
                 {{ dialerRecordingState.error }}
               </p>
 
-              <p v-if="dialUnavailable || dialLines.length === 0" class="unavailable-note">
-                {{ dialUnavailable || t('dialer.noLines') }}
+              <p v-if="callUnavailableReason" class="unavailable-note" role="status">
+                {{ callUnavailableReason }}
               </p>
               <p v-if="callState.error && !callState.fraudGuard" class="field-error">{{ callState.error }}</p>
 

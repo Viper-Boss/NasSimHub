@@ -28,9 +28,9 @@ func prepareMigration(ctx context.Context, root string) error {
 	if _, err = db.ExecContext(ctx, "PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON"); err != nil {
 		return err
 	}
-	// Rebuild the one application trigger from this release. Never run one
-	// supplied by the imported archive.
-	if _, err = db.ExecContext(ctx, "DROP TRIGGER IF EXISTS rustsimhub_keep_deleted"); err != nil {
+	// Remove all known triggers before changing data. InitializeSchema will
+	// reinstall our definitions. Reject any other archive-supplied trigger.
+	if _, err = db.ExecContext(ctx, "DROP TRIGGER IF EXISTS rustsimhub_keep_deleted; DROP TRIGGER IF EXISTS followup_sms_deleted"); err != nil {
 		return err
 	}
 	var triggers int

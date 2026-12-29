@@ -30,6 +30,8 @@ func TestMigrationRoundTrip(t *testing.T) {
 	}
 	if _, err = db.Exec(`
  INSERT INTO nassimhub_nodes(node_id,public_key,certificate,pair_state,wifi_endpoint) VALUES('fake',zeroblob(32),zeroblob(64),'paired','private-host');
+ INSERT INTO modemdeck_users(id,username,password_hash,role) VALUES('demo_member','demo_member','!','member');
+ INSERT INTO communication_followups(owner,kind,sms_id,done,due_ms,changed_ms,revision) VALUES('demo_member','message',1,0,1800000000000,1000,1);
  INSERT INTO modemdeck_ios_pairing_credentials(id,user_id,token_digest) VALUES('demo','user_admin',zeroblob(32));
  INSERT INTO modemdeck_direct_settings(singleton,listen_port,identity_nonce,identity_ciphertext) VALUES(1,47820,X'11',X'11');
  INSERT INTO modemdeck_direct_peers(id,name,certificate,exchange_key,created_at_unix) VALUES('demo','demo',X'11',X'11',1);
@@ -106,6 +108,18 @@ func TestMigrationRoundTrip(t *testing.T) {
 		var sms string
 		if err = db.QueryRow("SELECT content FROM sms WHERE id=1").Scan(&sms); err != nil || sms != "hello historical sms" {
 			t.Fatal("sms lost")
+		}
+		var reminders int
+		if err = db.QueryRow("SELECT count(*) FROM communication_followups WHERE sms_id=1 AND revision=1").Scan(&reminders); err != nil || reminders != 1 {
+			t.Fatalf("reminder lost: %v", err)
+		}
+		if want == 0 {
+			if _, err = db.Exec("UPDATE sms SET deleted_at=CURRENT_TIMESTAMP WHERE id=1"); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.QueryRow("SELECT count(*) FROM communication_followups").Scan(&reminders); err != nil || reminders != 0 {
+				t.Fatalf("restored reminder cleanup missing: %v", err)
+			}
 		}
 	}
 	bad := path("bad")
