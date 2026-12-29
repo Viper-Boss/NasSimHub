@@ -1,4 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+const prefixes = vi.hoisted(() => [] as Array<{prefix:string;line_id:string}>)
+vi.mock('../src/api/client', async original => ({
+  ...await original<typeof import('../src/api/client')>(),
+  writeJSON: vi.fn(async (path: string) => {
+    if (path === '/api/v1/messages/library') return { brands:[] }
+    if (path !== '/api/v1/dial-rules') throw new Error('Unexpected request')
+    return { contacts: {}, prefixes: [...prefixes], revision: 0 }
+  })
+}))
 import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick, reactive } from 'vue'
@@ -54,13 +63,14 @@ const schedule = '.composer-row .schedule-control'
 const text = 'textarea'
 const review = '.sms-send-review'
 
-async function show(props: Record<string, unknown> = {}) {
+async function show(props: Record<string, unknown> = {}, renderRows = false) {
   const view = shallowMount(MessagesView, {
     props,
     global: {
       plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': messages } })],
       stubs: {
         RouterLink: true,
+        ...(renderRows ? { LoadingSkeletonBoundary: { template: '<div><slot/></div>' } } : {}),
         WorkspaceMasterDetail: { template: '<div><slot name="detail"/></div>' },
         WorkspaceDetailPane: { template: '<div><slot/></div>' },
         WorkspaceDetailHeader: { template: '<div><slot name="identity"/><slot name="actions"/></div>' },
@@ -77,6 +87,7 @@ async function show(props: Record<string, unknown> = {}) {
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
+  prefixes.length = 0
   replace.mockClear()
   send.mockReset().mockResolvedValue({message})
   confirm.mockReset().mockResolvedValue(true)
@@ -93,6 +104,16 @@ beforeEach(() => {
   } as BootstrapResponse
   threadsResource.status = 'ready'
   threadsResource.data = threads
+})
+
+it('routes a new message through its matched SIM, never the global fallback', async () => {
+  prefixes.push({prefix:'+1202',line_id:'B'})
+  const view = await show()
+  await view.get(recipient).setValue(number)
+  expect(view.get<HTMLInputElement>(sim).element.value).toBe('B')
+  await view.get(text).setValue('hello')
+  await view.get(sendButton).trigger('click')
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({to:number,line_id:'B'}))
 })
 
 it.each([['recipient', recipient, other], ['SIM', sim, 'B']])('protects a same-text draft after changing its %s, including on remount', async (_, field, value) => {
@@ -352,4 +373,23 @@ it('does not treat a confirmed fraud refusal as ambiguous or retry a canceled re
   expect(send).toHaveBeenCalledTimes(2)
   expect(view.get<HTMLTextAreaElement>(text).element.value).toBe('hello')
   expect(view.get(sendButton).attributes('disabled')).toBeUndefined()
+})
+
+it('locates a second search hit on an older page of the open thread without disturbing a draft', async () => {
+  const { loadMessages, messagesFor, messagePaginationFor } = await import('../src/state/workspace')
+  const key = threads[0]!.key
+  route.params.threadRef = messageThreadReference(key)
+  route.query = { focus: '2' }
+  const latest = { ...message, id: '2', content: 'recent' }
+  Object.assign(messagesFor(key), { status: 'ready', data: [latest] })
+  Object.assign(messagePaginationFor(key), { hasMore: true, nextCursor: 'earlier' })
+  vi.mocked(loadMessages).mockResolvedValueOnce([latest]).mockResolvedValueOnce([latest])
+  const view = await show({}, true)
+  await view.get(text).setValue('keep draft')
+  expect(view.get('.is-search-match').text()).toContain('recent')
+  route.query = { focus: '1' }
+  await flushPromises()
+  expect(gateway.listMessages).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'earlier', line_id: 'A' }))
+  expect(view.get('.is-search-match').text()).toContain('hello')
+  expect(view.get<HTMLTextAreaElement>(text).element.value).toBe('keep draft')
 })

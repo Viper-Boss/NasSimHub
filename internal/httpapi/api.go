@@ -724,6 +724,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.contactsCollection(response, request)
 	case "/api/v1/contacts/batch":
 		api.contactsBatch(response, request)
+	case "/api/v1/dial-rules":
+		api.postOnly(response, request, api.dialRules)
 	case "/api/v1/contacts/backup":
 		// GET lists what has been written, POST writes one. The listing is the
 		// first half of the restore path the operator asked for.
@@ -748,6 +750,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMCallFilter(response, request)
 	case "/api/v1/followups":
 		api.postOnly(response, request, api.followups)
+	case "/api/v1/daily":
+		api.postOnly(response, request, api.daily)
 	case "/api/v1/messages/library":
 		api.messageLibrary(response, request)
 	case "/api/v1/messages/scheduled":
@@ -1300,6 +1304,10 @@ func (api *API) contactsBatch(response http.ResponseWriter, request *http.Reques
 	}
 	var input contactsBatchRequest
 	if !decodeJSONBody(response, request, &input) {
+		return
+	}
+	if input.Action == "merge" {
+		api.mergeContacts(response, request, input.Contacts)
 		return
 	}
 	if strings.TrimSpace(input.Action) != "delete" {

@@ -281,6 +281,24 @@ func (s *Store) PendingWebPushDeliveries(
 	now time.Time,
 	limit int,
 ) ([]WebPushDelivery, error) {
+	return s.webPushRows(ctx, `delivery.status = ? AND julianday(delivery.next_attempt_at) <= julianday(?)`,
+		boundedLimit(limit), NotificationPending, databaseTime(now))
+}
+
+// ClaimedWebPushDelivery re-reads both the grant and the source after waiting
+// for a worker. A queued snapshot must never authorize the eventual send.
+func (s *Store) ClaimedWebPushDelivery(ctx context.Context, key, sub, token string) (WebPushDelivery, error) {
+	rows, err := s.webPushRows(ctx, `delivery.status=? AND delivery.event_key=? AND delivery.subscription_id=? AND delivery.attempt_token=?`,
+		1, NotificationSending, key, sub, token)
+	if err != nil || len(rows) == 0 {
+		return WebPushDelivery{}, err
+	}
+	d := rows[0]
+	d.AttemptCount-- // claim increments this counter before the current attempt
+	return d, nil
+}
+
+func (s *Store) webPushRows(ctx context.Context, condition string, limit int, args ...any) ([]WebPushDelivery, error) {
 	rows, err := s.database.QueryContext(ctx, `
 		SELECT `+webPushSubscriptionColumns+`,
 			delivery.event_key, event.event_type, event.resource_id, event.line_id,
@@ -303,6 +321,15 @@ func (s *Store) PendingWebPushDeliveries(
 				WHERE access.user_id = user.id AND access.line_id = event.line_id
 			) THEN 1 ELSE 0 END,
 			CASE event.event_type
+				WHEN 'followup_due' THEN EXISTS (
+					SELECT 1 FROM communication_reminder_events reminder
+					JOIN communication_followups f ON f.owner=reminder.owner
+					  AND f.sms_id IS reminder.sms_id AND f.call_id IS reminder.call_id
+					LEFT JOIN sms m ON m.id=f.sms_id
+					LEFT JOIN call_history ch ON ch.id=f.call_id
+					WHERE reminder.event_key=event.event_key AND reminder.owner=user.id
+					  AND f.done=0 AND COALESCE(m.line_id,ch.line_id)=event.line_id AND `+validReminderSource+`
+				)
 				WHEN 'incoming_sms' THEN message.id IS NOT NULL
 					AND message.deleted_at IS NULL
 					AND message.id > COALESCE((
@@ -336,10 +363,10 @@ func (s *Store) PendingWebPushDeliveries(
 		LEFT JOIN modemdeck_lines line ON line.line_id = event.line_id
 		LEFT JOIN sms message ON event.event_type = 'incoming_sms'
 			AND message.id = CAST(event.resource_id AS INTEGER)
-		WHERE delivery.status = ? AND julianday(delivery.next_attempt_at) <= julianday(?)
+		WHERE `+condition+`
 		ORDER BY delivery.created_at, delivery.event_key, delivery.subscription_id
 		LIMIT ?`,
-		NotificationPending, databaseTime(now), boundedLimit(limit),
+		append(args, limit)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query pending Web Push deliveries: %w", err)

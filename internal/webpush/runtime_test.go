@@ -3,6 +3,7 @@ package webpush
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,7 @@ func (service *pushService) count() int {
 }
 
 type harness struct {
+	execSQL    func(string, ...any) (sql.Result, error)
 	t          *testing.T
 	repository *store.Store
 	secrets    *secretbox.Box
@@ -93,7 +95,8 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{
-		t: t, repository: repository, secrets: secrets, browser: newBrowser(t),
+		execSQL: db.Exec,
+		t:       t, repository: repository, secrets: secrets, browser: newBrowser(t),
 		service: &pushService{status: http.StatusCreated}, log: &bytes.Buffer{},
 		messages: messageevents.NewBuffer(8), calls: callevents.NewBuffer(8),
 		now: time.Now().UTC().Truncate(time.Second), allow: true,

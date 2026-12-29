@@ -2,6 +2,7 @@
 import { hubVersion } from '../firmwareVersion'
 import { hubWord } from '../i18n/hubTools'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import { useRoute } from 'vue-router'
 import {PackageCheck,RefreshCw,ShieldCheck,ExternalLink} from '@lucide/vue'
 import {fixtureMode,writeJSON} from '../api/client'
 import {hubBase} from '../api/hubExtras'
@@ -12,6 +13,11 @@ import {autoUpdateState} from '../state/autoUpdate'
 import AutoUpdateCard from './AutoUpdateCard.vue'
 import UpgradeHistory from './UpgradeHistory.vue'
 const historyRevision=ref(0)
+const route = useRoute()
+const notice = computed(() => {
+  const id = route.query.notice
+  return typeof id === 'string' && id.length <= 256 ? id : undefined
+})
 import './hubPanels.css'
 type Item={tag:string;preview:boolean;artifact:string;url:string;packaged:boolean}
 type State={arch:string;current:string;trusted:boolean;worker:boolean;native:boolean;managed:boolean;pending:boolean;newer?:boolean;release?:Item|null;job:{status?:string;tag?:string}}
@@ -62,7 +68,7 @@ onUnmounted(()=>{closed=true;clearTimeout(poll)})
  </section>
  <AutoUpdateCard/>
  <SoftwareUpdateCard v-if="status?.managed"/>
- <UpgradeHistory :revision="historyRevision"/>
+ <UpgradeHistory :revision="historyRevision" :notice="notice"/>
  <div class="hub-split">
   <details class="hub-card">
    <summary class="ui-disclosure-summary">{{hubWord('k167')}}</summary>

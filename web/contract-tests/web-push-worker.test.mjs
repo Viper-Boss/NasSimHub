@@ -37,6 +37,18 @@ const sms = {
   from: '演示联系人', line: '主卡', body: '演示短信', at: 1
 }
 
+test('reminders remain private even with legacy SMS preview fields and open the task list', async () => {
+  const sw = worker()
+  await sw.push({ ...sms, kind: 'reminder', tag: 'followup-demo' })
+  const [item] = sw.shown
+  assert.equal(item.title, '通信待办已到期')
+  for (const value of [sms.from, sms.line, sms.body, sms.thread]) {
+    assert.equal(JSON.stringify(item).includes(value), false)
+  }
+  await sw.click(item)
+  assert.deepEqual(sw.opened, ['/center/followups'])
+})
+
 test('a message shows who wrote, on which line, and opens its conversation', async () => {
   const sw = worker()
   await sw.push(sms)

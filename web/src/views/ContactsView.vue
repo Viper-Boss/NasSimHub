@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { contactArea, contactPrimaryLabel, displayContactPhone } from '../utils/contactReview'
+import { toolsCopy } from '../i18n/contactTools'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
   UsersRound,
+  ListFilter,
   CloudUpload,
   X,
   MessageSquareText,
@@ -67,11 +70,17 @@ import {
   refreshContacts,
   saveContact
 } from '../state/workspace'
-import { phoneDestination, primaryPhone } from '../utils/format'
+import { phoneDestination } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const ContactTools = defineAsyncComponent(() => import('../components/ContactTools.vue'))
+const organizing = ref(false)
+function openMerged(contact:Contact) {
+  organizing.value = false
+  openSavedContact(contact)
+}
 const search = ref('')
 const favoriteOnly = ref(false)
 const backupOpen = ref(false)
@@ -113,7 +122,7 @@ const filteredContacts = computed(() => {
         contact.notes?.toLocaleLowerCase().includes(query) ||
         contact.phones.some(phone => phone.label?.toLocaleLowerCase().includes(query)) ||
         (digits.length > 0 &&
-          contact.phones.some(phone => phone.number.replace(/\D/g, '').includes(digits)))
+          contact.phones.some(phone => [phone.number,phone.normalized_number].some(n=>n?.replace(/\D/g, '').includes(digits))))
       )
     })
     .slice()
@@ -277,7 +286,7 @@ async function toggleFavorite(contact: Contact): Promise<void> {
 
 function call(contact: Contact, number: string): void {
   if (dialUnavailable.value) return
-  openDialer(number, contact.display_name, contact.preferred_line_id || '')
+  openDialer(number, contact.display_name, contact.preferred_line_id || '', 'contact')
 }
 
 function message(contact: Contact, number: string): void {
@@ -360,10 +369,15 @@ onBeforeUnmount(() => {
           </button>
         </template>
       </WorkspaceListHeader>
-      <button v-if="contactsResource.status === 'ready' && contactEditingAvailable && !selecting"
+      <div v-if="contactsResource.status === 'ready' && contactEditingAvailable && !selecting" class="organize-actions">
+      <button type="button" class="contact-backups" aria-haspopup="dialog" @click="organizing=true">
+        <ListFilter :size="16"/>{{toolsCopy(locale).title}}
+      </button>
+      <button
         type="button" class="contact-backups" aria-haspopup="dialog" @click="backupOpen = true">
         <CloudUpload :size="16" />{{ t('homesim.nasBackup') }}
       </button>
+      </div>
       <CommunicationListToolbar>
         <template #primary>
           <ListSelectionToggle
@@ -448,7 +462,7 @@ onBeforeUnmount(() => {
                 </ListItemAvatarStatus>
                 <span class="list-item__content">
                   <strong>{{ contact.display_name }}</strong>
-                  <small>{{ primaryPhone(contact.phones) || t('contacts.noNumber') }}</small>
+                  <small>{{ contactPrimaryLabel(contact.phones) || t('contacts.noNumber') }}</small>
                 </span>
                 <ListItemStatusRail>
                   <template #favorite>
@@ -561,7 +575,8 @@ onBeforeUnmount(() => {
                   {{ phone.label
                   }}{{ phone.primary ? ` · ${t('contacts.primary')}` : '' }}
                 </small>
-                <strong>{{ phone.number }}</strong>
+                <strong>{{ displayContactPhone(phone) }}</strong>
+                <small :title="toolsCopy(locale).region">{{ contactArea(phone,locale) }}</small>
               </span>
               <span class="row-actions">
                 <button
@@ -641,6 +656,7 @@ onBeforeUnmount(() => {
     </template>
   </WorkspaceMasterDetail>
 
+  <ContactTools v-if="organizing" @close="organizing=false" @merged="openMerged" />
   <OverlayDialog :open="backupOpen" :label="t('homesim.nasBackup')" @close="!backupBusy && (backupOpen = false)">
     <div class="backup-panel">
       <button class="icon-button" type="button" :aria-label="t('common.close')" :disabled="backupBusy" @click="backupOpen = false">
@@ -664,6 +680,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .contact-backups { display: flex; gap: 9px; align-items: center; margin: 6px 12px; padding: 10px 14px; color: var(--accent-strong); background: var(--accent-soft); border-radius: 12px; font-weight: 600; font-size: .85rem; }
 .contact-backups:hover { background: var(--surface-selected); }
+.organize-actions { display:flex; flex-wrap:wrap; gap:6px; padding:6px 12px; }
+.organize-actions .contact-backups { flex:1 1 auto; margin:0; justify-content:center; align-items:center; }
 .backup-panel { overflow: auto; max-height: calc(100dvh - max(var(--mobile-nav-height), 60px)); }
 .backup-panel > button { display: flex; margin: 8px 8px 0 auto; }
 .backup-panel :deep(.homesim-contact-backup) { margin: 0; background: transparent; border: 0; padding-top: 0; }

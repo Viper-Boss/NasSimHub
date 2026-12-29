@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { migrationWords } from '../i18n/migrationWords'
 import { hubWord } from '../i18n/hubTools'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,AudioLines,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
 import { fixtureMode, gateway, getForwarderSettings } from '../api/client'
@@ -13,7 +13,13 @@ import { requestConfirmation } from '../state/confirmation'
 import MailboxClip from './MailboxClip.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
 import SelectControl from './SelectControl.vue'
-defineProps<{tab:string}>()
+const props = defineProps<{tab:string}>()
+const route = useRoute()
+const eventNotice = computed(() => {
+  const at = route.query.notice
+  return props.tab === 'operations' && typeof at === 'string' && /^[1-9]\d{0,15}$/.test(at)
+    && Number.isSafeInteger(Number(at)) ? Number(at) : undefined
+})
 const {locale}=useI18n()
 const copyText = computed(() => migrationWords(locale.value))
 const confirmStep=(title:string)=>requestConfirmation({title})
@@ -98,6 +104,9 @@ async function refresh(){
 function refreshJournal(){
   if(!working.value && !fixtureMode) void refresh().catch(()=>{error.value=t.value.error})
 }
+watch(eventNotice, at => {
+  if (at && !events.value.some(event => event.at === at)) refreshJournal()
+})
 async function load(){
   if(working.value||(dirty.value&&!await confirmStep(t.value.confirmDiscard)))return
   error.value='';note.value='';working.value=true
@@ -320,7 +329,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     </template>
     <section v-if="tab!=='voice'" class="box">
       <h3><ShieldAlert :size="18"/>{{t.timeline}}<button class="text-button" type="button" :disabled="fixtureMode||!events.length" @click="action('read')"><CheckCheck :size="15"/>{{t.read}}</button></h3>
-      <CommunicationTimeline @refresh="refreshJournal" :events="events" :read-at="status?.journal.readAt ?? 0" />
+      <CommunicationTimeline @refresh="refreshJournal" :events="events" :notice="eventNotice" :read-at="status?.journal.readAt ?? 0" />
       <button type="button" class="secondary-button" @click="download"><Download :size="15"/>{{ t.download }}</button><p>{{ t.exportHint }}</p>
     </section>
     <footer v-if="dirty||error||working||note"><span v-if="error" role="alert" class="warn">{{error}}</span><span v-else role="status">{{ working?t.saving:dirty?t.pending:note }}</span>

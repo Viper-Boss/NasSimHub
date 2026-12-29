@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, type Ref, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import QRCode from 'qrcode'
 import { Phone } from '@lucide/vue'
 import { bootstrapResource } from '../state/workspace'
 import {
@@ -124,8 +123,14 @@ async function loadNknDetails(): Promise<void> {
     nknDetailError.value = peers.reason instanceof Error ? peers.reason.message : String(peers.reason)
   }
   nknDetailLoading.value = false
-  if (nknAddress.value) {
-    try { nknQr.value = await QRCode.toDataURL(nknAddress.value, { width: 200, margin: 2, errorCorrectionLevel: 'M' }) } catch { nknQr.value = '' }
+  const address = nknAddress.value
+  nknQr.value = ''
+  if (address) {
+    try {
+      const { default: qr } = await import('qrcode')
+      const data = await qr.toDataURL(address, { width: 200, margin: 2, errorCorrectionLevel: 'M' })
+      if (address === nknAddress.value) nknQr.value = data
+    } catch { /* The text address remains available if the QR module is offline. */ }
   }
 }
 

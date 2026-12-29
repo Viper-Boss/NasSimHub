@@ -7,6 +7,10 @@ import (
 
 func ensureCommunications(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `
+ CREATE TABLE IF NOT EXISTS contact_dial_rules(
+   owner TEXT PRIMARY KEY REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+   revision INTEGER NOT NULL CHECK(revision>0), prefixes TEXT NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS sms_dispatch_trace(
    sms_id INTEGER PRIMARY KEY REFERENCES sms(id) ON DELETE CASCADE,
    gate TEXT NOT NULL DEFAULT '' CHECK(gate IN ('','nas','node_gated','otp_gated','no_channel')),
@@ -45,6 +49,24 @@ func ensureCommunications(ctx context.Context, db *sql.DB) error {
  CREATE INDEX IF NOT EXISTS followup_sms ON communication_followups(sms_id) WHERE sms_id IS NOT NULL;
  CREATE INDEX IF NOT EXISTS followup_calls ON communication_followups(call_id) WHERE call_id IS NOT NULL;
  CREATE INDEX IF NOT EXISTS followup_clock ON communication_followups(owner,due_ms) WHERE done=0 AND due_ms>0;
+ CREATE TABLE IF NOT EXISTS communication_reminder_events(
+  event_key TEXT PRIMARY KEY REFERENCES modemdeck_notification_events(event_key) ON DELETE CASCADE,
+  owner TEXT NOT NULL, sms_id INTEGER, call_id TEXT,
+  CHECK((sms_id IS NULL) != (call_id IS NULL)),
+  UNIQUE(owner,sms_id), UNIQUE(owner,call_id)
+ );
+ CREATE TABLE IF NOT EXISTS communication_notice_reads(
+  owner TEXT NOT NULL REFERENCES modemdeck_users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  token TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY(owner,token)
+ );
+ CREATE TRIGGER IF NOT EXISTS cancel_reminder_update BEFORE UPDATE ON communication_followups BEGIN
+   DELETE FROM modemdeck_notification_events WHERE event_key IN (
+    SELECT event_key FROM communication_reminder_events WHERE owner=OLD.owner AND (sms_id=OLD.sms_id OR call_id=OLD.call_id));
+ END;
+ CREATE TRIGGER IF NOT EXISTS cancel_reminder_delete BEFORE DELETE ON communication_followups BEGIN
+   DELETE FROM modemdeck_notification_events WHERE event_key IN (
+    SELECT event_key FROM communication_reminder_events WHERE owner=OLD.owner AND (sms_id=OLD.sms_id OR call_id=OLD.call_id));
+ END;
  CREATE INDEX IF NOT EXISTS followup_failed_sms ON sms(line_id,id)
    WHERE type=2 AND delivery_status='failed' AND deleted_at IS NULL;
  CREATE INDEX IF NOT EXISTS followup_incoming_calls ON call_history(line_id,id)

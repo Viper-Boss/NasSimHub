@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+vi.mock('../src/api/client', async original => ({
+  ...await original<typeof import('../src/api/client')>(),
+  writeJSON: vi.fn(async (path: string) => {
+    if (path !== '/api/v1/dial-rules') throw new Error('Unexpected request')
+    return { contacts: {}, prefixes: [], revision: 0 }
+  })
+}))
 import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { parseBootstrap } from '../src/api/normalize'
+import { writeJSON } from '../src/api/client'
 import type { CallRecord, LineSummary } from '../src/api/types'
 import DialerPanel from '../src/components/DialerPanel.vue'
 import LineSelector from '../src/components/LineSelector.vue'
@@ -73,6 +81,7 @@ const selected = (view: Panel) => view.getComponent(LineSelector).props('modelVa
 const blocked = (view: Panel) => view.get<HTMLButtonElement>('.call-button').element.disabled
 const input = (view: Panel) => view.get<HTMLInputElement>('input[type="tel"]')
 async function choose(view: Panel, index: number) {
+  await vi.dynamicImportSettled()
   await view.get('.line-selector__control').trigger('click')
   await view.get('[data-option-index="' + index + '"]').trigger('click')
 }
@@ -86,6 +95,27 @@ beforeEach(() => {
   callState.reservations = []
   vi.mocked(dial).mockReset().mockResolvedValue(false)
   vi.mocked(loadRedialNumber).mockClear()
+})
+
+it('selects the longest matching rule and blocks a conflicting contact until confirmed', async () => {
+  serve([host, stick])
+  vi.mocked(writeJSON).mockResolvedValueOnce({ contacts:{}, revision:1, prefixes:[
+    {prefix:'+1',line_id:'host'}, {prefix:'+1202',line_id:'stick'}
+  ] })
+  const view = show()
+  await input(view).setValue(target)
+  await vi.dynamicImportSettled()
+  expect(selected(view)).toBe('stick')
+  expect(blocked(view)).toBe(false)
+  openDialer(target, 'Test', 'host', 'contact')
+  await vi.dynamicImportSettled()
+  expect(selected(view)).toBe('host')
+  expect(blocked(view)).toBe(true)
+  await input(view).trigger('keydown', {key:'Enter'})
+  expect(dial).not.toHaveBeenCalled()
+  await view.get('.route-choice button').trigger('click')
+  await view.get('.call-button').trigger('click')
+  expect(dial).toHaveBeenCalledExactlyOnceWith(target,'host',undefined)
 })
 
 it('uses only the original voice line even when a contact and the top bar prefer another SIM', async () => {
@@ -175,7 +205,9 @@ it('keeps a manually chosen line through a contact suggestion, capability loss a
   expect(selected(view)).toBe('stick')
   expect(blocked(view)).toBe(true)
   serve([host, stick])
-  await nextTick()
+  await vi.dynamicImportSettled()
+  expect(blocked(view)).toBe(true)
+  await view.get('.route-choice button').trigger('click')
   await view.get('.call-button').trigger('click')
   expect(dial).toHaveBeenCalledExactlyOnceWith(target, 'stick', undefined)
 })

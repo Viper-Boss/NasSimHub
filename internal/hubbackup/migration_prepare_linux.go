@@ -30,7 +30,11 @@ func prepareMigration(ctx context.Context, root string) error {
 	}
 	// Remove all known triggers before changing data. InitializeSchema will
 	// reinstall our definitions. Reject any other archive-supplied trigger.
-	if _, err = db.ExecContext(ctx, "DROP TRIGGER IF EXISTS rustsimhub_keep_deleted; DROP TRIGGER IF EXISTS followup_sms_deleted"); err != nil {
+	if _, err = db.ExecContext(ctx, `
+ DROP TRIGGER IF EXISTS rustsimhub_keep_deleted;
+ DROP TRIGGER IF EXISTS followup_sms_deleted;
+ DROP TRIGGER IF EXISTS cancel_reminder_update;
+ DROP TRIGGER IF EXISTS cancel_reminder_delete;`); err != nil {
 		return err
 	}
 	var triggers int

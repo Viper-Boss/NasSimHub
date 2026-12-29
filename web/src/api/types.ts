@@ -709,6 +709,7 @@ export type MessageThread = {
   contact_name?: string
   last_message_id: string
   last_timestamp: string
+  last_type?: 1 | 2
   last_content?: string
   unread_count: number
   marked_unread: boolean

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AudioLines, LoaderCircle, X } from '@lucide/vue'
 import { audioState, stopMicrophoneTest } from '../state/audio'
-import AudioDeviceControls from './AudioDeviceControls.vue'
+const AudioDeviceControls = defineAsyncComponent(() => import('./AudioDeviceControls.vue'))
 import PopoverTransition from './PopoverTransition.vue'
 
 const { t } = useI18n()

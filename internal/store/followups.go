@@ -314,10 +314,7 @@ func (s *Store) followupClock(ctx context.Context, p auth.Principal, now int64) 
 		LEFT JOIN sms m ON m.id=f.sms_id
 		LEFT JOIN call_history ch ON ch.id=f.call_id
 		WHERE f.owner=? AND f.done=0 AND f.due_ms>0 AND `+scope+`
-		AND ((m.id IS NOT NULL AND m.deleted_at IS NULL AND
-		  (f.kind='message' OR (`+failedSMSSQL+`)))
-		  OR (f.kind='call' AND `+endedCallSQL+`)
-		  OR (f.kind='missed' AND `+missedCallFilter+`))`, args...).Scan(&out.DueCount, &out.LatestMS, &out.NextMS)
+		AND `+validReminderSource, args...).Scan(&out.DueCount, &out.LatestMS, &out.NextMS)
 	return out, err
 }
 

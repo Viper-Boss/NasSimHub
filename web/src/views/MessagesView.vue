@@ -17,6 +17,8 @@ import {
   X
 } from '@lucide/vue'
 import { libraryText } from '../i18n/smsLibrary'
+import { messageLibrary } from '../api/smsLibrary'
+import { brandIndex, type BrandRule } from '../utils/smsInsight'
 import type { LibraryRow, LibraryView } from '../utils/smsLibrary'
 import BatchActionBar from '../components/BatchActionBar.vue'
 import { ApiError } from '../api/types'
@@ -122,6 +124,8 @@ import {
   selectLine
 } from '../state/lineSelection'
 import { hasSIMIdentity, lineIdentityChanged, lineIdentitySnapshot, lineTagFallback, lineTagLine } from '../utils/lineIdentity'
+import { useDialRules } from '../state/dialRules'
+import DialRuleNotice from '../components/DialRuleNotice.vue'
 import {
   findRecipientThread,
   messageReturnRoute,
@@ -164,12 +168,43 @@ const sendCopy = computed(() => smsDispatchLabels(i18n.locale.value))
 const SmsSendReview = defineAsyncComponent(() => import('./messages/SmsSendReview.vue'))
 const SmsLibrary=defineAsyncComponent(()=>import('../components/SmsLibrary.vue'))
 const library=ref<LibraryView>()
+const returningToLibrary = ref('')
+const brands = ref<BrandRule[]>([])
+const brandProblem = ref(false)
+const brandLookup = computed(() => brandIndex(brands.value))
+let brandRead: AbortController | undefined
+function updateGroups(next: BrandRule[]) {
+  brandRead?.abort()
+  brandProblem.value = false
+  brands.value = next
+}
+function closeLibrary() {
+  library.value = undefined
+  returningToLibrary.value = ''
+}
+function openLibrary(mode: LibraryView) {
+  returningToLibrary.value = ''
+  library.value = mode
+}
+watch(() => [sessionState.status,sessionState.userID,sessionState.role,...sessionState.allowedLineIDs].join('\0'), async () => {
+  closeLibrary()
+  updateGroups([])
+  if (!sessionState.userID || props.embeddedThreadKey || props.embeddedCompose) return
+  const request = brandRead = new AbortController()
+  try {
+    const result = await messageLibrary({ action: 'brands' }, request.signal)
+    if (!request.signal.aborted) brands.value = result.brands || []
+  } catch {
+    if (!request.signal.aborted) brandProblem.value = true
+  }
+}, { immediate: true, flush: 'sync' })
+onBeforeUnmount(() => brandRead?.abort())
 async function locateSMS(row:LibraryRow){
-  library.value=undefined
   const key=row.line_id+'|'+row.peer
-  const same=key===selectedKey.value&&!composingNew.value
-  search.value='';topicFilter.value='';signatureFilter.value='';lineFilterKey.value='all'
-  await router.push(messageThreadRoute(key,{focus:row.id}))
+  const same=key===selectedKey.value&&!composingNew.value&&focusID.value===row.id
+  returningToLibrary.value=key
+  await router.push(messageThreadRoute(key, { ...messageFilterQuery(), focus: row.id }))
+  if(selectedKey.value!==key) returningToLibrary.value=''
   if(same&&selectedThread.value?.key===key)void openThread(selectedThread.value)
 }
 const search = ref('')
@@ -181,7 +216,7 @@ const facetIndex = computed(() => {
   const results = new Map<string, ReturnType<typeof threadFacets>>()
   for (const thread of threadsResource.data) {
     if (lineFilterKey.value !== 'all' && thread.line_id !== lineFilterKey.value) continue
-    results.set(thread.key, threadFacets(thread, messageResources[thread.key]?.data))
+    results.set(thread.key, threadFacets(thread, messageResources[thread.key]?.data, brandLookup.value))
   }
   return results
 })
@@ -299,6 +334,11 @@ const selectedKey = computed(() =>
   messageThreadKeyFromReference(route.params.threadRef)
 )
 const composeSlot = computed(() => 'compose:' + String(route.query.compose || ''))
+watch(selectedKey, key => {
+  if (!returningToLibrary.value || key === returningToLibrary.value) return
+  if (key || route.query.compose) closeLibrary()
+  else returningToLibrary.value = ''
+})
 const { draft, discard, snapshot, replies, record, retarget } = useReplyDrafts(
   selectedKey, composingNew, embedded.value ? undefined : sessionReplies,
   embedded.value ? undefined : composeSlot,
@@ -323,21 +363,21 @@ const currentMessagePagination = computed(() =>
 const focusID = computed(() => !embedded.value && typeof route.query.focus === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(route.query.focus) ? route.query.focus : '')
 const locating = ref(false)
 const focusMissing = ref(false)
+let openGeneration = 0
 // LoadingSkeletonBoundary may keep the conversation off the DOM after the
 // request finishes. Center the target when its actual row is mounted.
-const vSearchTarget = {
-  mounted(row: HTMLElement) {
-    if (!row.classList.contains('is-search-match')) return
-    void nextTick(() => {
-      const viewport = messagesViewport.value
-      if (!viewport?.contains(row) || !row.classList.contains('is-search-match')) return
-      focusMissing.value = false
-      viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top -
-        (viewport.clientHeight - row.offsetHeight) / 2
-      updateMessageViewportPosition()
-    })
-  }
+function centerSearchTarget(row: HTMLElement) {
+  if (!row.classList.contains('is-search-match')) return
+  void nextTick(() => {
+    const viewport = messagesViewport.value
+    if (!viewport?.contains(row) || !row.classList.contains('is-search-match')) return
+    focusMissing.value = false
+    viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top -
+      (viewport.clientHeight - row.offsetHeight) / 2
+    updateMessageViewportPosition()
+  })
 }
+const vSearchTarget = { mounted: centerSearchTarget }
 const selectedReadError = computed(() =>
   selectedThread.value ? threadReadErrors[selectedThread.value.key] || '' : ''
 )
@@ -434,6 +474,9 @@ const offlineSendingLine = computed(() =>
   offlineLineRecord(composingNew.value ? selectedLineKey.value : selectedThread.value?.line_id || '')
 )
 const intendedLineID = computed(() => composingNew.value ? selectedLineKey.value : selectedThread.value?.line_id || '')
+// Existing conversations are pinned to their inbound SIM. Only new
+// compositions may resolve a default and a written draft stays pinned.
+const smsRoute = useDialRules(newRecipient, selectedRecipientPreferredLineID, composingNew, intendedLineID)
 const destination = computed(() => record.value?.destination)
 const changedSIM = computed(() => Boolean(destination.value && activeLine.value && (
   lineIdentityChanged(destination.value.identity, activeLine.value) ||
@@ -454,6 +497,7 @@ const sendDisabledReason = computed(() => {
   if (intendedLineID.value && !activeLineID.value) return copy.value.otherLine
   if (!activeLineID.value) return t('messages.selectLine')
   if (changedSIM.value) return sendCopy.value.changed
+  if (smsRoute.blocked.value) return t('messages.selectLine')
   if (!validSMSRecipient(activeRecipient.value)) return sendCopy.value.invalid
   if (lineSupports(activeLine.value, 'message') === false) {
     return t('messages.lineUnsupported')
@@ -547,9 +591,8 @@ function syncComposeLine(force = false): void {
     selectedLineKey.value = destination.value.line
     return
   }
+  // A chosen line that disappears remains unavailable until reselected.
   const selectedStillExists = lines.value.some(line => lineKey(line) === selectedLineKey.value)
-  // A line the user chose stays chosen when its device goes offline. Only a
-  // line that is no longer known at all gives the choice up.
   if (!selectedStillExists && !offlineLineRecord(selectedLineKey.value)) lineSelectionOverridden = false
   if (!force && lineSelectionOverridden) return
   // Context, the contact's preference, then THE selected line -- as it is.
@@ -559,6 +602,7 @@ function syncComposeLine(force = false): void {
   selectedLineKey.value = resolveLineChoice('message', {
     contextKey: composeContextLineKey.value,
     preferredLineID: selectedRecipientPreferredLineID.value,
+    ruleLineID: smsRoute.rule.value.id,
     number: newRecipient.value,
     requireKnownLine: true
   }).id
@@ -583,6 +627,7 @@ watch(
     () => contactsResource.data,
     newRecipient,
     composingNew,
+    () => smsRoute.rule.value.id,
     () => lineSelectionState.selectedLineID
   ],
   () => syncComposeLine()
@@ -648,7 +693,7 @@ watch([search, lineFilterKey, signatureFilter, topicFilter], () => selection.cle
 watch(filteredThreads, threads => selection.reconcile(threads))
 
 watch(
-  [selectedKey, () => selectedThread.value?.key || '', composingNew],
+  [selectedKey, () => selectedThread.value?.key || '', composingNew, focusID],
   () => {
     if (composingNew.value || !selectedKey.value) return
     const thread = selectedThread.value
@@ -728,10 +773,13 @@ async function openThread(thread: MessageThread): Promise<void> {
   // thread always reads the database so hidden caches never need invalidation
   // state of their own.
   const requested = focusID.value
+  const generation = ++openGeneration
+  const stale = () => disposed || generation !== openGeneration || composingNew.value ||
+    selectedKey.value !== thread.key || requested !== focusID.value
   locating.value = Boolean(requested)
   focusMissing.value = false
   const messages = await loadMessages(thread, true)
-  if (disposed || composingNew.value || selectedKey.value !== thread.key) return
+  if (stale()) return
   if (!messages) { locating.value = false; return }
   if (requested) {
     const cursors = new Set<string>()
@@ -741,16 +789,22 @@ async function openThread(thread: MessageThread): Promise<void> {
       !cursors.has(page.nextCursor) && cursors.size < 200) {
       cursors.add(page.nextCursor)
       if (!await loadMoreMessages(thread)) break
-      if (disposed || selectedKey.value !== thread.key || requested !== focusID.value) return
+      if (stale()) return
     }
     await nextTick()
-    if (disposed || selectedKey.value !== thread.key || requested !== focusID.value) return
+    if (stale()) return
     focusMissing.value = !currentMessages.value?.data.some(message => message.id === requested)
     locating.value = false
+    // A new focus in the same thread may reuse an already mounted row.
+    await nextTick()
+    if (stale()) return
+    const row = messagesViewport.value?.querySelector<HTMLElement>('.message-row.is-search-match')
+    if (row) centerSearchTarget(row)
     updateMessageViewportPosition()
     return
   }
   await nextTick()
+  if (stale()) return
   scrollMessageViewportToEnd()
   updateMessageViewportPosition()
   await acknowledgeSelectedThreadRead(true)
@@ -1251,15 +1305,16 @@ onBeforeUnmount(() => {
       <div v-show="!selecting && !signatureFilter && !topicFilter" class="message-codes-pane">
         <SmsCodeShelf
           v-if="threadsResource.status === 'ready'"
+          :brands="brandLookup"
           :threads="threadsResource.data"
           :line-filter="lineFilterKey"
           :selected-key="composingNew ? '' : selectedKey"
           @select="chooseThread"
           @deleted="refreshAfterCodeDeletion"
-          @vault="library='vault'"
+          @vault="openLibrary('vault')"
         >
           <template #actions>
-            <button type="button" class="message-library-button" aria-haspopup="dialog" @click="library='all'">
+            <button type="button" class="message-library-button" aria-haspopup="dialog" @click="openLibrary('all')">
               <LibraryBig :size="15"/>{{libraryText(i18n.locale.value,'tools')}}
             </button>
             <SimOverviewButton />
@@ -1649,6 +1704,11 @@ onBeforeUnmount(() => {
           </template>
         </WorkspaceDetailHeader>
 
+        <button v-if="returningToLibrary" type="button" class="message-library-button library-return"
+          @click="returningToLibrary=''">
+          <LibraryBig :size="16"/>{{ libraryText(i18n.locale.value,'backResults') }}
+        </button>
+
         <div
           ref="messagesViewport"
           class="messages-scroll"
@@ -1749,6 +1809,9 @@ onBeforeUnmount(() => {
         </div>
 
         <footer v-if="!selectedThreadIsOneWay" class="message-composer">
+          <DialRuleNotice v-if="composingNew && newRecipient.trim() && (smsRoute.issue.value || smsRoute.rule.value.match)"
+            :issue="smsRoute.issue.value" :rule="smsRoute.rule.value" :selected="activeLineID"
+            :blocked="smsRoute.blocked.value" @confirm="smsRoute.confirm" />
           <div class="composer-row">
             <textarea
               ref="composerInput"
@@ -1859,10 +1922,13 @@ onBeforeUnmount(() => {
       </aside>
     </template>
   </WorkspaceMasterDetail>
-  <SmsLibrary v-if="library" :lines="lines" :initial="library" :line="lineFilterKey" @close="library=undefined" @open="locateSMS"/>
+  <SmsLibrary v-if="library" :key="library" :lines="lines" :initial="library" :line="lineFilterKey"
+    :paused="!!returningToLibrary" :brands="brandLookup" :brand-problem="brandProblem"
+    @groups="updateGroups" @close="closeLibrary" @open="locateSMS"/>
 </template>
 
 <style scoped>
+.library-return { align-self: flex-start; margin: 6px 14px; flex: none; }
 .message-library-button{border:1px solid var(--accent-border);cursor:pointer;display:inline-flex;gap:4px;align-items:center;font-size:.8rem;white-space:nowrap;color:var(--accent-strong);min-height:32px;border-radius:9px;background:var(--accent-soft);padding:4px 8px}
 .message-row.is-search-match .message-bubble { outline: 2px solid var(--accent); outline-offset: 3px; }
 .focus-status { text-align: center; color: var(--muted); font-size: .82rem; }

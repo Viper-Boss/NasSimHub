@@ -30,7 +30,7 @@ type Fact struct {
 var signature = regexp.MustCompile(`【([^】\r\n]{1,24})】`)
 var credential = regexp.MustCompile(`(?i)(?:验证码|校验码|动态密码|动态码|交易码|授权码|(?:\b(?:verification code|security code|one[- ]time (?:code|password)|otp|code)\b)(?:\s+is)?[：:\s-])[：:\s，,是为-]{0,8}([a-z0-9]{4,8})(?:[^a-z0-9]|$)`)
 var reversed = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])([a-z0-9]{4,8})\s*(?:是您的|为您的|is your)\s*(?:验证码|校验码|verification code|security code|OTP)`)
-var life = regexp.MustCompile(`(?i)(?:有效期?(?:为)?|valid for|expires? in)?\s*(\d{1,6})\s*(分钟|小时|秒钟?|minutes?|mins?|seconds?|sec|hours?)(内有效|后失效|内使用|内输入|内完成|有效|内过期)?`)
+var life = regexp.MustCompile(`(?i)(?:有效期?(?:为)?[：:]?|\bvalid for|\bexpires? in)?\s*(\d{1,6})\s*(分钟|小时|秒钟?|minutes?|mins?|seconds?|secs?|hours?)\s*(内有效|后失效|内使用|内输入|内完成|有效|后过期|内过期)?`)
 var topics = []struct {
 	id string
 	re *regexp.Regexp

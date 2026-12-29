@@ -3,6 +3,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import Chat from '../src/views/NMobileChatView.vue'
 
+vi.mock('../src/state/session',()=>({sessionState:{status:'authenticated', userID:'chat-owner', role:'admin', allowedLineIDs:[]}}))
+
 const {send, snapshot, get}=vi.hoisted(()=>({send:vi.fn(),snapshot:vi.fn(),get:vi.fn()}))
 vi.mock('../src/api/chatSnapshot',()=>({getChatSnapshot:snapshot}))
 vi.mock('vue-router',()=>({useRoute:()=>({query:{}})}))

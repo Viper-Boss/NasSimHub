@@ -146,7 +146,7 @@ test('calls, recordings and contacts start a call or a message through those two
     assert.doesNotMatch(code(source), /lines\.value\[0\]/, `${name} takes "the first line"`)
   }
   assert.match(calls, /openDialerAndCall\(call\.remote_number, displayName\(call\), actionLineKey\(call\)\)/)
-  assert.match(contacts, /openDialer\(number, contact\.display_name, contact\.preferred_line_id \|\| ''\)/)
+  assert.match(contacts, /openDialer\(number, contact\.display_name, contact\.preferred_line_id \|\| '', 'contact'\)/)
 })
 
 test('until the user chooses, the selection follows the configured default; a choice is then kept', () => {

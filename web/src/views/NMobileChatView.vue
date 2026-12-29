@@ -18,6 +18,7 @@ import { requestConfirmation } from '../state/confirmation'
 
 import {chatCopy} from './nmobileCopy'
 import {getChatSnapshot} from '../api/chatSnapshot'
+import { account, chatJump } from '../components/daily/api'
 import NMobileAttachment from './NMobileAttachment.vue'
 import { attachmentCopy, type LocalAttachment } from './nmobileMedia'
 const { t, locale } = useI18n()
@@ -501,6 +502,19 @@ function fromLink(){
   if(addr){state.peer=addr;if(!peerError.value)openThread(addr);else{startNewConversation();state.peer=addr}}
 }
 watch(()=>route.query.peer,fromLink)
+watch([chatJump, () => state.loaded, account], ([jump, loaded, current]) => {
+  if (!jump) return
+  if (!current || jump.scope !== current) { chatJump.value = null; return }
+  if (!loaded) return
+  chatJump.value = null
+  openThread(jump.peer)
+  finding.value = true
+  query.value = jump.term
+  void nextTick(() => {
+    const index = matches.value.findIndex(m => jump.id ? m.id === jump.id : m.ts * 1000 === jump.at)
+    if (index >= 0) { cursor.value = index; navigate(0) }
+  })
+}, { immediate: true })
 onMounted(()=>{
   fromLink()
   refresh()

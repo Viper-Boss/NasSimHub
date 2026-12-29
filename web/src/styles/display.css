@@ -1,0 +1,48 @@
+/* Higher specificity than a skin so the user's choice survives lazy stylesheet order. */
+html:root[data-theme="dark"][data-oled] {
+  --background: #000;
+  --surface: #000;
+  --surface-subtle: #0c0d10;
+  --surface-hover: #181a20;
+  --surface-selected: #202329;
+  --text: #f5f6fa;
+  --ink: var(--text);
+  --muted: #adb3be;
+  --muted-strong: #dfe2ea;
+  --faint: #959ca8;
+  --border: #2b2f38;
+  --border-strong: #515967;
+  --panel-highlight: none;
+  --signal-glow: none;
+}
+html:root[data-theme="dark"][data-oled] .app-shell,
+html:root[data-theme="dark"][data-oled] .app-shell :is(.shell-header, .mobile-nav, .list-header) {
+  background: #000;
+}
+html[data-accent="ocean"] { --chosen-light: #0759ae; --chosen-dark: #80c6ff; }
+html[data-accent="jade"] { --chosen-light: #006656; --chosen-dark: #56dfbe; }
+html[data-accent="violet"] { --chosen-light: #6335bc; --chosen-dark: #c6a8ff; }
+html[data-accent="rose"] { --chosen-light: #aa2055; --chosen-dark: #ff9cbc; }
+html:root[data-theme="dark"][data-accent] { --accent: var(--chosen-dark); --on-accent: #090e18; }
+html:root[data-theme="light"][data-accent] { --accent: var(--chosen-light); --on-accent: #fff; }
+html:root[data-theme][data-accent] {
+  --accent-strong: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 38%, transparent);
+  --accent-border-strong: color-mix(in srgb, var(--accent) 72%, transparent);
+  --surface-selected: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  --skin-action: var(--accent);
+  --skin-action-ink: var(--on-accent);
+  --hs-gradient-start: var(--chosen-light);
+  --hs-gradient-end: color-mix(in srgb, var(--chosen-light) 88%, black);
+}
+html:root[data-motion="reduce"] *,
+html:root[data-motion="reduce"] *::before,
+html:root[data-motion="reduce"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

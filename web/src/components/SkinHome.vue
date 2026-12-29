@@ -25,6 +25,7 @@ import SignalBars from './SignalBars.vue'
 import SmsCodeButton from './SmsCodeButton.vue'
 
 type LineCard = {
+  recent?: string; voice?: string
   line: LineSummary; number: string; ip: string; usb: boolean; label: string
   registered: boolean; strength: string | null; vitals?: ReturnType<typeof moduleRows>[number]['vitals']; alert: string
 }
@@ -201,6 +202,8 @@ const count = (value: number | null) => value ?? '—'
               <span><SignalBars :value="card.registered ? card.line.signal_quality : null" />{{ card.technology }} <bdi dir="ltr">{{ card.strength ?? t('signal.unknown') }}</bdi></span>
               <span v-if="admin && (card.ip || card.remote)">{{ card.usb ? 'USB' : 'IP' }} <bdi dir="ltr">{{ card.ip || '—' }}</bdi></span>
               <span v-if="card.vitals?.active">IMS {{ imsText(card.vitals.ims, locale) }}</span>
+              <span v-else>{{ card.voice }}</span>
+              <span>{{ card.recent }}</span>
               <span v-if="card.vitals?.temperature != null">{{ card.vitals.temperature.toFixed(1) }} °C</span>
             </span>
             <span v-if="card.alert" class="skin-sim__alert">{{ card.alert }}</span>
@@ -260,6 +263,8 @@ const count = (value: number | null) => value ?? '—'
                   <small>
                     <span v-if="admin && (card.ip || card.remote)">{{ card.usb ? 'USB' : 'IP' }} <bdi dir="ltr">{{ card.ip || '—' }}</bdi></span>
                     <span v-if="card.vitals?.active">IMS {{ imsText(card.vitals.ims, locale) }}</span>
+                    <span v-else>{{ card.voice }}</span>
+                    <span>{{ card.recent }}</span>
                     <span v-if="card.vitals?.temperature != null">{{ card.vitals.temperature.toFixed(1) }} °C</span>
                     <span v-if="card.alert" class="skin-line__alert">{{ card.alert }}</span>
                   </small></span>

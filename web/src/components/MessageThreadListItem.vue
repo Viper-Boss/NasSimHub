@@ -43,7 +43,7 @@ const emit = defineEmits<{
   favorite: [thread: MessageThread]
 }>()
 const { t } = useI18n()
-const insight = computed(() => analyzeSms(props.thread.last_content || ''))
+const insight = computed(() => analyzeSms(props.thread.last_type === 2 ? '' : props.thread.last_content || ''))
 </script>
 
 <template>

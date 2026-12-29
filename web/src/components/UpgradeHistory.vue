@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { History, RefreshCw, Server, Usb, ArrowRight } from '@lucide/vue'
 import { get, fixtureMode } from '../api/client'
@@ -11,7 +11,7 @@ type Entry = {
   id: string; source: string; device?: string; from?: string; to?: string
   status: string; reason?: string; started?: number; finished?: number
 }
-const props = defineProps<{ revision?: number }>()
+const props = defineProps<{ revision?: number; notice?: string }>()
 const { locale } = useI18n()
 const word = (key: string) => historyWord(locale.value, key)
 const rows = ref<Entry[]>([])
@@ -20,6 +20,9 @@ const limit = ref(6)
 const loading = ref(false)
 const failed = ref(false)
 const persistent = ref(true)
+const panel = ref<HTMLElement>()
+const loaded = ref(false)
+const found = computed(() => !!props.notice && rows.value.some(row => row.id === props.notice))
 const issue = (row: Entry) => ['unknown','failed','rollback','rollback_failed'].includes(row.status)
 const matches = computed(() => rows.value.filter(row => {
   if (filter.value === 'issues') return issue(row)
@@ -59,6 +62,7 @@ async function refresh() {
     failed.value = true
   } finally {
     loading.value = false
+    loaded.value = true
     if (!closed && !document.hidden) timer = window.setTimeout(refresh, rows.value.some(r=>!r.finished) ? 10000 : 60000)
   }
 }
@@ -66,18 +70,31 @@ function visibility() {
   if (document.hidden) clearTimeout(timer)
   else void refresh()
 }
-watch(filter, () => {limit.value = 6})
+watch(filter, () => {limit.value = 6}, { flush: 'sync' })
+watch(() => props.notice, id => { if (id && !found.value) void refresh() })
+// React to a new target or a late response, without stealing focus on every poll.
+watch([() => props.notice, loaded, found], async ([id, ready]) => {
+  if (!id || !ready) return
+  filter.value = 'all'
+  limit.value = Math.max(6, rows.value.findIndex(row => row.id === id) + 1)
+  await nextTick()
+  if (props.notice !== id) return
+  const target = panel.value?.querySelector<HTMLElement>('[aria-current="true"], .notice-missing')
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'center' })
+})
 watch(() => props.revision, refresh)
 onMounted(() => {document.addEventListener('visibilitychange', visibility); void refresh()})
 onUnmounted(() => {closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visibility)})
 </script>
 <template>
-  <section class="hub-card upgrade-history" aria-labelledby="history-title">
+  <section ref="panel" class="hub-card upgrade-history" aria-labelledby="history-title">
     <div class="hub-row hub-between">
       <h3 id="history-title" class="hub-row"><History :size="18"/>{{word('title')}}</h3>
       <button class="hub-btn" :disabled="loading || fixtureMode" @click="refresh"><RefreshCw :size="14"/>{{word('refresh')}}</button>
     </div>
-    <p v-if="failed" role="alert" class="hub-warn">{{word('readError')}}</p>
+    <p v-if="failed" role="alert" class="hub-warn notice-missing" tabindex="-1">{{word('readError')}}</p>
+    <p v-else-if="notice && loaded && !found" role="status" class="notice-missing" tabindex="-1">{{word('none')}}</p>
     <p v-if="!persistent" role="alert" class="hub-warn">{{word('storage')}}</p>
     <template v-if="rows.length">
       <div class="hub-row filters">
@@ -86,7 +103,8 @@ onUnmounted(() => {closed = true; clearTimeout(timer); document.removeEventListe
         </button>
       </div>
       <p v-if="!matches.length">{{word('none')}}</p>
-      <article v-for="row in matches.slice(0,limit)" :key="row.id" class="hub-rule entry">
+      <article v-for="row in matches.slice(0,limit)" :key="row.id" class="hub-rule entry"
+        :aria-current="row.id===notice ? 'true' : undefined" :tabindex="row.id===notice ? -1 : undefined">
         <div>
           <strong class="hub-row"><component :is="row.device ? Usb : Server" :size="16"/>{{row.device ? word('sticks')+' · …'+row.device : word(row.source)}}</strong>
           <small v-if="row.started || row.finished">{{date.format(row.started || row.finished)}}</small>
@@ -108,6 +126,7 @@ onUnmounted(() => {closed = true; clearTimeout(timer); document.removeEventListe
 </template>
 <style scoped>
 .upgrade-history{container-type:inline-size}
+.entry[aria-current="true"]{background:var(--accent-soft);outline:2px solid var(--accent);outline-offset:-2px;border-radius:10px}
 .filters{gap:5px}
 .filters button{min-height:32px;padding:5px 10px;border-color:transparent;color:var(--muted)}
 .filters [aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--border)}

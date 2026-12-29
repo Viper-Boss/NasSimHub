@@ -6,6 +6,7 @@ export const uiState = reactive({
   dialTarget: '',
   dialLabel: '',
   dialLineKey: '',
+  dialPreference: '',
   dialImmediately: false,
   dialRequestRevision: 0
 })
@@ -20,13 +21,15 @@ function requestDialer(
   uiState.dialTarget = target
   uiState.dialLabel = label
   uiState.dialLineKey = lineKey
+  uiState.dialPreference = ''
   uiState.dialImmediately = dialImmediately
   uiState.dialRequestRevision += 1
   uiState.dialerOpen = true
 }
 
-export function openDialer(target = '', label = '', lineKey = ''): void {
-  requestDialer(target, label, lineKey, false)
+export function openDialer(target = '', label = '', lineKey = '', source?: 'contact'): void {
+  requestDialer(target, label, source === 'contact' ? '' : lineKey, false)
+  if (source === 'contact') uiState.dialPreference = lineKey
 }
 
 export function openDialerAndCall(target: string, label = '', lineKey = ''): void {
@@ -52,6 +55,7 @@ export function resetUIState(): void {
   uiState.dialTarget = ''
   uiState.dialLabel = ''
   uiState.dialLineKey = ''
+  uiState.dialPreference = ''
   uiState.dialImmediately = false
   uiState.dialRequestRevision += 1
 }

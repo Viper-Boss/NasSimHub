@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { reduceMotion } from '../state/appearance'
 import { buildGlobe } from './networkGlobeGeometry'
 
 // Decorative only. Nothing here represents an actual route or peer location.
@@ -121,9 +122,10 @@ function sync() {
   if (!paint || !visible || document.hidden) return
   paint(elapsed)
   previous = performance.now()
-  if (!motion?.matches && props.active) frame = requestAnimationFrame(tick)
+  if (!motion?.matches && !reduceMotion.value && props.active) frame = requestAnimationFrame(tick)
 }
 watch(() => props.active, sync)
+watch(reduceMotion, sync)
 onMounted(() => {
   const base = sky.value?.getContext('2d')
   const layer = dots.value?.getContext('2d')

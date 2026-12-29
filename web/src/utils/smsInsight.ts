@@ -35,7 +35,20 @@ export function analyzeSms(value: string): SmsInsight {
 
 // A conversation may contain several kinds of incoming SMS. A preview is
 // used only before that exact message has been loaded with its direction.
-export function threadFacets(thread: MessageThread, messages: readonly Message[] = []) {
+export type BrandRule = { line_id: string; peer: string; source: string; label: string }
+export type BrandIndex = ReadonlyMap<string, string>
+
+function brandKey(line: string, peer: string, source: string) {
+  return JSON.stringify([line, peer, source.trim()])
+}
+export function brandIndex(rules: BrandRule[]): BrandIndex {
+  return new Map(rules.map(r => [brandKey(r.line_id, r.peer, r.source), r.label]))
+}
+export function brandFor(index: BrandIndex | undefined, line: string, peer: string, source: string) {
+  const value = index?.get(brandKey(line, peer, source))
+  return { name: value ?? canonicalSignature(source.trim()), edited: value !== undefined }
+}
+export function threadFacets(thread: MessageThread, messages: readonly Message[] = [], brands?: BrandIndex) {
   const topics = new Set<SmsCategory>()
   // A service number may carry messages from different companies. Keep
   // categories for each signature separate, even within the same thread.
@@ -43,14 +56,14 @@ export function threadFacets(thread: MessageThread, messages: readonly Message[]
   let loaded = false
   const include = (text: string) => {
     const row = analyzeSms(text)
-    const source = canonicalSignature(row.source.trim())
+    const source = brandFor(brands, thread.line_id, thread.peer, row.source).name
     const group = source ? bySignature.get(source) ?? new Set<SmsCategory>() : undefined
     if (group) bySignature.set(source, group)
     const add = (category: SmsCategory) => {
       topics.add(category)
       group?.add(category)
     }
-    const bank = /银行/.test(source) && row.category !== 'promo'
+    const bank = /银行/.test(canonicalSignature(row.source.trim())) && row.category !== 'promo'
     if (bank) add('bank')
     if (row.category!=='promo'){
       if (/消费|支付|付款|支出|扣款|交易|退款|商户|订单|purchase|payment/i.test(text)) add('purchase')
@@ -64,7 +77,7 @@ export function threadFacets(thread: MessageThread, messages: readonly Message[]
     if (m.id === thread.last_message_id) loaded = true
     if (m.direction === 'incoming') include(m.content)
   }
-  if (!loaded && thread.last_content) include(thread.last_content)
+  if (!loaded && thread.last_type !== 2 && thread.last_content) include(thread.last_content)
   return { topics, bySignature }
 }
 
@@ -81,7 +94,8 @@ export function collectCodeSuggestions(
   loaded: Record<string, { data: Message[] }>,
   lineFilter = '',
   maximum = 50,
-  includePreviews = true
+  includePreviews = true,
+  brands?: BrandIndex
 ): CodeSuggestion[] {
   const result: CodeSuggestion[] = []
   const seen = new Set<string>()
@@ -94,14 +108,15 @@ export function collectCodeSuggestions(
       const key = JSON.stringify([thread.key, id])
       if (seen.has(key)) return
       seen.add(key)
-      result.push({ key, threadKey: thread.key, code: insight.code, source: insight.source || thread.contact_name || thread.peer, timestamp, previewOnly, content, peer: thread.peer })
+      const source = brandFor(brands, thread.line_id, thread.peer, insight.source).name
+      result.push({ key, threadKey: thread.key, code: insight.code, source: source || thread.contact_name || thread.peer, timestamp, previewOnly, content, peer: thread.peer })
     }
     for (const message of messages) {
       if (message.direction === 'incoming') add(message.id, message.content, message.timestamp, false)
     }
-    // The summary contract has no direction. Keep such suggestions explicitly
-    // labelled as previews; once loaded, never expose a known outgoing message.
-    if (includePreviews && !messages.some(message => message.id === thread.last_message_id)) {
+    // Older servers can omit direction. Label these as previews, and never
+    // advertise a known outgoing SMS as a code from a third party.
+    if (includePreviews && thread.last_type !== 2 && !messages.some(message => message.id === thread.last_message_id)) {
       add(thread.last_message_id, thread.last_content || '', thread.last_timestamp, true)
     }
   }
