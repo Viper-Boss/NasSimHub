@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { guideTitle } from '../i18n/firstRun'
 import { sipText } from '../i18n/sipMessages'
 import { directSubtitle, directTitle } from '../i18n/directEntry'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
@@ -127,6 +128,7 @@ const NknNodePanel = defineAsyncComponent(loadNknNodePanel)
 const NknNetworkPanel = defineAsyncComponent(loadNknNetworkPanel)
 const MobileEnrollmentPanel = defineAsyncComponent(() => import('../components/MobileEnrollmentPanel.vue'))
 
+const FirstRunGuide = defineAsyncComponent(() => import('./FirstRunGuide.vue'))
 const route = useRoute()
 // Remounting the panel just reads cached values and discards unsaved input.
 const refreshingDevices = ref(false)
@@ -519,10 +521,12 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <section class="settings-workspace" :class="{ 'settings-workspace--users': selectedSection === 'users' }">
+  <FirstRunGuide v-if="isAdmin && route.query.guide === '1'" :key="sessionState.userID" />
+  <section v-else class="settings-workspace" :class="{ 'settings-workspace--users': selectedSection === 'users' }">
     <div v-if="showSettingsNav" v-show="!compact || !selectedSection" class="settings-navigation">
       <header class="settings-tools">
         <h1>{{ t('settings.title') }}</h1>
+        <button v-if="isAdmin" class="guide-entry" type="button" @click="router.push('/settings?guide=1')">{{ guideTitle(locale) }}</button>
         <div class="settings-search">
           <Search :size="16" aria-hidden="true" />
           <input
@@ -777,6 +781,7 @@ async function logout(): Promise<void> {
   border-inline-end: 1px solid var(--border);
   background: var(--surface);
 }
+.guide-entry { color: var(--accent); font-weight: 600; min-height: 38px; margin-block-end: 6px; }
 .settings-tools { padding: 20px 16px 12px; }
 .settings-tools h1 { margin: 0 0 16px 4px; font-size: 1.22rem; }
 .settings-search { position: relative; color: var(--muted); }

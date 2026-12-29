@@ -77,6 +77,7 @@ func (api *API) daily(w http.ResponseWriter, r *http.Request) {
 		if report:=api.reportNotice(r.Context(),p);report!=nil{rows=append(rows,*report)}
 		if p.IsAdmin() {
 			rows = append(rows, api.operationNotices()...)
+			rows = append(rows, chatNotices()...)
 		}
 		rows, err = noticeFeed(r.Context(), repo, rows, in.Read)
 		if err != nil {

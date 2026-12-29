@@ -112,7 +112,7 @@ func (api *API) watchChatOutbox(ctx context.Context) {
 				break
 			}
 			err = dispatchChat(m, nknClientCacheKey(seed), time.Now(), func(peer string, data []byte) error {
-				_, err := client.client.Send(nkn.NewStringArray(peer), data, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 86400})
+				_, err := client.client.Send(nkn.NewStringArray(peer), data, &nkn.MessageConfig{Unencrypted: false, NoReply: true, MaxHoldingSeconds: 86400})
 				return err
 			})
 			if err != nil {

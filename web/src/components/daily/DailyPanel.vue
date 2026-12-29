@@ -28,7 +28,7 @@ const search = computed(() => panel.value === 'search')
 const icons = { contact:UsersRound, sms:Mail, call:Phone, recording:AudioLines, chat:MessageCircle, device:Cpu, offline:WifiOff, system:Bell, upgrade:History, missed:PhoneMissed, voicemail:AudioLines, report:History }
 const copy = computed(() => dailyCopy(zh.value))
 const labels = computed(() => copy.value.labels)
-const noticeKinds: Kind[] = ['sms','missed','voicemail','report','offline','upgrade','system']
+const noticeKinds: Kind[] = ['sms','missed','voicemail','report','chat','offline','upgrade','system']
 const term = computed(() => query.value.trim().toLocaleLowerCase())
 const admin = computed(() => sessionState.role === 'admin')
 function hits(...values: (string|undefined)[]) {
@@ -113,7 +113,7 @@ async function visit(row:DailyRow) {
   if(row.kind==='device')return router.push({path:'/devices',query:{device:row.id}})
   if(row.kind==='recording')return router.push({name:'recordings',query:{selected:row.id,call:row.title}})
   if(row.kind==='chat' && row.title){
-    const target={scope:old,peer:row.title,id:row.id,at:row.at||0,term:q}
+    const target={scope:old,peer:row.token?'':row.title,id:row.id,at:row.at||0,term:q}
     chatJump.value=target
     setTimeout(()=>{if(chatJump.value===target)chatJump.value=null},30_000)
     return router.push({name:'nmobile'})

@@ -3227,6 +3227,7 @@ export async function saveDHTSettings(settings: DHTSettings): Promise<DHTRespons
 }
 
 export interface NKNChatMessage {
+  notice_id?: string
   ts: number
   dir: 'in' | 'out'
   peer: string

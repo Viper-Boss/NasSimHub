@@ -5,11 +5,11 @@ import Chat from '../src/views/NMobileChatView.vue'
 
 vi.mock('../src/state/session',()=>({sessionState:{status:'authenticated', userID:'chat-owner', role:'admin', allowedLineIDs:[]}}))
 
-const {send, snapshot, get}=vi.hoisted(()=>({send:vi.fn(),snapshot:vi.fn(),get:vi.fn()}))
+const {send, snapshot, get, preferences}=vi.hoisted(()=>({preferences:vi.fn(),send:vi.fn(),snapshot:vi.fn(),get:vi.fn()}))
 vi.mock('../src/api/chatSnapshot',()=>({getChatSnapshot:snapshot}))
 vi.mock('vue-router',()=>({useRoute:()=>({query:{}})}))
 vi.mock('../src/api/client',()=>({
-  fixtureMode:false,
+  fixtureMode:false,writeJSON:preferences,
   get,
   gateway:{listContacts:async()=>({items:[]})},
   getNKNChatPeerNotes:async()=>[],
@@ -25,7 +25,7 @@ const messages=[
 function render(){
  return mount(Chat,{global:{plugins:[createI18n({legacy:false,locale:'zh-CN',missingWarn:false,fallbackWarn:false})]}})
 }
-beforeEach(()=>{snapshot.mockResolvedValue({revision:'1',messages})})
+beforeEach(()=>{preferences.mockResolvedValue({revision:'r1',threads:[]}); snapshot.mockResolvedValue({revision:'1',messages})})
 afterEach(()=>{vi.resetAllMocks()})
 
 it('keeps drafts local to the recipient and ignores IME confirmation',async()=>{
@@ -99,5 +99,63 @@ it('keeps queued media unconfirmed and only loads inert file data after an expli
   await flushPromises()
   expect(get).toHaveBeenCalledWith('/api/v1/nkn/chat/messages?attachment='+file.ref)
   expect(v.find('.attachment [role="alert"]').exists()).toBe(true)
+ }finally{v.unmount()}
+})
+
+it('restores pinned threads and saves only text changes against the loaded revision',async()=>{
+ preferences.mockResolvedValueOnce({revision:'r0',threads:[{peer:b,pinned:true,draft:'stored'}]})
+ const v=render()
+ await flushPromises()
+ await v.get('.nmo__thread').trigger('click')
+ expect(v.get('textarea').element.value).toBe('stored')
+ await v.get('textarea').setValue('changed')
+ v.unmount()
+ expect(preferences).toHaveBeenLastCalledWith('/api/v1/nkn/chat/preferences','POST',{action:'save',revision:'r0',threads:[{peer:b,pinned:true,draft:'changed'}]},200)
+})
+
+it('does not overwrite an unreadable remote snapshot',async()=>{
+ preferences.mockRejectedValueOnce(new Error('offline'))
+ const v=render()
+ await flushPromises()
+ await v.get('.nmo__thread').trigger('click')
+ await v.get('textarea').setValue('keep locally')
+ expect(v.get('[role=alert]').text()).toContain('未同步')
+ v.unmount()
+ expect(preferences).toHaveBeenCalledTimes(1)
+})
+
+it('resolves a private notification after reconnect without replaying a message',async()=>{
+ const {account,chatJump}=await import('../src/components/daily/api')
+ chatJump.value={scope:account.value,peer:'',id:'opaque',at:0,term:''}
+ snapshot.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({revision:'2',messages:[messages[0],{...messages[1],notice_id:'opaque'}]})
+ const v=render()
+ try{
+  await flushPromises()
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(chatJump.value).toBeNull()
+  expect(v.get('.nmo__window').text()).toContain('two')
+  expect(v.get('.nmo__window').text()).not.toContain('one')
+  expect(send).not.toHaveBeenCalled()
+ }finally{v.unmount()}
+})
+
+it('waits for attachment encoding, then hands the quoted message and bytes to the chat API together',async()=>{
+ const v=render()
+ try{
+  await flushPromises()
+  await v.get('.nmo__thread').trigger('click')
+  await v.get('[aria-label="引用"]').trigger('click')
+  const picker=v.get('.nmo__compose input[type=file]')
+  let done!:(data:ArrayBuffer)=>void
+  Object.defineProperty(picker.element,'files',{value:[{name:'file.bin',size:3,arrayBuffer:()=>new Promise(resolve=>{done=resolve})}]})
+  await picker.trigger('change')
+  expect(v.get('.nmo__compose .main').attributes('disabled')).toBeDefined()
+  done(new Uint8Array([1,2,3]).buffer)
+  await flushPromises()
+  send.mockResolvedValueOnce({id:'sent',status:'queued'})
+  await v.get('.nmo__compose .main').trigger('click')
+  await flushPromises()
+  expect(send).toHaveBeenCalledWith(a,'> one',{name:'file.bin',data:'AQID'})
  }finally{v.unmount()}
 })

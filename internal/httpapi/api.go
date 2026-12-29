@@ -931,6 +931,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.nknNetworkSettings(response, request)
 	case "/api/v1/settings/nkn-network/peers":
 		api.getOnly(response, request, api.nknNetworkPeers)
+	case "/api/v1/nkn/chat/preferences":
+		api.postOnly(response, request, api.chatPreferences)
 	case "/api/v1/nkn/chat/messages":
 		api.getOnly(response, request, api.nknChatMessagesHandler)
 	case "/api/v1/nkn/chat/clear":

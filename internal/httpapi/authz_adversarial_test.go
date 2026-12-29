@@ -96,6 +96,7 @@ var advStaticRoutes = map[string]advAudience{
 	"/api/v1/settings/lines":                       advMember,
 	"/api/v1/settings/system":                      advMember,
 	"/api/v1/settings/recording":                   advMember,
+	"/api/v1/nkn/chat/preferences":                 advAdmin,
 	"/api/v1/nkn/chat/messages":                    advAdmin, // finding A-11 / review P1-6
 	"/api/v1/nkn/chat/clear":                       advAdmin,
 	"/api/v1/nkn/chat/send":                        advAdmin,

@@ -40,6 +40,7 @@ type nknChatEnvelope struct {
 }
 
 type nknChatMessage struct {
+	NoticeID string `json:"notice_id,omitempty"`
 	File   *chatFile `json:"file,omitempty"`
 	Owner  string    `json:"owner,omitempty"`
 	Ts     int64     `json:"ts"`
@@ -252,7 +253,7 @@ func (api *API) receiveNKNChat(message *nkn.Message) bool {
 			return
 		}
 		payload, _ := json.Marshal(nknChatEnvelope{Type: nknChatAckType, ID: ackID})
-		_, _ = entry.client.Send(nkn.NewStringArray(src), payload, &nkn.MessageConfig{NoReply: true, MaxHoldingSeconds: 86400})
+		_, _ = entry.client.Send(nkn.NewStringArray(src), payload, &nkn.MessageConfig{Unencrypted: false, NoReply: true, MaxHoldingSeconds: 86400})
 	}(message.Src, id)
 	return true
 }
@@ -397,6 +398,7 @@ func (api *API) nknChatMessagesHandler(w http.ResponseWriter, r *http.Request) {
 	for _, message := range nknChatMessages.mem {
 		if message.Ts > after {
 			message.Owner = ""
+			message.NoticeID = chatNoticeID(message)
 			result = append(result, message)
 		}
 	}
@@ -420,7 +422,7 @@ func (api *API) nknChatSendHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	input.To = strings.TrimSpace(input.To)
 	input.Text = strings.TrimSpace(input.Text)
-	if input.To == "" || !strings.Contains(input.To, ".") || len(input.To) > 200 {
+	if !chatAddress.MatchString(input.To) || len(input.To) > 200 {
 		writeError(w, 400, "invalid_peer", "目标 NKN 地址无效", "to")
 		return
 	}
