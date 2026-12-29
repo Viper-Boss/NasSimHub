@@ -1,5 +1,9 @@
 # 导出脱敏诊断 / Redacted diagnostics
 
+如需先检查内容，选择「预览脱敏内容」。此时尚未下载文件。「下载当前预览」使用原样显示的 JSON，不会重新采集。关闭预览后可重新获取。
+
+Use **Preview redacted data** to inspect the report first. **Save preview** downloads the displayed JSON without collecting another snapshot. Close the preview to collect a fresh one.
+
 打开「设备 → 诊断」，点击运行状态下的 **导出脱敏诊断**。浏览器只向已登录的 NAS 重新读取诊断快照及最近 500 条日志，不受当前日志筛选条件影响。浏览器在本机生成 `nassimhub-diagnostics.json`，不会自动分享或上传。请在发给他人前检查文件。
 
 - `runtime` 表示服务是否可用、线路状态、信号区间和当前通话状态。临时序号 `slot` 仅在同一份报告中对应线路和通话，不能跨报告识别设备。信号区间按百分比划分，低于 25 为 weak，25 至不足 60 为 fair，60 及以上为 good。缺失或超范围时显示 unknown。

@@ -4,6 +4,7 @@ export type LinkReport = {
   since?: string
   failures: number
   last_path?: string
+  next_probe?: string
   last_recovery?: string
   outage_seconds: number
   reconnected_by?: string
@@ -76,6 +77,7 @@ export function healthWords(zh: boolean) {
     storage: zh ? '存储' : 'Storage',
     failed: zh ? '连续失败' : 'Failed checks',
     lastLink: zh ? '上次连接' : 'Last link',
+    nextProbe: zh ? '预计重连' : 'Next attempt',
     outage: zh ? '中断约' : 'Outage ~',
     shutdown: zh ? '上次关机' : 'Previous shutdown',
     lastUnit: zh ? '最后等待的服务' : 'Last pending unit',

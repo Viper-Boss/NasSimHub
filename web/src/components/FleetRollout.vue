@@ -3,12 +3,13 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ShieldCheck } from '@lucide/vue'
 import { rolloutLabels } from '../i18n/fleetRollout'
+import { stickVersion } from '../firmwareVersion'
 import { writeJSON } from '../api/client'
 
 type Device = { id: string; name: string; address?: string; online?: boolean; authorized?: boolean }
 type Policy = {
   revision: number; ids: string[] | null; stage: string; index: number; reason?: string
-  epoch?: number; next?: number; since?: number; queue?: string[]
+  epoch?: number; next?: number; since?: number; queue?: string[]; stable_seconds?: number
 }
 const props = defineProps<{ devices: Device[] }>()
 const emit = defineEmits<{ refresh: [] }>()
@@ -35,7 +36,21 @@ const progress = computed(() => {
     observe: t('verifyingVersionAndRegistration'),
     paused: t('paused'), done: t('rolloutComplete')
   }
-  return [labels[p.stage], p.epoch && 'v' + p.epoch, active.value && (p.index + 1) + '/' + p.queue?.length].filter(Boolean).join(' · ')
+  return [labels[p.stage], p.epoch && stickVersion(p.epoch), active.value && p.queue?.length && (p.index + 1) + '/' + p.queue.length].filter(Boolean).join(' · ')
+})
+const steps = computed(() => {
+  const p = policy.value
+  if (!p?.queue?.length || error.value) return []
+  return p.queue.map((id, index) => {
+    const name = rows.value.find(d => d.id === id)?.name || '…' + id.slice(-8)
+    const current = index === p.index
+    const observing = current && p.stage === 'observe' && !!p.since
+    const done = index < p.index
+    const state = done ? t('stable') : !current ? t('queued') : paused.value ? t('paused')
+      : observing ? t('confirmed') : p.stage === 'observe' ? t('pendingReceipt')
+      : p.stage === 'submit' ? t('submitting') : t('waitingForAnIdleDevice')
+    return { id, name, state, current, done, observing, elapsed: p.stable_seconds ?? 0, duration: index === 0 ? 120 : 45 }
+  })
 })
 const detail = computed(() => {
   const reasons: Record<string, string> = {
@@ -81,7 +96,7 @@ async function send(action: string) {
       selected.value = [...(result.ids ?? [])]
       draft.value = conflict.value = acknowledge.value = false
     }
-    if (policy.value && policy.value.index !== result.index) emit('refresh')
+    if (policy.value && (policy.value.index !== result.index || policy.value.stage !== result.stage || (!policy.value.since && result.since))) emit('refresh')
     policy.value = result
     error.value = false
   } catch { if (n === request) error.value = true }
@@ -114,6 +129,18 @@ onUnmounted(() => { request++; clearInterval(timer) })
     <p>{{t('nasChecksStableReleasesEvery')}}</p>
     <small>{{t('currentDevicesAreSkippedRollback')}}</small>
     <small v-if="detail">{{detail}}</small>
+    <ol v-if="steps.length" class="steps" :aria-label="t('backgroundRollout')">
+      <li v-for="(step,i) in steps" :key="step.id" class="unit" :aria-current="step.current ? 'step' : undefined">
+        <small>{{ i === 0 ? t('firstDevice') : '#' + (i + 1) }}</small>
+        <b>{{ step.name }}</b>
+        <small :class="{badge:step.done}">{{ step.state }}</small>
+        <template v-if="step.observing">
+          <progress :max="step.duration" :value="step.elapsed" :aria-label="step.state" />
+          <small>{{step.elapsed}} / {{step.duration}} s</small>
+        </template>
+      </li>
+    </ol>
+    <small v-if="steps.length">{{t('evidence')}}</small>
     <div v-for="d in rows" :key="d.id" class="row unit">
       <label>
         <input class="ui-switch" type="checkbox" :checked="selected.includes(d.id)"
@@ -142,6 +169,10 @@ onUnmounted(() => { request++; clearInterval(timer) })
 </template>
 
 <style scoped>
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));list-style:none;gap:.55rem;margin:0;padding:0}
+.steps li{min-width:0;overflow-wrap:anywhere;font-size:.86rem}
+.steps li[aria-current]{border-color:var(--accent)}
+.steps progress{display:block;width:100%;height:.45rem;margin:.4rem 0;accent-color:var(--accent)}
 .rollout { display:grid; gap:12px; padding-block:16px; color:var(--text); }
 .row, strong, label { display:flex; align-items:center; gap:10px; min-width:0; }
 .row { justify-content:space-between; flex-wrap:wrap; }

@@ -1285,6 +1285,8 @@ function subscribeEventSource(
 ): () => void {
   let source: EventSource | undefined
   let inactivityTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+  let retryTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+  let retries = 0
   let stopped = false
 
   const clearInactivityTimer = () => {
@@ -1294,7 +1296,8 @@ function subscribeEventSource(
   }
 
   const connect = () => {
-    if (stopped) return
+    if (stopped || source) return
+    retryTimer = undefined
     const current = new EventSource(path, { withCredentials: true })
     source = current
     const isActive = () => !stopped && source === current
@@ -1302,8 +1305,9 @@ function subscribeEventSource(
       if (!isActive()) return
       clearInactivityTimer()
       current.close()
+      source = undefined
+      retryTimer = globalThis.setTimeout(connect, 1000 * 2 ** Math.min(retries++, 5))
       handlers.onError(error)
-      connect()
     }
     const markActivity = () => {
       if (!isActive() || !inactivityTimeoutMilliseconds) return
@@ -1318,16 +1322,31 @@ function subscribeEventSource(
       handlers.onOpen()
     }
     current.onerror = () => {
-      if (isActive()) handlers.onError()
+      if (!isActive()) return
+      if (current.readyState === EventSource.CLOSED) restart(new Error('事件流已断开'))
+      else handlers.onError() // CONNECTING preserves the browser's Last-Event-ID.
     }
-    bind(current, restart, isActive, markActivity)
+    bind(current, restart, isActive, () => {
+      if (!isActive()) return
+      // Only a valid event resets the backoff. A malformed event calls restart synchronously.
+      queueMicrotask(() => { if (isActive()) retries = 0 })
+      markActivity()
+    })
     markActivity()
   }
 
+  const resume = () => {
+    if (retryTimer === undefined) return
+    globalThis.clearTimeout(retryTimer)
+    connect()
+  }
+  globalThis.addEventListener('online', resume)
   connect()
   return () => {
     if (stopped) return
     stopped = true
+    globalThis.removeEventListener('online', resume)
+    if (retryTimer !== undefined) globalThis.clearTimeout(retryTimer)
     clearInactivityTimer()
     source?.close()
   }

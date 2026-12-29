@@ -25,15 +25,16 @@ type rolloutChange struct {
 }
 
 type rolloutView struct {
-	Queue    []string `json:"queue,omitempty"`
-	Revision uint64   `json:"revision"`
-	IDs      []string `json:"ids"`
-	Stage    string   `json:"stage"`
-	Reason   string   `json:"reason,omitempty"`
-	Epoch    uint64   `json:"epoch,omitempty"`
-	Index    int      `json:"index"`
-	Next     int64    `json:"next,omitempty"`
-	Since    int64    `json:"since,omitempty"`
+	Queue         []string `json:"queue,omitempty"`
+	Revision      uint64   `json:"revision"`
+	IDs           []string `json:"ids"`
+	Stage         string   `json:"stage"`
+	Reason        string   `json:"reason,omitempty"`
+	Epoch         uint64   `json:"epoch,omitempty"`
+	Index         int      `json:"index"`
+	Next          int64    `json:"next,omitempty"`
+	Since         int64    `json:"since,omitempty"`
+	StableSeconds int64    `json:"stable_seconds,omitempty"`
 }
 type rolloutPin struct {
 	Certificate string
@@ -56,6 +57,7 @@ func (s *rolloutState) stop(reason string) {
 	s.Reason = reason
 	s.Next = 0
 	s.Since = 0
+	s.StableSeconds = 0
 }
 func (s rolloutState) valid() bool {
 	if s.Stage == "off" {
@@ -127,6 +129,7 @@ func (f *fleetRollout) load() {
 		s.stop("unknown")
 	case s.Stage == "observe":
 		s.Since = 0
+		s.StableSeconds = 0
 	}
 	f.state = s
 }
@@ -312,6 +315,11 @@ func (f *fleetRollout) tick(parent context.Context, now time.Time) {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		f.observe(ctx, &s, now)
+		// Report only fresh, authenticated samples, never elapsed browser time.
+		s.StableSeconds = 0
+		if s.Stage == "observe" && s.Since > 0 {
+			s.StableSeconds = max(0, f.lastSeen.Unix()-s.Since)
+		}
 		f.save(s)
 		return
 	}

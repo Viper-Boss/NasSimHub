@@ -31,6 +31,7 @@ const alert = computed(() => link.value?.state==='offline' || link.value?.state=
     <p v-if="link.reason && link.state!=='updating'" role="status">
       {{label(link.reason)}} {{words.failed}} {{link.failures}}
       <template v-if="link.since"> · {{clock(link.since)}}</template>
+      <template v-if="link.next_probe"> · {{words.nextProbe}} {{clock(link.next_probe)}}</template>
       <template v-if="link.last_path"> · {{words.lastLink}} {{label(link.last_path)}}</template>
     </p>
     <p v-if="link.last_recovery">{{clock(link.last_recovery)}} · {{ label(link.reconnected_by) }} · {{words.outage}} {{link.outage_seconds}} s</p>

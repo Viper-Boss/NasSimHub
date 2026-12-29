@@ -18,6 +18,7 @@ type Availability struct {
 	Reason        string     `json:"reason,omitempty"`
 	Since         *time.Time `json:"since,omitempty"`
 	Failures      uint32     `json:"failures"`
+	NextProbe     *time.Time `json:"next_probe,omitempty"`
 	LastPath      string     `json:"last_path,omitempty"`
 	LastRecovery  *time.Time `json:"last_recovery,omitempty"`
 	OutageSeconds uint64     `json:"outage_seconds"`
@@ -79,7 +80,27 @@ func (a *Availability) restored(path string, restarted bool, now time.Time) {
 	a.Reason = ""
 	a.LastPath = path
 }
+
+// The regular 4 s cycle handles brief interruptions and modem registration.
+// Space out sustained transport failures independently for each peer.
+func (p *managedPeer) retryAt(start time.Time) time.Time {
+	a := p.diagnostics.Availability
+	if a.Failures < 3 || (len(p.call) > 0 && start.Sub(p.last) < 15*time.Second) {
+		return time.Time{}
+	}
+	if a.Reason == "identity" {
+		return start.Add(time.Minute)
+	}
+	if !p.observed.heartbeat.Before(start) || a.Reason == "registration_changed" || a.Reason == "line_changed" {
+		return time.Time{}
+	}
+	return start.Add((8 * time.Second) << min(a.Failures-3, 2))
+}
+
 func (a Availability) snapshot(p *managedPeer, now time.Time) Availability {
+	if next := p.nextProbe; !p.online && !p.updating && next.After(now) {
+		a.NextProbe = &next
+	}
 	switch {
 	case p.updating:
 		a.State = "updating"

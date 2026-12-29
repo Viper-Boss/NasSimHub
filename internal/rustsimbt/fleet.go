@@ -78,6 +78,7 @@ type managedPeer struct {
 	call                              []agentclient.Call
 	codec                             string
 	last                              time.Time
+	nextProbe                         time.Time
 	epoch                             uint64
 	online                            bool
 }
@@ -408,17 +409,28 @@ func applyRadioStatus(line *agentclient.Line, status LineStatus) {
 	}
 }
 
-func (p *managedPeer) poll(ctx context.Context) (pollErr error) {
+func (p *managedPeer) poll(ctx context.Context) error {
+	return p.pollScoped(ctx, false)
+}
+
+func (p *managedPeer) pollScoped(ctx context.Context, background bool) (pollErr error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// The update path performs its own authenticated status and call reads.
 	// Don't contend for Core's auth lock or advance last_seen in the meantime.
-	if p.updating {
+	started := time.Now()
+	if p.updating || (background && started.Before(p.nextProbe)) {
 		return nil
 	}
 	stage := "status"
 	var latest LineStatus
-	defer func() { p.observed.observe(p, latest, stage, pollErr, time.Now()) }()
+	defer func() {
+		p.observed.observe(p, latest, stage, pollErr, time.Now())
+		p.nextProbe = time.Time{}
+		if pollErr != nil {
+			p.nextProbe = p.retryAt(started)
+		}
+	}()
 	status, err := p.client.Status(ctx)
 	if err != nil || status.LineEpoch == 0 {
 		p.observed.heartbeat = time.Time{}
@@ -606,7 +618,12 @@ func (p *managedPeer) poll(ctx context.Context) (pollErr error) {
 	if latest.SystemHealth.valid() {
 		p.diagnostics.SystemHealth = latest.SystemHealth
 	}
-	p.diagnostics.Availability.restored(p.routes.Current(), p.resources.Uptime > 0 && status.Resources.Uptime > 0 && status.Resources.Uptime < p.resources.Uptime, time.Now())
+	restarted := p.resources.Uptime > 0 && status.Resources.Uptime > 0 && status.Resources.Uptime < p.resources.Uptime
+	if !p.online || restarted {
+		// Only rewind idempotent read receipts. Never queue commands for replay.
+		p.afterSMS, p.afterCall, p.missedBefore = 0, 0, 0
+	}
+	p.diagnostics.Availability.restored(p.routes.Current(), restarted, time.Now())
 	status.Resources.measure(p.resources)
 	p.resources = status.Resources
 	if ready {
@@ -813,7 +830,9 @@ func (f *Fleet) reconnectAddresses(ctx context.Context) {
 					p.mu.Lock()
 					p.profile.RouteHistory = updated.RouteHistory
 					p.profile.Paths.WiFi = &route
-					_ = p.routes.SetWiFi(route)
+					if p.routes.SetWiFi(route) == nil {
+						p.nextProbe = time.Time{}
+					}
 					p.mu.Unlock()
 				}
 				p.mu.Lock()
@@ -858,7 +877,7 @@ func (f *Fleet) Run(ctx context.Context, refresh func(context.Context) error) {
 				defer wg.Done()
 				limit, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
 				defer cancel()
-				_ = p.poll(limit)
+				_ = p.pollScoped(limit, true)
 			}()
 		}
 		wg.Wait()

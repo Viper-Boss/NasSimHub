@@ -1,4 +1,8 @@
 const copy = {
+  preview: ['预览脱敏内容', 'Preview redacted data'],
+  close: ['关闭预览', 'Close preview'],
+  savePreview: ['下载当前预览', 'Save preview'],
+  partial: ['部分数据无法读取，预览仅含可用项目。', 'Some data is unavailable. Only available sections are included.'],
   export: ['导出脱敏诊断', 'Export redacted report'],
   busy: ['正在收集…', 'Collecting…'],
   summary: [
