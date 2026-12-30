@@ -10,6 +10,7 @@ import { hubLayout, localQuiet } from '../src/state/hubLayout'
 import { sessionState } from '../src/state/session'
 import { threadsResource } from '../src/state/workspace'
 import {
+  checkWebPush, repairWebPush, setWebPushContent,
   disableWebPush, enableWebPush, loadWebPush, startWebPush, stopWebPush, testWebPush, threadReference,
   webPushObstacle, webPushState
 } from '../src/state/webPush'
@@ -64,6 +65,7 @@ beforeEach(() => {
   vi.mocked(writeJSON).mockResolvedValue(undefined)
   subscribe.mockImplementation(async () => (subscription = browserSubscription()))
   const registration = {
+    active: {},
     showNotification,
     pushManager: { getSubscription: async () => subscription, subscribe }
   }
@@ -197,4 +199,70 @@ it('reports the test result in the panel', async () => {
   expect(webPushState).toMatchObject({ enabled: false, result: 'gone' })
   expect(panel.get('button').text()).toBe('开启后台通知')
   panel.unmount()
+})
+
+it('checks both subscriptions without sending and repairs only on request', async () => {
+  const router = newRouter()
+  loadWebPush()
+  await checkWebPush()
+  expect(webPushState.health).toBe('off')
+  expect(permission).toBe('default')
+  expect(subscribe).not.toHaveBeenCalled()
+  expect(writeJSON).not.toHaveBeenCalled()
+  await enableWebPush(router)
+  await checkWebPush()
+  expect(webPushState.health).toBe('mismatch')
+  expect(puts()).toHaveLength(1)
+  vi.mocked(get).mockResolvedValue({public_key:publicKey,subscribed:true,show_content:true})
+  await repairWebPush(router)
+  expect(webPushState.health).toBe('ready')
+  expect(puts()).toHaveLength(2)
+  expect(showNotification).not.toHaveBeenCalled()
+})
+
+it('drops pending activation on account change',async()=>{
+  const pending=Promise.withResolvers<unknown>()
+  vi.mocked(get).mockReturnValueOnce(pending.promise)
+  const waiting=enableWebPush(newRouter())
+  await flushPromises()
+  sessionState.userID='bob'
+  pending.resolve({public_key:publicKey})
+  await waiting
+  expect(webPushState.enabled).toBe(false)
+  expect(writeJSON).not.toHaveBeenCalled()
+  expect(localStorage.getItem('nassimhub.push')).toBeNull()
+})
+
+it('ignores a stale unsubscribe after a different account has subscribed', async () => {
+  await enableWebPush(newRouter())
+  const pending = Promise.withResolvers<ServiceWorkerRegistration | undefined>()
+  const lookup = navigator.serviceWorker.getRegistration
+  vi.spyOn(navigator.serviceWorker, 'getRegistration').mockReturnValueOnce(pending.promise)
+  const waiting = disableWebPush()
+  await flushPromises()
+  sessionState.userID = 'bob'
+  await enableWebPush(newRouter())
+  const active = subscription!
+  pending.resolve(await lookup('/'))
+  await waiting
+  expect(active.unsubscribe).not.toHaveBeenCalled()
+  expect(webPushState.enabled).toBe(true)
+  expect(JSON.parse(localStorage.getItem('nassimhub.push')!).user).toBe('bob')
+})
+
+it('limits notification navigation and keeps preview preferences on foreground fallback',async()=>{
+  const router=newRouter()
+  await enableWebPush(router)
+  await setWebPushContent(false)
+  localStorage.setItem('modemdeck.browserNotifications','enabled')
+  showBrowserNotification({ title:'private title', body:'private body',tag:'modemdeck-sms-6',onClick:vi.fn() })
+  await flushPromises()
+  expect(showNotification).toHaveBeenCalledWith('NasSimHub',expect.objectContaining({body:'',data:{path:'/messages'}}))
+  onMessage!({data:{type:'nassimhub-open',path:'/calls?filter=missed'}})
+  await vi.waitFor(()=>expect(router.currentRoute.value.fullPath).toBe('/calls?filter=missed'))
+  for(const path of ['/messages?push=notvalid','https://other.example/messages','/settings/users']){
+    onMessage!({data:{type:'nassimhub-open',path}})
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/calls?filter=missed')
+  }
 })

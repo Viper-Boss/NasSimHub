@@ -97,6 +97,23 @@ it('downloads a local JSON blob on a single click and never invokes the detailed
   panel.unmount()
 })
 
+it('only downloads the exact anonymous snapshot shown in preview', async () => {
+  const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report')
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const panel = render('zh-CN')
+  await panel.findAll('button')[1]!.trigger('click')
+  await flushPromises()
+  const text = panel.get('pre').element.textContent
+  expect(text).not.toMatch(/PRIVATE|fixture|15500001234|token|secret/)
+  expect(url).not.toHaveBeenCalled()
+  await panel.get('button').trigger('click')
+  expect(await (url.mock.calls[0]![0] as Blob).text()).toBe(text)
+  expect(gateway.getDiagnostics).toHaveBeenCalledTimes(1)
+  await panel.findAll('button')[1]!.trigger('click')
+  expect(panel.find('pre').exists()).toBe(false)
+  panel.unmount()
+})
+
 it('does not expose failure details or trigger a late download after leaving the page', async () => {
   const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report')
   const panel = render('en-US')

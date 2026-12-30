@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { audioWord } from '../i18n/audioReview'
 import VoiceMeter from './VoiceMeter.vue'
+import MediaPath from './MediaPath.vue'
 import CallReplay from './CallReplay.vue'
 import {fleetWord} from '../i18n/fleetHealth'
 import { readTiming } from '../utils/callReplay'
@@ -69,6 +70,7 @@ function metrics(row:Metrics,live=false){
         <div v-for="[label,value] in metrics(q,true)" :key="label"><dt>{{label}}</dt><dd>{{value}}</dd></div>
       </dl>
       <VoiceMeter v-if="q.sound" :sound="q.sound" :down-loss="q.loss" :down-jitter="q.jitter"/>
+      <MediaPath v-if="q.links" :data="q.links" live />
       <small v-if="rating(q)!=null">{{fleetWord(locale,'linkEstimate')}} {{rating(q)}} / 100</small>
       <p v-if="q.issue" role="status">{{issueName(q.issue)}}</p>
     </div>
@@ -106,6 +108,7 @@ function metrics(row:Metrics,live=false){
           </div>
           <p v-else-if="r.issue">{{r.issue}}</p>
           <CallReplay :report="r" />
+          <MediaPath v-if="r.links" :data="r.links" />
         </div>
         <div v-if="!reports.length" class="quality-record">{{hubWord('k133')}}</div>
       </div>

@@ -19,6 +19,8 @@ import (
 )
 
 type hubNote struct {
+	Owner      string      `json:"owner,omitempty"`
+	Line       string      `json:"line,omitempty"`
 	VoiceID    string      `json:"voice_id,omitempty"`
 	Cues       []speechCue `json:"cues,omitempty"`
 	Tasks      []string    `json:"tasks,omitempty"`
@@ -63,6 +65,9 @@ func (api *API) hubInbox() []hubNote {
 	return notes
 }
 func (api *API) clearHubInbox() error {
+	return api.removeMatchingNotes(func(hubNote) bool { return true })
+}
+func (api *API) removeMatchingNotes(remove func(hubNote) bool) error {
 	h := &api.hub
 	h.inbox.Lock()
 	defer h.inbox.Unlock()
@@ -73,12 +78,23 @@ func (api *API) clearHubInbox() error {
 	if readErr != nil {
 		return readErr
 	}
+	keep := notes[:0]
 	for _, n := range notes {
+		if !remove(n) {
+			keep = append(keep, n)
+			continue
+		}
 		if n.VoiceID != "" {
 			if err := api.removeVoice(n.VoiceID); err != nil {
 				return err
 			}
 		}
+	}
+	if len(keep) == len(notes) {
+		return nil
+	}
+	if len(keep) > 0 {
+		return api.writeNotesLocked(keep)
 	}
 	e := os.Remove(filepath.Join(h.dir, "hub-inbox.json"))
 	if os.IsNotExist(e) {
@@ -87,9 +103,15 @@ func (api *API) clearHubInbox() error {
 	return e
 }
 func (api *API) saveNote(note hubNote) error {
+	return api.saveNoteFor(context.Background(), note)
+}
+func (api *API) saveNoteFor(ctx context.Context, note hubNote) error {
 	h := &api.hub
 	h.inbox.Lock()
 	defer h.inbox.Unlock()
+	if note.Owner != "" && !api.callAuthorized(ctx, note.Owner, note.Line) {
+		return errVoice
+	}
 	notes, err := api.readNotes()
 	if err != nil {
 		return err
@@ -199,7 +221,7 @@ func hubPostTo(ctx context.Context, base, key, path, content string, body []byte
 func hubSpeech(ctx context.Context, greeting string) ([]byte, error) {
 	s := "我是机主的自动语音助手，留言将录音并转成文字。" + greeting
 	data, _ := json.Marshal(map[string]string{"model": hubModel("TTS_MODEL", "tts-1"), "voice": hubModel("VOICE", "alloy"), "input": s, "response_format": "pcm"})
-	audio, e := hubPost(ctx, "/audio/speech", "application/json", data, 24*2*1000*25)
+	audio, e := hubPostTo(ctx, assistantSpeechBase(), "", "/audio/speech", "application/json", data, 24*2*1000*25)
 	if e != nil || len(audio) < 24000 || len(audio)%2 != 0 || string(audio[:4]) == "RIFF" || json.Valid(audio) {
 		return nil, errors.New("expected 24kHz mono PCM")
 	}
@@ -275,56 +297,10 @@ func analyzeRecording(ctx context.Context, call, source, filename string, audio 
 	return n, nil
 }
 func (api *API) hubAssistantAction(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Call      string `json:"call"`
-		Segment   string `json:"segment"`
-		LocalOnly bool   `json:"local_only"`
-	}
+	// Legacy callers could omit local_only and implicitly send call audio
+	// to a cloud provider. Require a new explicit, scoped request instead.
 	w.Header().Set("Cache-Control", "no-store")
-	if !decodeJSONBody(w, r, &in) {
-		return
-	}
-	if (in.LocalOnly && localRecordingBase() == "") || (!in.LocalOnly && !hubAIReady()) || api.recordings == nil || api.settingsSecrets == nil {
-		writeError(w, 409, "not_configured", "请先配置语音服务及录音存储", "")
-		return
-	}
-	if !validRecordingPathID(in.Call) || !validRecordingPathID(in.Segment) {
-		writeError(w, 400, "invalid_argument", "请选择有效录音", "")
-		return
-	}
-	h := &api.hub
-	h.mu.Lock()
-	if !h.ready || h.jobs["manual"] {
-		h.mu.Unlock()
-		writeError(w, 409, "busy", "正在进行另一项转写", "")
-		return
-	}
-	h.jobs["manual"] = true
-	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.jobs, "manual"); h.mu.Unlock() }()
-	d, e := api.recordings.Download(r.Context(), in.Call, in.Segment)
-	if e != nil {
-		api.writeRecordingError(w, r, "read recording", e, nil)
-		return
-	}
-	defer d.File.Close()
-	audio, e := io.ReadAll(io.LimitReader(d.File, (24<<20)+1))
-	if e != nil || len(audio) > 24<<20 {
-		writeError(w, 400, "invalid_argument", "录音不可读取或大于 24 MiB", "")
-		return
-	}
-	n, e := analyzeRecording(r.Context(), in.Call, "录音", "recording.ogg", audio, in.LocalOnly)
-	n.Segment = in.Segment
-	if e != nil {
-		writeError(w, 502, "transcription_failed", "服务未能转写录音，请检查格式和模型", "")
-		return
-	}
-	if api.saveNote(n) != nil {
-		writeError(w, 503, "storage_failed", "转写成功，保存失败", "")
-		return
-	}
-	h.event("ok", "录音已转写")
-	writeJSON(w, 200, n)
+	writeError(w, http.StatusGone, "use_recording_queue", "Use local transcription in Recordings", "")
 }
 
 // Speech endpoint returns signed 24 kHz mono. Average each covered interval

@@ -402,6 +402,7 @@ struct ModemDeckCallSession: Decodable, Identifiable, Hashable {
     let controlState: String
     let mediaAvailable: Bool
     let handoffAvailable: Bool?
+    let assistantTakeover: Bool?
     let createdAt: String
     let activeAt: String?
     let endedAt: String?
@@ -1104,16 +1105,21 @@ final class ModemDeckAPIClient {
         )
     }
 
-    func availableDeskCalls() async throws -> [ModemDeckCallSession] {
+    func activeCallSnapshot() async throws -> [ModemDeckCallSession] {
         struct Response: Decodable { let calls: [ModemDeckCallSession] }
         let snapshot = try await decode(Response.self, path: "/api/v1/calls/active")
-        return snapshot.calls.filter {
+        return snapshot.calls
+    }
+
+    func availableDeskCalls() async throws -> [ModemDeckCallSession] {
+        let calls = try await activeCallSnapshot()
+        return calls.filter {
             $0.phase == "active" && $0.controlState == "occupied" && $0.handoffAvailable == true
         }
     }
 
-    func handoff(callID: String, action: String, ticket: String? = nil) async throws -> ModemDeckHandoffReceipt {
-        struct Payload: Encodable { let action: String; let ticket: String? }
+    func handoff(callID: String, action: String, ticket: String? = nil, target: String? = nil) async throws -> ModemDeckHandoffReceipt {
+        struct Payload: Encodable { let action: String; let ticket: String?; let target: String? }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let id = callID.addingPercentEncoding(withAllowedCharacters: allowed), !id.isEmpty else {
             throw ModemDeckAPIError.invalidResponse
@@ -1122,7 +1128,7 @@ final class ModemDeckAPIClient {
             ModemDeckHandoffReceipt.self,
             path: "/api/v1/calls/\(id)/handoff",
             method: "POST",
-            body: try encoder.encode(Payload(action: action, ticket: ticket))
+            body: try encoder.encode(Payload(action: action, ticket: ticket, target: target))
         )
     }
 

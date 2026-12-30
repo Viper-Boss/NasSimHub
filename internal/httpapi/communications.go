@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"net/http"
 	"strconv"
 	"strings"
@@ -415,6 +416,12 @@ func (api *API) callsBatch(response http.ResponseWriter, request *http.Request) 
 
 // Callers validate the complete line scope before this preflight.
 func (api *API) checkCallDeletion(w http.ResponseWriter, r *http.Request, ids []string) bool {
+	for _, id := range ids {
+		if !api.canRecordCall(r.Context(), id) {
+			writeError(w, 403, "permission_denied", "Permission denied", "")
+			return false
+		}
+	}
 	guard, ok := api.repository.(interface {
 		CallDeletionProtected(context.Context, []string) (bool, error)
 	})
@@ -575,6 +582,14 @@ func (api *API) startCall(response http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
+	canRecord := permits(request.Context(), input.LineID, auth.Recordings)
+	if !canRecord && input.RecordingEnabled != nil {
+		if *input.RecordingEnabled {
+			writeError(response, 403, "permission_denied", "Permission denied", "")
+			return
+		}
+		input.RecordingEnabled = nil
+	}
 	if input.RecordingEnabled != nil {
 		if api.recordings == nil {
 			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
@@ -590,7 +605,7 @@ func (api *API) startCall(response http.ResponseWriter, request *http.Request) {
 			return
 		}
 		requestID = preparedRequestID
-	} else if api.recordings != nil {
+	} else if api.recordings != nil && canRecord {
 		settings, err := api.recordings.Settings(request.Context())
 		if err != nil {
 			api.writeRecordingError(response, request, "load outgoing call recording default", err, nil)
@@ -827,12 +842,17 @@ func (api *API) projectActiveCallSnapshot(
 			continue
 		}
 		session := callSession(projected.Call, projected.ControlState)
+		session.HeldByMe, session.WaitingForMe = projected.HeldByMe, projected.WaitingForMe
+		_, leaseOK := api.callLeases.(holdLease)
+		_, mediaOK := api.callMedia.(holdMedia)
+		session.LocalHold = leaseOK && mediaOK && session.Phase == "active" && session.MediaAvailable && (projected.ControlState == calllease.ControlOwned || projected.HeldByMe)
 		if api.rustTransport != nil && session.Phase == "active" {
 			session.CarrierCodec = api.rustTransport.LiveCodec(projected.Call.EndpointLineID, projected.Call.EndpointCallID)
 		}
 		if projected.ControlState == calllease.ControlOccupied && session.Phase == "active" && session.MediaAvailable {
 			source := api.deskFor(session.ID)
-			session.HandoffAvailable = source != nil && source.source.LineID == session.LineID
+			session.HandoffAvailable = source.allowsTakeover(request.Context()) && source.source.LineID == session.LineID
+			session.AssistantTakeover = session.HandoffAvailable && source.assistant != nil
 		}
 		sessions = append(sessions, session)
 	}
@@ -882,6 +902,14 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 	if !decodeJSONBody(response, request, &input) {
 		return
 	}
+	canRecord := api.canRecordCall(request.Context(), callID)
+	if !canRecord && input.RecordingEnabled != nil {
+		if *input.RecordingEnabled {
+			writeError(response, 403, "permission_denied", "Permission denied", "")
+			return
+		}
+		input.RecordingEnabled = nil
+	}
 	owner, err := api.callLeaseOwner(request.Context())
 	if err != nil {
 		api.writeCallLeaseError(response, request, "validate browser call owner", err)
@@ -923,7 +951,7 @@ func (api *API) callAction(response http.ResponseWriter, request *http.Request, 
 			writeError(response, http.StatusServiceUnavailable, "recording_unavailable", "Call recording is unavailable", "")
 			return
 		}
-		if api.recordings != nil && recordingEnabled == nil {
+		if canRecord && api.recordings != nil && recordingEnabled == nil {
 			settings, settingsErr := api.recordings.Settings(request.Context())
 			if settingsErr != nil {
 				api.writeRecordingError(response, request, "load incoming call recording default", settingsErr, nil)

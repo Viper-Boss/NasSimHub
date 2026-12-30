@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { sipText } from '../i18n/sipMessages'
+import { sipEntryLabel } from '../i18n/sipEntry'
+import { useHandheld } from '../composables/useHandheld'
 import { directTitle } from '../i18n/directEntry'
 import { useFleetAlerts } from '../state/fleetAlerts'
-import {fleetWord} from '../i18n/fleetHealth'
+import {fleetWord} from '../i18n/fleetEntry'
 import { hubLayout,loadHubLayout,setPrivacy } from '../state/hubLayout'
 import { Cable, EyeOff } from '@lucide/vue'
 import { centerLabel,privateText } from '../i18n/hubEntry'
@@ -319,7 +320,7 @@ const sectionLabels = computed<Record<string, string>>(() => ({
     'call-services': t('settings.callServices'),
     'call-integrations': t('homesim.navigation.callIntegrations'),
     airsim: t('settings.airsim'),
-    sip: sipText(locale.value, 'SIP phones'),
+    sip: sipEntryLabel(locale.value),
     'rustsimhub-bluetooth': t('homesim.navigation.bluetooth'),
     'net-switches': t('settings.netSwitches'),
     'nkn-node': t('settings.nknNode'),
@@ -531,6 +532,8 @@ function handleMobileBack(): void {
       void router.push({ name: 'settings' })
   }
 }
+
+useHandheld(() => mobileShellBackVisible.value ? route.fullPath : '', handleMobileBack)
 
 onMounted(() => {
   mountGeneration += 1
@@ -899,13 +902,19 @@ onBeforeUnmount(() => {
         v-for="item in primaryNav"
         :key="item.name"
         :class="{ 'is-current': primaryNavItemCurrent(item.name) }"
+        :aria-current="primaryNavItemCurrent(item.name) ? 'page' : undefined"
         :to="item.name === 'settings' ? '/devices' : { name: item.name, params: item.params }"
         :title="item.label"
         :aria-label="item.label"
       >
         <component :is="item.icon" :size="21" />
         <span class="mobile-nav__label">{{ item.label }}</span>
+        <span v-if="item.name === 'messages' && unread + missed > 0" class="handheld-count" aria-hidden="true">{{ Math.min(99, unread + missed) }}{{ unread + missed > 99 ? '+' : '' }}</span>
       </RouterLink>
+      <button class="handheld-dial" type="button" :aria-label="mobileCallTitle"
+        :aria-pressed="uiState.dialerOpen || activeCallPresent" @click="openMobileCall">
+        <PhoneCall :size="21" aria-hidden="true" />
+      </button>
     </nav>
 
     <DialerPanel :permanent="permanentDialer"
@@ -915,6 +924,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.app-shell .mobile-nav .handheld-dial, .handheld-count { display: none; }
 .mobile-nav__dial-icon {
   position: relative;
 }

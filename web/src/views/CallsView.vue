@@ -2,7 +2,10 @@
 import { hubWord } from '../i18n/hubTools'
 import FollowupShortcut from '../components/followups/FollowupShortcut.vue'
 import { useCommunicationLabels } from '../components/workspace/communicationLabels'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Voicemail } from '@lucide/vue'
+import OverlayDialog from '../components/OverlayDialog.vue'
+import { phoneWords } from '../i18n/phoneWords'
 import { useI18n } from 'vue-i18n'
 import { recordingText } from '../i18n/recordingCenter'
 import { ApiError } from '../api/types'
@@ -100,6 +103,14 @@ const emit = defineEmits<{
 }>()
 
 const route = useRoute()
+const VoicemailPanel = defineAsyncComponent(() => import('../components/VoicemailPanel.vue'))
+const mailboxTitle = computed(() => phoneWords(locale.value).mailbox)
+function toggleMailbox(open: boolean) {
+  const query = { ...route.query }
+  if (open) query.voicemail = '1'
+  else { delete query.voicemail; delete query.note }
+  void router.replace({ query })
+}
 const router = useRouter()
 const { t,locale } = useI18n()
 function deleteFailure(error:unknown){
@@ -654,6 +665,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <OverlayDialog v-if="route.query.voicemail==='1'" :open="true" :label="mailboxTitle" @close="toggleMailbox(false)">
+    <VoicemailPanel @close="toggleMailbox(false)" />
+  </OverlayDialog>
   <WorkspaceMasterDetail
     class="calls-workspace"
     :has-selection="Boolean(selected)"
@@ -671,6 +685,9 @@ onBeforeUnmount(() => {
         "
       >
         <template #actions>
+          <button type="button" class="pane-create-button" :title="mailboxTitle" :aria-label="mailboxTitle" @click="toggleMailbox(true)">
+            <Voicemail :size="18" />
+          </button>
           <RouterLink to="/center/quality" class="pane-create-button" :title="hubWord('k125')">{{hubWord('k210')}}</RouterLink>
           <button type="button" class="pane-create-button" :title="t('shell.openDialer')" @click="openDialer()">
             <Phone :size="18" /><span>{{ t('dialer.title') }}</span>

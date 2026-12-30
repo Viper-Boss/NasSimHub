@@ -1,6 +1,7 @@
 import { reactive, readonly } from 'vue'
 import type { Router } from 'vue-router'
 import { translate } from '../i18n'
+import { initializeAndroidCompanion, shutdownAndroidCompanion, sendAndroidNotification } from './androidBridge'
 
 const notificationPreferenceKey = 'modemdeck.browserNotifications'
 
@@ -38,6 +39,7 @@ export function shouldDisplayBrowserNotification(
 export function initializeBrowserNotifications(): void {
   if (initialized || typeof window === 'undefined') return
   initialized = true
+  initializeAndroidCompanion()
   syncBrowserNotificationState()
   window.addEventListener('focus', syncBrowserNotificationState)
   window.addEventListener('storage', onPreferenceStorage)
@@ -47,6 +49,7 @@ export function initializeBrowserNotifications(): void {
 export function shutdownBrowserNotifications(): void {
   if (!initialized || typeof window === 'undefined') return
   initialized = false
+  shutdownAndroidCompanion()
   setNotificationWorker()
   window.removeEventListener('focus', syncBrowserNotificationState)
   window.removeEventListener('storage', onPreferenceStorage)
@@ -123,6 +126,7 @@ type BrowserNotification = {
   body: string
   tag: string
   onClick: () => void
+  onCallAction?: (action: 'answer' | 'reject') => void
 }
 
 // Set while background notifications are on: shown through the same service
@@ -135,6 +139,7 @@ export function setNotificationWorker(show?: (input: BrowserNotification) => voi
 
 export function showBrowserNotification(input: BrowserNotification): boolean {
   syncBrowserNotificationState()
+  if (!showThroughWorker && sendAndroidNotification(input)) return true
   if (!shouldDisplayBrowserNotification(true, state.active)) {
     return false
   }

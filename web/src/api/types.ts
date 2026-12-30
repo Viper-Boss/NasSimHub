@@ -127,6 +127,10 @@ export type CallSession = {
   phase: CallPhase
   control_state: CallControlState
   handoff_available?: boolean
+  assistant_takeover?: boolean
+  held_by_me?: boolean
+  waiting_for_me?: boolean
+  local_hold?: boolean
   media_available: boolean
   created_at: string
   active_at?: string
@@ -709,6 +713,7 @@ export type MessageThread = {
   contact_name?: string
   last_message_id: string
   last_timestamp: string
+  last_type?: 1 | 2
   last_content?: string
   unread_count: number
   marked_unread: boolean
@@ -1435,6 +1440,7 @@ export type SessionResponse = {
   profile_contact_id?: string
   ios_pairing_enabled: boolean
   allowed_line_ids?: string[]
+  line_permissions?: Record<string, number>
   csrf_token?: string
   language: SystemLanguage
 }
@@ -1455,6 +1461,7 @@ export type AccountSession = {
 }
 
 export type UserAccount = {
+  line_permissions?: Record<string, number>
   id: string
   username: string
   role: 'admin' | 'member'
@@ -1475,6 +1482,7 @@ export type UserAccount = {
 }
 
 export type CreateMemberInput = {
+  line_permissions?: Record<string, number>
   username: string
   password: string
   ios_pairing_enabled: boolean
@@ -1482,6 +1490,7 @@ export type CreateMemberInput = {
 }
 
 export type UpdateMemberInput = {
+  line_permissions?: Record<string, number>
   username: string
   password?: string
   enabled: boolean

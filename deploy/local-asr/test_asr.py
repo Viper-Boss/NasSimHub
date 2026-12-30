@@ -1,5 +1,7 @@
 import http.client
+import io
 import json
+import wave
 import subprocess
 import threading
 import unittest
@@ -48,7 +50,7 @@ class API(unittest.TestCase):
                          (200, {"model": asr.MODEL, "ready": True}))
 
     def test_go_multipart(self):
-        with patch.object(asr, "worker", return_value="本机转写") as work:
+        with patch.object(asr, "worker", return_value={"text": "本机转写"}) as work:
             self.assertEqual(self.request(body(BAD)), (200, {"text": "本机转写"}))
             work.assert_called_once_with(BAD)
 
@@ -72,10 +74,31 @@ class API(unittest.TestCase):
                               (subprocess.CalledProcessError(1, []), 503)):
             with patch.object(asr, "worker", side_effect=failure):
                 self.assertEqual(self.request(body(BAD)), (code, {}))
-        with patch.object(asr, "worker", return_value=""):
+        with patch.object(asr, "worker", return_value={"text": ""}):
             self.assertEqual(self.request(body(BAD)), (422, {}))
-        with patch.object(asr, "worker", return_value="文" * 13000):
+        with patch.object(asr, "worker", return_value={"text": "文" * 13000}):
             self.assertEqual(len(self.request(body(BAD))[1]["text"]), 12000)
+
+    def test_vosk_timestamps_and_wav(self):
+        note = asr.transcript([{"text": ""}, {"text": "请 回电", "result": [
+            {"start": 1.1, "end": 1.3}, {"start": 1.4, "end": 2.2}]}])
+        self.assertEqual(note["segments"], [{"start": 1.1, "end": 2.2, "text": "请回电"}])
+        self.assertNotIn("segments", asr.transcript([{"text": "missing timings"}]))
+        for rate in (8000, 16000, 44100):
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", "NONE"))
+                wav.writeframes(b"ab" * 64)
+            data = buf.getvalue()
+            if rate == 44100:
+                with self.assertRaises(ValueError):
+                    asr.pcm_message(data)
+                continue
+            self.assertEqual(asr.pcm_message(data), b"ab" * (64 * 16000 // rate))
+            with patch.object(asr, "worker", return_value=note):
+                self.assertEqual(self.request(body(data)), (200, note))
+            with self.assertRaises(ValueError):
+                asr.pcm_message(data[:-2])
 
     def test_worker_rejects_invalid_data(self):
         self.assertEqual(self.request(body(BAD)), (422, {}))

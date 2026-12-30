@@ -129,6 +129,7 @@ async function submit(): Promise<void> {
     return
   }
 
+  const firstRun = isSetup.value
   submitting.value = true
   submitError.value = ''
   try {
@@ -137,7 +138,8 @@ async function submit(): Promise<void> {
     } else {
       await login(normalizedUsername, password.value)
     }
-    await router.replace(destination())
+    if (firstRun && destination() === '/') await router.replace({ path: '/settings', query: { guide: '1' } })
+    else await router.replace(destination())
   } catch (error) {
     submitError.value =
       error instanceof Error

@@ -16,13 +16,16 @@ import PageContentFrame from '../components/PageContentFrame.vue'
 import SelectControl from '../components/SelectControl.vue'
 import { requestConfirmation } from '../state/confirmation'
 
+import { useChatDesk } from './nmobileDesk'
 import {chatCopy} from './nmobileCopy'
 import {getChatSnapshot} from '../api/chatSnapshot'
+import { account, chatJump } from '../components/daily/api'
 import NMobileAttachment from './NMobileAttachment.vue'
 import { attachmentCopy, type LocalAttachment } from './nmobileMedia'
 const { t, locale } = useI18n()
 const mediaCopy=computed(()=>attachmentCopy(locale.value))
 const pendingFile=ref<LocalAttachment>()
+const preparing=ref(false)
 const route = useRoute()
 
 type ChatStatus = NonNullable<NKNChatMessage['status']>
@@ -73,7 +76,7 @@ const grouped = computed(() => {
     list.push(message)
     byPeer.set(message.peer, list)
   }
-  for(const addr of drafts.keys())if(!byPeer.has(addr))byPeer.set(addr,[])
+  for(const addr of [...drafts.keys(),...pins])if(!byPeer.has(addr))byPeer.set(addr,[])
   return [...byPeer.entries()]
     .map(([addr, items]) => ({
       addr,
@@ -97,8 +100,8 @@ const visibleThreads = computed(() => {
 
 const activeThread = computed(() => grouped.value.find(g=>g.addr===activePeer.value)?.items??[])
 const activeLabel=activePeer
-watch(activePeer,()=>{pendingFile.value=undefined},{flush:'sync'})
-const canSend=computed(()=>!!activePeer.value&&(!!state.draft.trim()||!!pendingFile.value)&&!state.sending&&!deleting.value&&!overflow.value&&activePeer.value!==me.value)
+watch(activePeer,()=>{pendingFile.value=undefined;preparing.value=false},{flush:'sync'})
+const canSend=computed(()=>!preparing.value&&!!activePeer.value&&(!!state.draft.trim()||!!pendingFile.value)&&!state.sending&&!deleting.value&&!overflow.value&&activePeer.value!==me.value)
 
 function shortAddress(addr: string): string {
   if (addr.length <= 24) return addr
@@ -296,8 +299,7 @@ async function clearConversation(): Promise<void> {
 
 const words = computed(() => locale.value.startsWith('zh') ? chatCopy.zh : chatCopy.en)
 const selectedTab = ref<'recent'|'saved'>('recent')
-const drafts = reactive(new Map<string,string>())
-const pins = reactive(new Set<string>())
+const {drafts,pins,unsaved,restore}=useChatDesk(activePeer,state)
 const unread = reactive(new Map<string,number>())
 const me = ref('')
 const connected = ref(false)
@@ -494,13 +496,35 @@ async function send(){
     if(bubble){bubble.failed=true;bubble.status=''}
   }finally{state.sending=false;void load()}
 }
-function refresh(){void load(true);void network();void loadNknPeerNotes({force:true});void loadContacts()}
+function refresh(){void restore();void load(true);void network();void loadNknPeerNotes({force:true});void loadContacts()}
 function visible(){if(!document.hidden){onScroll();void load();void network()}}
 function fromLink(){
   const addr=typeof route.query.peer==='string'?route.query.peer.trim():''
   if(addr){state.peer=addr;if(!peerError.value)openThread(addr);else{startNewConversation();state.peer=addr}}
 }
 watch(()=>route.query.peer,fromLink)
+watch([chatJump, () => state.loaded, account, () => state.messages], ([jump, loaded, current]) => {
+  if (!jump) return
+  if (!current || jump.scope !== current) { chatJump.value = null; return }
+  if (!loaded) return
+  if (!jump.peer) {
+    const msg=state.messages.find(m=>m.dir==='in' && m.notice_id===jump.id)
+    if (!msg) return
+    chatJump.value=null
+    openThread(msg.peer)
+    void nextTick(()=>Array.from(chatWindow.value?.querySelectorAll<HTMLElement>('[data-notice]')??[])
+      .find(el=>el.dataset.notice===jump.id)?.scrollIntoView?.({block:'center'}))
+    return
+  }
+  chatJump.value = null
+  openThread(jump.peer)
+  finding.value = true
+  query.value = jump.term
+  void nextTick(() => {
+    const index = matches.value.findIndex(m => jump.id ? m.id === jump.id : m.ts * 1000 === jump.at)
+    if (index >= 0) { cursor.value = index; navigate(0) }
+  })
+}, { immediate: true })
 onMounted(()=>{
   fromLink()
   refresh()
@@ -528,7 +552,7 @@ onBeforeUnmount(()=>{
      <button class="main" @click="startNewConversation"><SquarePen :size="16"/>{{words.start}}</button>
     </div>
    </header>
-   <p v-if="state.error||syncFailed" class="field-error" role="alert">{{state.error||words.unavailable}}</p>
+   <p v-if="state.error||syncFailed||unsaved" class="field-error" role="alert">{{state.error||(syncFailed?words.unavailable:words.unsaved)}}</p>
    <div class="nmo__panes">
     <section class="nmo__list" :aria-label="words.recent">
      <div class="tabs">
@@ -643,7 +667,7 @@ onBeforeUnmount(()=>{
        <p v-if="!activeThread.length" class="first">{{words.ready}}</p>
        <template v-for="(item,index) in activeThread" :key="item.localId">
         <div v-if="startsDay(activeThread,index)" class="nmo__day"><span>{{dayLabel(item.ts)}}</span></div>
-        <div class="nmo__row" :class="['is-'+item.dir,{'is-match':highlight===item.localId,'is-turn':startsTurn(activeThread,index)}]">
+        <div class="nmo__row" :data-notice="item.notice_id" :class="['is-'+item.dir,{'is-match':highlight===item.localId,'is-turn':startsTurn(activeThread,index)}]">
          <span v-if="item.dir==='in'" class="nmo__avatar nmo__avatar--sm" :class="{'is-hidden':!startsTurn(activeThread,index)}" :style="{'--hue':avatarHue(item.peer)}">{{initial(item.peer)}}</span>
          <div class="nmo__msg">
           <span v-if="item.file?.name!==item.text" class="nmo__bubble">{{item.text}}</span>
@@ -668,7 +692,7 @@ onBeforeUnmount(()=>{
         <textarea id="nmobile-draft" ref="draftInput" v-model="state.draft" class="nmo__control nmo__draft" rows="2" :placeholder="t('homesim.nmobile.messagePlaceholder')" :aria-label="t('homesim.nmobile.messagePlaceholder')" @keydown.enter.exact="sendKey"/>
         <button class="main" :disabled="!canSend" @click="send"><Send :size="16"/>{{t('homesim.nmobile.send')}}</button>
        </div>
-       <NMobileAttachment v-if="!fixtureMode" :key="activePeer" :pending="pendingFile" :disabled="state.sending||deleting" @select="pendingFile=$event"/>
+       <NMobileAttachment v-if="!fixtureMode" :key="activePeer" :pending="pendingFile" :disabled="state.sending||deleting" @preparing="preparing=$event" @select="pendingFile=$event"/>
        <div class="hint" :title="mediaCopy.hint"><small>{{overflow?words.tooLong:t('homesim.nmobile.composerHint')}}</small><small :class="{problem:overflow}">{{length}} / 2000 {{words.bytes}}</small></div>
       </div>
      </template>

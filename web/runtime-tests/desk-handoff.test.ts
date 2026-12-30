@@ -17,7 +17,33 @@ vi.mock('../src/state/callMedia', () => ({
 
 afterEach(() => {
   reconcileHandoff(null)
+  vi.clearAllMocks()
   vi.useRealTimers()
+})
+
+it('requests assistant takeover without exposing a code and waits for explicit acceptance', async () => {
+  vi.useFakeTimers()
+  const expires_at = new Date(Date.now() + 20_000).toISOString()
+  vi.mocked(writeJSON).mockResolvedValue({ state: 'invited', ticket: 'assistant-ticket', expires_at })
+  callState.session = {
+    id: 'assistant', line_id: 'line1', direction: 'incoming', phase: 'active', control_state: 'occupied',
+    remote_number: '', media_available: true, handoff_available: true, assistant_takeover: true,
+    created_at: new Date().toISOString()
+  }
+  const panel = mount(DeskHandoff, {
+    props: { session: callState.session, now: Date.now() },
+    global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN' })] }
+  })
+  expect(panel.get('button').text()).toBe('接管助理通话')
+  await panel.get('button').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(panel.html()).not.toContain('assistant-ticket')
+  expect(panel.get('button').text()).toBe('在网页接听')
+  expect(syncCallMedia).not.toHaveBeenCalled()
+  await panel.get('button').trigger('click')
+  expect(syncCallMedia).toHaveBeenCalledWith(callState.session, 'assistant-ticket')
+  await panel.get('button.cancel').trigger('click')
+  panel.unmount()
 })
 
 it('renders only the short code and requires a separate click after the desk phone authorizes', async () => {
@@ -34,7 +60,7 @@ it('renders only the short code and requires a separate click after the desk pho
     props: { session: callState.session, now: Date.now() },
     global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN' })] }
   })
-  expect(panel.get('button').text()).toBe('获取座机转接码')
+  expect(panel.get('button').text()).toBe('获取接力码')
   await panel.get('button').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
   expect(panel.text()).toContain('**345678#')
@@ -47,7 +73,7 @@ it('renders only the short code and requires a separate click after the desk pho
   await panel.get('button').trigger('click')
   expect(syncCallMedia).toHaveBeenCalledWith(callState.session, 'private-ticket')
   await panel.get('button.cancel').trigger('click')
-  expect(panel.get('button').text()).toBe('获取座机转接码')
+  expect(panel.get('button').text()).toBe('获取接力码')
   expect(vi.mocked(writeJSON).mock.calls.at(-1)?.[2]).toEqual({ action: 'cancel', ticket: 'private-ticket' })
   panel.unmount()
 })

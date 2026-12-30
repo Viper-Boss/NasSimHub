@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/human-agent65535/modemdeck/internal/auth"
 	"strings"
 	"time"
 
@@ -144,7 +145,7 @@ func (s *Store) countMessages(
 		statement += " AND node_id = ?"
 		arguments = append(arguments, nodeID)
 	}
-	if condition, values, scoped := principalLineScope(ctx, "line_id"); scoped {
+	if condition, values, scoped := principalLineScope(auth.ForPermission(ctx, auth.SMS), "line_id"); scoped {
 		statement += " AND " + condition
 		arguments = append(arguments, values...)
 	}
@@ -216,7 +217,7 @@ func (s *Store) countCalls(
 		statement += " AND node_id = ?"
 		arguments = append(arguments, nodeID)
 	}
-	if condition, values, scoped := principalLineScope(ctx, "line_id"); scoped {
+	if condition, values, scoped := principalLineScope(auth.ForPermission(ctx, auth.Calls), "line_id"); scoped {
 		statement += " AND " + condition
 		arguments = append(arguments, values...)
 	}

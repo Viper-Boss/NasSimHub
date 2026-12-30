@@ -8,8 +8,9 @@ import (
 )
 
 type sessionResponse struct {
-	Authenticated bool `json:"authenticated"`
-	SetupRequired bool `json:"setup_required"`
+	LinePermissions map[string]int `json:"line_permissions,omitempty"`
+	Authenticated   bool           `json:"authenticated"`
+	SetupRequired   bool           `json:"setup_required"`
 	// ProvisionRequired means this data directory came from another machine.
 	//
 	// Separate from SetupRequired because they need different screens: setup
@@ -75,21 +76,25 @@ type messagesResponse struct {
 }
 
 type callSessionResponse struct {
-	HandoffAvailable bool    `json:"handoff_available,omitempty"`
-	ID               string  `json:"id"`
-	LineID           string  `json:"line_id"`
-	Direction        string  `json:"direction"`
-	RemoteNumber     string  `json:"remote_number"`
-	DisplayName      string  `json:"display_name,omitempty"`
-	Phase            string  `json:"phase"`
-	CreatedAt        string  `json:"created_at"`
-	ActiveAt         *string `json:"active_at,omitempty"`
-	EndedAt          string  `json:"ended_at,omitempty"`
-	FailureReason    string  `json:"failure_reason,omitempty"`
-	CarrierCodec     string  `json:"carrier_codec,omitempty"`
-	Bearer           string  `json:"bearer,omitempty"`
-	MediaAvailable   bool    `json:"media_available"`
-	ControlState     string  `json:"control_state"`
+	HandoffAvailable  bool    `json:"handoff_available,omitempty"`
+	AssistantTakeover bool    `json:"assistant_takeover,omitempty"`
+	HeldByMe          bool    `json:"held_by_me,omitempty"`
+	WaitingForMe      bool    `json:"waiting_for_me,omitempty"`
+	LocalHold         bool    `json:"local_hold,omitempty"`
+	ID                string  `json:"id"`
+	LineID            string  `json:"line_id"`
+	Direction         string  `json:"direction"`
+	RemoteNumber      string  `json:"remote_number"`
+	DisplayName       string  `json:"display_name,omitempty"`
+	Phase             string  `json:"phase"`
+	CreatedAt         string  `json:"created_at"`
+	ActiveAt          *string `json:"active_at,omitempty"`
+	EndedAt           string  `json:"ended_at,omitempty"`
+	FailureReason     string  `json:"failure_reason,omitempty"`
+	CarrierCodec      string  `json:"carrier_codec,omitempty"`
+	Bearer            string  `json:"bearer,omitempty"`
+	MediaAvailable    bool    `json:"media_available"`
+	ControlState      string  `json:"control_state"`
 }
 
 type callSessionEnvelope struct {

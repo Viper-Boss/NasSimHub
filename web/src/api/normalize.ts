@@ -244,6 +244,7 @@ export function parseContactResponse(value: unknown): Contact {
 export function parseThread(value: unknown): MessageThread {
   const source = objectValue(value, 'thread')
   const peer = requiredString(source, 'thread', 'peer')
+  const direction = numberValue(source, 'last_type')
   return {
     key: requiredString(source, 'thread', 'key'),
     line_id: requiredString(source, 'thread', 'line_id'),
@@ -252,6 +253,7 @@ export function parseThread(value: unknown): MessageThread {
     contact_name: stringValue(source, 'contact_name') || undefined,
     last_message_id: requiredString(source, 'thread', 'last_message_id'),
     last_timestamp: stringValue(source, 'last_timestamp'),
+    ...(direction === 1 || direction === 2 ? { last_type: direction } : {}),
     last_content: stringValue(source, 'last_content') || undefined,
     unread_count: Math.max(0, numberValue(source, 'unread_count')),
     marked_unread: requiredBoolean(source, 'thread', 'marked_unread'),

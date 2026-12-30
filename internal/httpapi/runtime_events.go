@@ -105,6 +105,7 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 		writeError(response, http.StatusInternalServerError, "stream_unavailable", "Streaming is unavailable", "")
 		return
 	}
+	revision := api.memberAccessRevision.Load()
 	principal, scoped, authorized := api.authorizeEventStream(response, request, false)
 	if !authorized {
 		return
@@ -234,6 +235,13 @@ func (api *API) runtimeEventStream(response http.ResponseWriter, request *http.R
 				return
 			}
 			current = signal
+			if access := api.memberAccessRevision.Load(); access != revision {
+				fresh, limited, err := api.currentStreamAccess(request, false)
+				if err != nil {
+					return
+				}
+				principal, scoped, revision = fresh, limited, access
+			}
 			if !api.writeRuntimeState(
 				response,
 				flusher,
@@ -348,6 +356,13 @@ func (api *API) runtimeCallEventStream(
 			if signal.Sections&runtimeevents.SectionCalls == 0 {
 				continue
 			}
+			fresh, limited, err := api.currentStreamAccess(request, false)
+			if err != nil {
+				return
+			}
+			if limited {
+				request = request.WithContext(auth.ContextWithPrincipal(request.Context(), fresh))
+			}
 			state, err = api.currentRuntimeCallState(request, repository, callID)
 			if err != nil {
 				api.logRuntimeStateError(request, "call_state", err)
@@ -410,7 +425,7 @@ func (api *API) currentRuntimeCallState(
 	if err != nil {
 		return runtimeCallStateResponse{}, err
 	}
-	if !canAccessLine(request.Context(), call.LineID) {
+	if !permits(request.Context(), call.LineID, auth.Calls) {
 		return runtimeCallStateResponse{}, errRuntimeCallForbidden
 	}
 	phase := strings.ToLower(strings.TrimSpace(call.Phase))
@@ -519,13 +534,16 @@ func (api *API) writeRuntimeState(
 	}
 
 	if sections&runtimeevents.SectionCalls != 0 && current.CallsReady {
-		calls, err := api.projectActiveCallSnapshot(request, current.Calls)
+		calls, err := api.projectActiveCallSnapshot(request.WithContext(auth.ForPermission(request.Context(), auth.Calls)), current.Calls)
 		if err != nil {
 			api.logRuntimeStateError(request, "calls", err)
 		} else {
 			state.Calls = &calls
 			recordings := make([]recordingListResponse, 0, len(calls.Calls))
 			for _, call := range calls.Calls {
+				if !permits(request.Context(), call.LineID, auth.Recordings) {
+					continue
+				}
 				if recording, ok := current.Recordings[call.ID]; ok {
 					recordings = append(recordings, recording)
 				}

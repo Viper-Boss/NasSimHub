@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { useAdvancedI18n as useI18n } from '../i18n/useAdvancedI18n'
+import { computed, defineAsyncComponent, effectScope, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   Circle,
   Delete,
@@ -49,6 +49,7 @@ import { unlockCallGuard } from '../api/client'
 import { loadRedialNumber, redialNumbers } from '../state/redial'
 import { redialLabel } from '../i18n/redialCopy'
 import { dialLineReview } from '../i18n/dialLineReview'
+import type { useDialRules } from '../state/dialRules'
 import { normalizeDialTarget } from '../utils/dialTarget'
 import { hasSIMIdentity, lineIdentityChanged, lineIdentitySnapshot, type LineIdentity } from '../utils/lineIdentity'
 import { isVoiceServiceReady } from '../utils/operatorNetwork'
@@ -125,6 +126,30 @@ function dismissFraudGuard(): void {
 }
 
 const LineSuggestion = defineAsyncComponent(() => import('./LineSuggestion.vue'))
+const DialRuleNotice = defineAsyncComponent(() => import('./DialRuleNotice.vue'))
+// Callbacks carry their original line and never inherit a prefix rule.
+const ruleActive = computed(() => Boolean(number.value.trim() && !draftContextLineKey.value))
+// DialerPanel is part of the app shell. Load the rule engine on demand,
+// retaining its watchers in this component's lifecycle. Fail closed.
+const routeScope = effectScope()
+const routing = shallowRef<ReturnType<typeof useDialRules>>()
+const unavailable = ref(false)
+watch(ruleActive, async active => {
+  if (!active || routing.value) return
+  unavailable.value = false
+  try {
+    const module = await import('../state/dialRules')
+    if (routeScope.active && !routing.value) {
+      routing.value = routeScope.run(() => module.useDialRules(
+        number, selectedContactPreferredLineID, ruleActive, selectedLineId
+      ))
+    }
+  } catch { unavailable.value = true }
+})
+const rule = computed(() => routing.value?.rule.value || { id: '', match: '' })
+const issue = computed(() => routing.value?.issue.value ?? (unavailable.value ? 'error' : 'loading'))
+const blocked = computed(() => ruleActive.value && (routing.value?.blocked.value ?? true))
+function confirmRule() { routing.value?.confirm() }
 const lines = computed(() => bootstrapResource.data?.lines || [])
 const voiceCallingAvailable = computed(
   () =>
@@ -267,6 +292,7 @@ const callUnavailableReason = computed(
     (dialLines.value.length === 0 ? t('dialer.noLines') : '') ||
     (!selectedLineId.value ? t('dialer.selectLine') : '') ||
     (selectedLineBusy.value ? t('calls.lineInUse') : '') ||
+    (blocked.value ? t('dialer.selectLine') : '') ||
     (!lineCanPlaceVoiceCall(selectedLine.value)
       ? t('dialer.selectedLineUnsupported')
       : '')
@@ -299,6 +325,7 @@ function syncResolvedLine(force = false): void {
   const choice = resolveLineChoice('dial', {
     contextKey: draftContextLineKey.value,
     preferredLineID: selectedContactPreferredLineID.value,
+    ruleLineID: ruleActive.value ? rule.value.id : '',
     number: number.value,
     requireKnownLine: true
   })
@@ -310,11 +337,11 @@ function syncResolvedLine(force = false): void {
   }
 }
 
-function beginDraft(target = '', label = '', focus = false, contextLineKey = ''): void {
+function beginDraft(target = '', label = '', focus = false, contextLineKey = '', preference = ''): void {
   resettingDraft = true
   number.value = target
   contactLabel.value = label
-  selectedContactPreferredLineID.value = ''
+  selectedContactPreferredLineID.value = preference
   draftContextLineKey.value = contextLineKey.trim()
   lineSelectionOverridden.value = false
   lineReview.value = ''
@@ -332,7 +359,7 @@ function applyDialRequest(focus: boolean): void {
   const requestedLine = uiState.dialLineKey.trim()
   const target = uiState.dialTarget
   uiState.dialImmediately = false
-  beginDraft(uiState.dialTarget, uiState.dialLabel, focus, uiState.dialLineKey)
+  beginDraft(uiState.dialTarget, uiState.dialLabel, focus, uiState.dialLineKey, uiState.dialPreference)
   if (!dialImmediately) return
   if (!requestedLine) {
     selectedLineId.value = ''
@@ -427,6 +454,14 @@ watch(
   () => syncResolvedLine(),
   { immediate: true }
 )
+
+// A number edit or a first rules response may select a default. Never let
+// health refreshes or a callback move a draft away from its original line.
+watch(() => rule.value.id, (id, previous) => {
+  if (!id && !previous) return
+  if (ruleActive.value && !lineSelectionOverridden.value && !lineReview.value &&
+      !callState.busy && !showingCall.value) syncResolvedLine(true)
+})
 
 watch(number, (value, previous) => {
   numberTouched.value = false
@@ -782,8 +817,13 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
+              <DialRuleNotice
+                v-if="ruleActive && (issue || rule.match)"
+                :issue="issue" :rule="rule" :selected="selectedLine?.id || ''"
+                :blocked="blocked" @confirm="confirmRule"
+              />
               <LineSuggestion
-                v-if="!activeCallPresent && !validationAttempted && dialLines.length && number.trim() && !dialTarget.error"
+                v-else-if="!activeCallPresent && !validationAttempted && dialLines.length && number.trim() && !dialTarget.error"
                 @choose="lineSwitcherID=$event"
                 :lines="dialLines"
                 :occupied="occupiedLineIDs"

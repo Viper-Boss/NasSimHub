@@ -6,6 +6,8 @@ import {
   canRequestHandoff, cancelHandoff, createHandoff, handoff, receiveHandoff, reconcileHandoff
 } from '../src/state/callHandoff'
 import { callMediaState, shutdownCallMedia, syncCallMedia } from '../src/state/callMedia'
+import { toggleCallMute } from '../src/state/callMedia'
+import { audioState, setSelectedAudioInput } from '../src/state/audio'
 
 vi.mock('../src/api/client', () => ({
   fixtureCallMediaPreview: false,
@@ -97,6 +99,30 @@ describe('production browser media recovery', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.clearAllMocks()
+  })
+
+  it('switches headset without opening a muted microphone and stops capture when permission is revoked', async () => {
+    syncCallMedia(session('headset'))
+    await settle()
+    toggleCallMute()
+    const switched=stream()
+    const replaceTrack=vi.fn(async(track:MediaStreamTrack)=>{expect(track.enabled).toBe(false)})
+    Object.assign(FakePeer.peers.at(-1)!,{getSenders:()=>[{track:{kind:'audio'},replaceTrack}]})
+    Object.assign(navigator.mediaDevices,{getUserMedia:async()=>switched})
+    try {
+      setSelectedAudioInput('usb')
+      await settle()
+      expect(replaceTrack).toHaveBeenCalledOnce()
+      expect(callMediaState.muted).toBe(true)
+      expect(switched.getAudioTracks()[0]!.enabled).toBe(false)
+      audioState.microphoneAccessStatus='denied'
+      expect(switched.getAudioTracks()[0]!.stop).toHaveBeenCalledOnce()
+      expect(callMediaState.inputRunning).toBe(false)
+    } finally {
+      shutdownCallMedia()
+      setSelectedAudioInput('')
+      audioState.microphoneAccessStatus='prompt'
+    }
   })
 
   function deskCall(): CallSession {

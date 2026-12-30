@@ -50,6 +50,15 @@ export function validRsrp(value: unknown) {
   return measurement(value, -160, -40)
 }
 
+// UI bands only. Keep the modem reading and its original unit for diagnostics.
+export function homeSignalBars(quality: unknown, power?: unknown) {
+  const percent = measurement(quality, 0, 100)
+  if (percent !== null) return Math.ceil(percent / 25)
+  const rsrp = validRsrp(power)
+  if (rsrp === null) return null
+  return rsrp >= -90 ? 4 : rsrp >= -100 ? 3 : rsrp >= -110 ? 2 : 1
+}
+
 // Prefer reported quality, including a real 0%. Never synthesize a
 // percentage from LTE reference signal power or fall back to old samples.
 export function nodeSignal(vitals: Vitals) {

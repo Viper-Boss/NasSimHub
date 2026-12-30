@@ -1726,6 +1726,12 @@ installation_complete=true
 services_changed=false
 
 log "Installation complete"
+if [ -f "$repo_dir/deploy/native/lan_check.py" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -I "$repo_dir/deploy/native/lan_check.py" --port "$port" ||
+        warn "LAN checks unavailable. Verify HTTPS and media separately."
+else
+    warn "LAN checks skipped. Verify HTTPS from a second device."
+fi
 printf 'Web UI:         https://%s:%s\n' "$bind_address" "$port"
 if [ "$cloudflare_enabled" = true ]; then
     printf '%s\n' 'iOS API:        auto-discovered from Tunnel ingress'

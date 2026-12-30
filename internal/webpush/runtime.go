@@ -48,6 +48,8 @@ var (
 )
 
 type Repository interface {
+	QueueDueReminders(context.Context, time.Time) error
+	ExpireVoiceNotes(context.Context, time.Time) error
 	WebPushAudience(context.Context) ([]store.WebPushDelivery, error)
 	WebPushIdentity(context.Context) (store.WebPushIdentity, bool, error)
 	ReplaceWebPushIdentity(context.Context, store.WebPushIdentity) error
@@ -59,6 +61,7 @@ type Repository interface {
 	NextWebPushAttempt(context.Context) (time.Time, bool, error)
 	RequeueSendingWebPushes(context.Context, time.Time) error
 	ClaimWebPushDelivery(ctx context.Context, eventKey, subscriptionID, attemptToken string) (bool, error)
+	ClaimedWebPushDelivery(context.Context, string, string, string) (store.WebPushDelivery, error)
 	FinishWebPushDelivery(
 		ctx context.Context,
 		eventKey, subscriptionID, attemptToken, status, errorClass string,
@@ -301,6 +304,12 @@ func (runtime *Runtime) nextSweep(ctx context.Context) time.Duration {
 }
 
 func (runtime *Runtime) drain(ctx context.Context) {
+	if err := runtime.repository.ExpireVoiceNotes(ctx, runtime.now()); err != nil && ctx.Err() == nil {
+		runtime.logger.Warn("Mailbox cleanup unavailable", "error", err)
+	}
+	if err := runtime.repository.QueueDueReminders(ctx, runtime.now()); err != nil && ctx.Err() == nil {
+		runtime.logger.Warn("Reminder queue unavailable", "error", err)
+	}
 	for ctx.Err() == nil {
 		deliveries, err := runtime.repository.PendingWebPushDeliveries(ctx, runtime.now(), batchSize)
 		if err != nil {
@@ -337,7 +346,13 @@ func (runtime *Runtime) deliver(ctx context.Context, delivery store.WebPushDeliv
 		}
 		return
 	}
-	status, reason, next := runtime.attempt(ctx, delivery)
+	latest, err := runtime.repository.ClaimedWebPushDelivery(ctx, delivery.EventKey, delivery.Subscription.ID, attempt)
+	status, reason, next := store.NotificationCancelled, "access_removed", time.Time{}
+	if err != nil {
+		status, reason, next = store.NotificationPending, "recheck_failed", runtime.now().Add(time.Minute)
+	} else if latest.EventKey != "" {
+		status, reason, next = runtime.attempt(ctx, latest)
+	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := runtime.repository.FinishWebPushDelivery(
@@ -461,6 +476,15 @@ func (runtime *Runtime) AnnounceRemote(ctx context.Context, message store.Direct
 }
 
 func notificationFor(delivery store.WebPushDelivery, now time.Time) notification {
+	if delivery.EventType == store.NotificationVoicemail {
+		return notification{Kind: "voicemail", Tag: delivery.EventKey, Language: delivery.Subscription.Language,
+			Silent: quiet(delivery.Subscription, now), At: delivery.OccurredAt.UnixMilli()}
+	}
+	if delivery.EventType == store.NotificationReminder {
+		// Never include a number, sender, message, line or internal record ID.
+		return notification{Kind: "reminder", Tag: delivery.EventKey, Language: delivery.Subscription.Language,
+			Silent: quiet(delivery.Subscription, now), At: delivery.OccurredAt.UnixMilli()}
+	}
 	result := notification{
 		Kind:     "sms",
 		Tag:      "modemdeck-sms-" + delivery.ResourceID,

@@ -1,19 +1,30 @@
 <script setup lang="ts">
+import { screeningWord } from '../i18n/callScreening'
 import { migrationWords } from '../i18n/migrationWords'
 import { hubWord } from '../i18n/hubTools'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,AudioLines,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
-import { fixtureMode, gateway, getForwarderSettings } from '../api/client'
+import { BellRing,RefreshCw,Activity,ShieldCheck,HardDriveDownload,Radio,Download,Save,CheckCheck,Headphones,FileText,Database,ChevronRight,ShieldAlert,Voicemail } from '@lucide/vue'
+import { fixtureMode, getForwarderSettings } from '../api/client'
 import { getHubData, putHubData } from '../api/hubExtras'
-import { defaults, hubStatus, runHubAction, safeReport, requestTranscript, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
+import { defaults, hubStatus, runHubAction, safeReport, verifyHubBackup, phoneList, type HubBackupDrillReport, type HubStatus, type HubOptions } from '../api/hubOps'
 import { opsText } from '../i18n/hubOps'
+import { rotationPreview } from '../api/hubOps'
 import { requestConfirmation } from '../state/confirmation'
 import MailboxClip from './MailboxClip.vue'
+import CallScreening from './CallScreening.vue'
 import CommunicationTimeline from './CommunicationTimeline.vue'
+import HubSystemTrends from './HubSystemTrends.vue'
+import HubSpaceManager from './HubSpaceManager.vue'
 import SelectControl from './SelectControl.vue'
-defineProps<{tab:string}>()
+const props = defineProps<{tab:string}>()
+const route = useRoute()
+const eventNotice = computed(() => {
+  const at = route.query.notice
+  return props.tab === 'operations' && typeof at === 'string' && /^[1-9]\d{0,15}$/.test(at)
+    && Number.isSafeInteger(Number(at)) ? Number(at) : undefined
+})
 const {locale}=useI18n()
 const copyText = computed(() => migrationWords(locale.value))
 const confirmStep=(title:string)=>requestConfirmation({title})
@@ -32,7 +43,9 @@ const missingVoice = computed(() => {
   const v = form.value
   if (v.mailbox && !status.value?.greetingReady) return t.value.needClip
   if (v.mailbox && v.localVoiceASR && !status.value?.localVoiceReady) return t.value.asrHint
-  if (v.assistant && !status.value?.assistantReady) return t.value.config
+  if ((v.assistant || v.screening.lookup) && !status.value?.callConsent) return screeningWord(locale.value, 'consent')
+  if (v.assistant && !status.value?.localAssistantReady) return screeningWord(locale.value, 'configure')
+  if (v.screening.lookup && !status.value?.spamLookupReady) return t.value.invalid
   return ''
 })
 function selectAnswerMode(mode: AnswerMode) {
@@ -63,9 +76,11 @@ async function runVerify(name:string){
   working.value=true;error.value='';note.value='';drillResult.value=null;drillArchive.value=name
   try{drillResult.value=await verifyHubBackup(name);note.value=drillResult.value.verified?t.value.verifyOk:t.value.verifyBad}
   catch{error.value=t.value.verifyErr}
-  finally{working.value=false}
+  finally{working.value=false;await refresh().catch(()=>{error.value=t.value.error})}
 }
 const status=ref<HubStatus>()
+const rotation=computed(()=>rotationPreview(status.value?.backups??[],form.value.keep))
+const lastDrill=computed(()=>status.value?.journal.lastDrill)
 const targets=ref<{value:string;label:string}[]>([])
 const channels=computed(()=>[{value:'',label:t.value.local},...targets.value])
 const working=ref(false),error=ref(''),note=ref(''),saved=ref(''),vip=ref(''),deny=ref('')
@@ -76,8 +91,6 @@ const latest=computed(()=>samples.value.at(-1))
 const alerts=computed(()=>Object.values(status.value?.journal.warnings??{}).filter(Boolean).length)
 const signals=computed(()=>Array.from(new Set(samples.value.flatMap(s=>Object.keys(s.signals??{})))))
 const events=computed(()=>status.value?.journal.events??[])
-const records=ref<{value:string;label:string}[]>([])
-const selected=ref(''),cursor=ref(''),listed=ref(false)
 const date=(value:number)=>value?new Date(value).toLocaleString(locale.value,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
 const network=(v?:string)=>!v?'—':({disabled:t.value.stateOff,unavailable:t.value.unavailable,error:t.value.fault,active:t.value.on,joining:t.value.joining,online:t.value.on,connected:t.value.on} as Record<string,string>)[v]??v
 const repairOptions=computed(()=>[0,1,2,3].map(n=>({value:String(n),label:n?n+' '+t.value.times:t.value.disableRepair})))
@@ -85,6 +98,8 @@ function currentZone(){form.value.zone=Intl.DateTimeFormat().resolvedOptions().t
 let seq=0
 function unpack(doc:{value:HubOptions;revision:number}){
   form.value={...defaults(),...doc.value,fallback:doc.value.fallback??''}
+  const rules=doc.value.screening
+  form.value.screening={...defaults().screening,...rules,directory:rules?.directory??[],marks:rules?.marks??[]}
   vip.value=(doc.value.vip??[]).join('\n')
   deny.value=(doc.value.deny??[]).join('\n')
   saved.value=JSON.stringify(payload.value)
@@ -98,6 +113,9 @@ async function refresh(){
 function refreshJournal(){
   if(!working.value && !fixtureMode) void refresh().catch(()=>{error.value=t.value.error})
 }
+watch(eventNotice, at => {
+  if (at && !events.value.some(event => event.at === at)) refreshJournal()
+})
 async function load(){
   if(working.value||(dirty.value&&!await confirmStep(t.value.confirmDiscard)))return
   error.value='';note.value='';working.value=true
@@ -112,37 +130,26 @@ async function save(){
   if(!dirty.value||working.value)return
   if (missingVoice.value) {error.value=missingVoice.value;return}
   const p=payload.value
+  if(!Number.isInteger(p.keep)||p.keep<1||p.keep>10||!Number.isInteger(p.drillDays)||p.drillDays<0||p.drillDays>30){error.value=t.value.invalid;return}
   const phones=[...p.vip,...p.deny]
   error.value='';note.value=''
   try{new Intl.DateTimeFormat('en',{timeZone:p.zone})}catch{error.value=t.value.invalid;return}
   if((p.maintenance&&(!p.maintenanceFrom||!p.maintenanceTo||p.maintenanceFrom===p.maintenanceTo))||(p.quiet&&p.from===p.to)||phones.some(s=>!/^\+?\d{3,20}$/.test(s))||!p.greeting.trim()||((p.daily||p.pushSummary||p.voiceNotify)&&!p.channel)||(p.channel&&!targets.value.some(x=>x.value===p.channel))){error.value=t.value.invalid;return}
-  if((p.mailbox||p.repair||p.assistant||p.backup||p.filter||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
+  if((p.mailbox||p.repair||p.assistant||p.backup||p.drillDays||p.filter||p.screening.lookup||p.screening.rejectLocal||p.heartbeat||p.channel)&&!await confirmStep(t.value.confirmRisk))return
   working.value=true
   try{unpack(await putHubData('ops',p,revision.value));note.value=t.value.saved;await refresh()}catch{error.value=t.value.conflict}
   finally{working.value=false}
 }
-async function action(cmd:'read'|'backup'|'clear-inbox'|'convert'){
+async function action(cmd:'read'|'backup'|'clear-inbox'){
   if(working.value||fixtureMode)return
-  const prompt=cmd==='backup'?t.value.askBackup:cmd==='clear-inbox'?t.value.askClear:cmd==='convert'?t.value.askAI:''
+  const prompt=cmd==='backup'?t.value.askBackup:cmd==='clear-inbox'?t.value.askClear:''
   if(prompt&&!await confirmStep(prompt))return
   note.value='';error.value='';working.value=true
   try{
-    if(cmd==='convert'){const [call,segment]=JSON.parse(selected.value) as [string,string];await requestTranscript(call,segment)}
-    else await runHubAction(cmd)
+    await runHubAction(cmd)
     note.value=t.value.done
   }catch{error.value=t.value.failed}
   finally{working.value=false;await refresh().catch(()=>{error.value=t.value.error})}
-}
-async function getRecords(){
-  if(working.value)return
-  working.value=true;error.value=''
-  try{
-    const page=await gateway.listRecordings({limit:50,cursor:cursor.value||undefined})
-    if(!cursor.value)records.value=[]
-    records.value.push(...page.items.filter(x=>x.playable&&x.size_bytes<=24*1024*1024).map(x=>({value:JSON.stringify([x.call_id,x.id]),label:date(Date.parse(x.recorded_at))+' · '+(x.call.display_name||x.call.remote_number)+' · '+x.duration_seconds+'s'})))
-    cursor.value=page.meta.has_more?page.meta.next_cursor:''
-    listed.value=true
-  }catch{error.value=t.value.error}finally{working.value=false}
 }
 function download(){
   if(!status.value)return
@@ -168,6 +175,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
   <div v-if="revision<0" role="status" class="box">{{error||t.saving}}</div>
   <fieldset v-else :disabled="working">
     <template v-if="tab==='operations'">
+      <HubSystemTrends :samples="samples" :enabled="form.enabled" />
       <div class="telemetry">
         <div><span>{{t.agent}}</span><strong>{{!latest?'—':latest.agent?t.on:t.offline}}</strong><small>{{latest?.lines??'—'}} {{t.lines}}</small></div>
         <div><span>NKN</span><strong>{{network(latest?.nkn)}}</strong><small>{{latest?date(latest.at):t.noHistory}}</small></div>
@@ -183,7 +191,6 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
             <b>{{latest?.signals[name]??'—'}}%</b>
           </div>
           <p v-if="!signals.length" class="empty">{{latest?t.noSignal:t.absent}}</p>
-          <p v-if="latest" class="mono">CPU {{latest.temp?.toFixed(1)??'—'}} °C · RAM {{latest.ram?.toFixed(0)??'—'}}% · SSD/Flash {{latest.disk?.toFixed(0)??'—'}}%</p>
           <label class="check"><input v-model="form.enabled" type="checkbox" class="ui-check">{{t.monitor}}</label>
           <p>{{ t.monitorHint }} {{t.nextMinute}}</p>
           <div class="row">
@@ -219,14 +226,31 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <p>{{ t.quietHint }}</p>
         </section>
       </div>
+      <HubSpaceManager v-model:clip-days="form.clipDays" v-model:log-days="form.logDays" :dirty="dirty"
+        :disabled="fixtureMode||working||!!status?.busy" :revision="revision" @refresh="refreshJournal" />
     </template>
     <template v-if="tab==='backup'">
       <div class="columns">
         <section class="box"><h3><HardDriveDownload :size="19"/>{{ t.archive }}</h3>
           <p>{{ t.backupHint }}</p><p>{{t.path}}</p>
-          <label class="check"><input v-model="form.backup" class="ui-check" type="checkbox">{{t.auto}}</label>
+          <label class="check"><input v-model="form.backup" class="ui-check" type="checkbox">{{t.scheduled}}</label>
+          <label v-if="form.backup">{{t.backupTime}} · {{form.zone}}<input v-model="form.backupAt" type="time"></label>
+          <label class="check"><input v-model="form.incremental" class="ui-check" type="checkbox">{{t.incremental}}</label>
+          <p v-if="form.incremental || status?.backups.some(item=>item.incremental)">{{t.incHint}}</p>
           <label class="check"><input v-model="form.recordings" class="ui-check" type="checkbox">{{t.include}}</label>
           <label>{{t.keep}}<input v-model.number="form.keep" type="number" min="1" max="10" required></label>
+          <details v-if="rotation.length" class="warn">
+            <summary class="ui-disclosure-summary">{{t.rotate}} · {{rotation.length}}</summary>
+            <div v-for="item in rotation" :key="item.name">{{item.name}}</div>
+          </details>
+          <label>{{t.drillDays}}<input v-model.number="form.drillDays" type="number" min="0" max="30" required></label>
+          <p>{{t.drillHint}}</p>
+          <p v-if="status?.journal.warnings?.drill && !status.backups.length" class="warn">{{t.waitingBackup}}</p>
+          <div v-if="lastDrill" class="history" :class="{warn: !lastDrill.verified || lastDrill.counts.missing_recording_files}">
+            <b>{{t.lastDrill}} · {{lastDrill.auto?t.autoDrill:t.manualDrill}} · {{date(lastDrill.at)}}</b>
+            <small>{{lastDrill.name}} · {{lastDrill.verified?t.verifyOk:t.verifyBad}}</small>
+            <small v-if="lastDrill.verified">{{t.contactsLbl}} {{lastDrill.counts.contacts}} · {{t.messagesLbl}} {{lastDrill.counts.messages}} · {{t.callsLbl}} {{lastDrill.counts.calls}} · {{t.recIndex}} {{lastDrill.counts.recording_index_count}} · {{t.playableLbl}} {{lastDrill.structural}} · {{t.recMissing}} {{lastDrill.counts.missing_recording_files}}</small>
+          </div>
           <p class="warn">{{t.backupWarning}}</p>
         </section>
         <section class="box">
@@ -238,6 +262,11 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <div v-for="item in status?.backups" :key="item.name" class="history">
             <b>{{date(item.at)}}</b><span>{{(item.size/1048576).toFixed(2)}} MiB</span>
             <small>{{item.name}} · {{item.has_manifest?t.verifiedTag:t.noManifest}}</small>
+            <small v-if="item.incremental">{{t.incremental}} · {{t.reuse}} {{item.reused_files??0}}</small>
+            <details v-if="item.counts">
+              <summary class="ui-disclosure-summary">{{t.preview}}</summary>
+              <small>{{t.contactsLbl}} {{item.counts.contacts}} · {{t.messagesLbl}} {{item.counts.messages}} · {{t.callsLbl}} {{item.counts.calls}} · {{t.settingsCount}} {{item.counts.settings_files}}</small>
+            </details>
             <small v-if="item.has_manifest">{{t.recIndex}} {{item.recording_index_count??0}} · {{t.recFiles}} {{item.recording_files_included??0}}<template v-if="(item.missing_recording_files??0)>0"> · {{t.recMissing}} {{item.missing_recording_files}}</template></small>
             <button type="button" class="secondary-button" :disabled="fixtureMode||working||status?.busy" @click="runVerify(item.name)">{{t.verifyBtn}}</button>
           </div>
@@ -275,7 +304,8 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           </template>
           <template v-if="form.assistant">
             <label>{{t.greeting}}<textarea v-model="form.greeting" rows="2" maxlength="220" required /></label>
-            <b v-if="status?.assistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
+            <p>{{screeningWord(locale, 'disclosure')}}</p>
+            <b v-if="status?.localAssistantReady&&!dirty" class="badge">{{status.voiceReady?t.ready:t.waiting}}</b>
           </template>
           <p v-if="missingVoice" class="warn" role="status">{{missingVoice}}</p>
           <template v-if="answerMode!=='manual'">
@@ -296,13 +326,12 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
           <label>{{ t.vip }}<textarea v-model="vip" rows="3" placeholder="+86…" /></label>
           <label class="check"><input v-model="form.filter" class="ui-check" type="checkbox">{{t.block}}</label>
           <label>{{t.deny}}<textarea v-model="deny" rows="3" :required="form.filter" /></label>
+          <CallScreening v-model="form.screening" :ready="!!status?.spamLookupReady" />
+          <p>{{screeningWord(locale, 'scope')}}</p>
           <p class="warn">{{t.consent}}</p>
           <section class="record-tools">
             <h3><FileText :size="18"/>{{t.asr}}</h3>
-            <button type="button" class="secondary-button" @click="getRecords">{{cursor?t.next:t.load}}</button>
-            <SelectControl v-if="records.length" v-model="selected" :label="t.choose" :placeholder="t.choose" :options="records"/>
-            <p v-else-if="listed">{{t.empty}}</p>
-            <button v-if="selected" type="button" class="secondary-button" :disabled="!status?.assistantReady||fixtureMode" @click="action('convert')"><AudioLines :size="16"/>{{t.convert}}</button>
+            <RouterLink to="/recordings"><ChevronRight :size="15"/>{{t.choose}}</RouterLink>
           </section>
         </section>
       </div>
@@ -320,7 +349,7 @@ onUnmounted(()=>{seq++;window.clearInterval(timer)})
     </template>
     <section v-if="tab!=='voice'" class="box">
       <h3><ShieldAlert :size="18"/>{{t.timeline}}<button class="text-button" type="button" :disabled="fixtureMode||!events.length" @click="action('read')"><CheckCheck :size="15"/>{{t.read}}</button></h3>
-      <CommunicationTimeline @refresh="refreshJournal" :events="events" :read-at="status?.journal.readAt ?? 0" />
+      <CommunicationTimeline @refresh="refreshJournal" :events="events" :notice="eventNotice" :read-at="status?.journal.readAt ?? 0" />
       <button type="button" class="secondary-button" @click="download"><Download :size="15"/>{{ t.download }}</button><p>{{ t.exportHint }}</p>
     </section>
     <footer v-if="dirty||error||working||note"><span v-if="error" role="alert" class="warn">{{error}}</span><span v-else role="status">{{ working?t.saving:dirty?t.pending:note }}</span>

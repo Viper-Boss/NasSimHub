@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   Archive,
   ChevronDown,
@@ -15,13 +15,14 @@ import {
 import OverlayDialog from './OverlayDialog.vue'
 import SelectControl from './SelectControl.vue'
 import { useLibrary } from '../views/messages/libraryActions'
-import { countdown, type LibraryView, type LibraryRow } from '../utils/smsLibrary'
+import { countdown, groupMessages, rowBrand, type LibraryView, type LibraryRow } from '../utils/smsLibrary'
+import type { BrandIndex, BrandRule } from '../utils/smsInsight'
 import type { LineSummary } from '../api/types'
 import { lineDisplayLabel } from '../utils/lineIdentity'
 import { groupedPhone } from '../utils/homesimDisplay'
 
-const props = defineProps<{ lines: LineSummary[]; line: string; initial: LibraryView }>()
-const emit = defineEmits<{ close: []; open: [row: LibraryRow] }>()
+const props = defineProps<{ lines: LineSummary[]; line: string; initial: LibraryView; paused: boolean; brands: BrandIndex; brandProblem: boolean }>()
+const emit = defineEmits<{ close: []; open: [row: LibraryRow]; groups: [rules: BrandRule[]] }>()
 const {
   query,
   w,
@@ -29,7 +30,7 @@ const {
   visible,
   cursor,
   scanned,
-  groups,
+  correct,
   editing,
   form,
   expanded,
@@ -103,6 +104,45 @@ const purposeOptions = computed(() => options(['login', 'register', 'payment', '
 const formats = ['json', 'csv', 'html'].map((value) => ({ value, label: value.toUpperCase() }))
 const lists = ['allow', 'block', 'keywords'] as const
 const isVault = computed(() => query.view === 'vault')
+const byBrand = ref(props.initial === 'inbox')
+const brandEditor = ref('')
+const brandLabel = ref('')
+const showHidden = ref(false)
+const scroller = ref<HTMLElement>()
+let lastScroll = 0
+function locate(row: LibraryRow) {
+  lastScroll = scroller.value?.scrollTop ?? 0
+  emit('open', row)
+}
+watch(() => props.paused, async paused => {
+  if (!paused) {
+    await nextTick()
+    if (scroller.value) scroller.value.scrollTop = lastScroll
+  }
+})
+watch(() => query.view, mode => {
+  byBrand.value = mode === 'inbox'
+  showHidden.value = false
+  brandEditor.value = ''
+})
+const hiddenCount = computed(() => isVault.value ? visible.value.filter(r => !r.details.code).length : 0)
+const groups = computed(() => groupMessages(
+  hiddenCount.value && !showHidden.value ? visible.value.filter(r => r.details.code) : visible.value,
+  query.view, similar.value, isVault.value || byBrand.value ? props.brands : undefined
+))
+function brand(r: LibraryRow) { return rowBrand(r,props.brands) }
+function editBrand(row: LibraryRow) {
+  brandEditor.value = row.id
+  brandLabel.value = brand(row).name
+}
+function applyBrand(row: LibraryRow, mode: 'set'|'exclude'|'reset') {
+  void correct({ id: row.id, mode, label: mode === 'set' ? brandLabel.value.trim() : '' }, rules => {
+    emit('groups', rules)
+    brandEditor.value = ''
+    byBrand.value = true
+    similar.value = false
+  })
+}
 const archive = computed(() => query.view === 'archive')
 const hint = computed(() => (query.view === 'all' ? '' : w(query.view + 'Hint')))
 const codes = (row: LibraryRow) => countdown(row.expires, now.value)
@@ -116,7 +156,7 @@ function entered(r: LibraryRow) {
 
 <template>
   <OverlayDialog
-    :open="true"
+    :open="!paused"
     :label="w('title')"
     size="large"
     surface-class="sms-library-modal"
@@ -145,7 +185,7 @@ function entered(r: LibraryRow) {
           <component :is="icons[mode]" :size="16" />{{ w(mode) }}
         </button>
       </nav>
-      <div class="sl-content">
+      <div ref="scroller" class="sl-content">
         <form v-if="editing" class="sl-rules" @submit.prevent="saveRules">
           <h3>{{ w('rules') }}</h3>
           <p>{{ w('rulesHint') }}</p>
@@ -208,6 +248,9 @@ function entered(r: LibraryRow) {
                 >{{ w('sender')
                 }}<input v-model="query.sender" type="search" maxlength="64" :disabled="busy"
               /></label>
+              <label v-if="!archive">{{ w('contact') }}
+                <input v-model="query.contact" type="search" maxlength="64" autocomplete="off" :disabled="busy" />
+              </label>
               <label v-if="!isVault"
                 >{{ w('kind')
                 }}<SelectControl
@@ -251,8 +294,11 @@ function entered(r: LibraryRow) {
             <button type="button" class="text-button" :disabled="busy" @click="editRules">
               {{ w('rules') }}
             </button>
+            <label v-if="!isVault && !archive" class="sl-toggle">
+              <input v-model="byBrand" class="ui-check" type="checkbox" @change="similar = false" />{{ w('byBrand') }}
+            </label>
             <label v-if="!isVault" class="sl-toggle"
-              ><input v-model="similar" class="ui-check" type="checkbox" />{{ w('similar') }}</label
+              ><input v-model="similar" class="ui-check" type="checkbox" @change="byBrand = false" />{{ w('similar') }}</label
             >
             <span class="sl-push">{{
               dirty
@@ -260,6 +306,11 @@ function entered(r: LibraryRow) {
                 : visible.length + ' ' + w('count') + ' · ' + w('scanned') + ' ' + scanned
             }}</span>
           </div>
+          <p v-if="byBrand" class="sl-hint">{{ w('brandHint') }}</p>
+          <p v-if="brandProblem" role="alert" class="sl-red">{{ w('brandProblem') }}</p>
+          <button v-if="hiddenCount" type="button" class="text-button" :aria-expanded="showHidden" @click="showHidden=!showHidden">
+            {{ w('pastCodes') }} · {{ hiddenCount }} · {{ w(showHidden ? 'collapse' : 'showAll') }}
+          </button>
           <details v-if="!isVault" class="sl-tools">
             <summary class="ui-disclosure-summary">
               <Archive :size="15" />{{ w('archive') }} · {{ w('export')
@@ -321,8 +372,8 @@ function entered(r: LibraryRow) {
             <span>{{ cursor ? w('incomplete') : w('empty') }}</span>
           </div>
           <section v-for="group in groups" :key="group[0].id" class="sl-group">
-            <h3 v-if="isVault || group.length > 1">
-              {{ isVault ? name(group[0]) : w('similar') }} · {{ group.length }}
+            <h3 v-if="isVault || group.length > 1 || (byBrand && brand(group[0]).name)">
+              {{ isVault || byBrand ? brand(group[0]).name || groupedPhone(group[0].peer) : w('similar') }} · {{ group.length }}
             </h3>
             <article v-for="row in group" :key="row.id">
               <div class="sl-row">
@@ -343,14 +394,13 @@ function entered(r: LibraryRow) {
                 <span>{{ byLine.get(row.line_id) || w('unknown') + ' · ' + row.line_id.slice(-5) }}</span>
                 <span v-for="key in row.details.topics" :key="key">{{ w(key) }}</span>
                 <span v-if="row.details.purpose">{{ w(row.details.purpose) }}</span>
+                <span v-if="!archive && brand(row).edited">{{ brand(row).name || w('ungrouped') }}</span>
                 <span v-if="!archive && row.reason" :class="{ flag: row.junk }">{{ w(row.reason) }}</span>
               </div>
               <div v-if="isVault" class="sl-code">
                 <template v-if="validCode(row)">
                   <code>{{ hidden.has(row.id) ? '••••••' : row.details.code }}</code>
-                  <small
-                    >{{ row.details.explicit_lifetime ? '' : w('estimated') }} {{ codes(row) }}</small
-                  >
+                  <small>{{ row.details.explicit_lifetime ? codes(row) : w('unknownValidity') }}</small>
                   <button
                     v-if="hidden.has(row.id)"
                     type="button"
@@ -363,7 +413,7 @@ function entered(r: LibraryRow) {
                     <Clipboard :size="15" />{{ w('copy') }}
                   </button>
                 </template>
-                <span v-else>{{ w('expired') }}</span>
+                <span v-else>{{ w(row.details.explicit_lifetime ? 'expired' : 'codeHidden') }}</span>
               </div>
               <template v-else>
                 <div v-if="row.details.items?.length" class="sl-row">
@@ -381,10 +431,13 @@ function entered(r: LibraryRow) {
                 </div>
                 <p class="sl-body">{{ row.content }}</p>
                 <div v-if="!archive" class="sl-row">
-                  <button type="button" class="text-button" @click="emit('open', row)">
+                  <button type="button" class="text-button" :disabled="busy || dirty" @click="locate(row)">
                     {{ w('open') }}
                   </button>
                   <template v-if="row.direction === 'incoming'">
+                    <button type="button" class="text-button" :disabled="busy || dirty" @click="editBrand(row)">
+                      {{ w('editBrand') }}
+                    </button>
                     <button
                       v-if="row.reason === 'manual' || row.reason === 'restored'"
                       type="button"
@@ -404,6 +457,18 @@ function entered(r: LibraryRow) {
                     </button>
                   </template>
                 </div>
+                <form v-if="!archive && brandEditor === row.id && row.direction === 'incoming'" class="sl-brand-editor" @submit.prevent="applyBrand(row, 'set')">
+                  <p class="sl-hint">{{ w('brandScope') }}</p>
+                  <div class="sl-entry">
+                    <input v-model="brandLabel" type="text" maxlength="32" autocomplete="off" :aria-label="w('brandLabel')" :placeholder="w('brandLabel')" :disabled="busy" />
+                    <button type="submit" class="primary-button" :disabled="busy || !brandLabel.trim()">{{ w('applyBrand') }}</button>
+                  </div>
+                  <div class="sl-row">
+                    <button v-if="brand(row).name" type="button" class="text-button" :disabled="busy" @click="applyBrand(row,'exclude')">{{ w('ungroup') }}</button>
+                    <button v-if="brand(row).edited" type="button" class="text-button" :disabled="busy" @click="applyBrand(row,'reset')">{{ w('undoBrand') }}</button>
+                    <button type="button" class="text-button" :disabled="busy" @click="brandEditor=''">{{ w('cancel') }}</button>
+                  </div>
+                </form>
               </template>
             </article>
           </section>
@@ -515,6 +580,9 @@ nav button[aria-pressed='true'] {
   display: grid;
   gap: 13px;
 }
+.sl-brand-editor { display:grid; gap:8px; padding:12px; border-radius:12px; background:var(--surface-subtle); }
+.sl-brand-editor .sl-entry { flex-wrap: wrap; }
+.sl-brand-editor .sl-entry input { flex: 1 1 130px; }
 .sl-entry input {
   flex: 1;
   min-width: 0;

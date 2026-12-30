@@ -38,6 +38,7 @@ type LibraryQuery struct {
 	Line    string `json:"line_id"`
 	Keyword string `json:"keyword"`
 	Sender  string `json:"sender"`
+	Contact string `json:"contact"`
 	Since   string `json:"since"`
 	Before  string `json:"before"`
 	Min     string `json:"min"`
@@ -54,11 +55,12 @@ type LibraryRules struct {
 	AutoClean  bool     `json:"auto_clean"`
 }
 type LibraryRequest struct {
-	Action  string          `json:"action"`
-	Query   LibraryQuery    `json:"query"`
-	Rules   *LibraryRules   `json:"rules"`
-	IDs     []string        `json:"ids"`
-	Records []LibraryRecord `json:"records"`
+	Correction *BrandEdit      `json:"correction,omitempty"`
+	Action     string          `json:"action"`
+	Query      LibraryQuery    `json:"query"`
+	Rules      *LibraryRules   `json:"rules"`
+	IDs        []string        `json:"ids"`
+	Records    []LibraryRecord `json:"records"`
 }
 type LibraryRecord struct {
 	Line      string `json:"line_id"`
@@ -77,6 +79,7 @@ type LibraryRow struct {
 	Expires string           `json:"expires,omitempty"`
 }
 type LibraryResult struct {
+	Brands     []SMSBrand    `json:"brands,omitempty"`
 	Rows       []LibraryRow  `json:"rows"`
 	Next       string        `json:"next,omitempty"`
 	Rules      *LibraryRules `json:"rules,omitempty"`
@@ -139,10 +142,12 @@ func (r LibraryRules) match(row LibraryRow, manual string) (bool, string) {
 	return false, ""
 }
 func libraryRulesAAD(owner string) []byte { return []byte("sms-library/v1/rules/" + owner) }
-func (s *Store) libraryRules(ctx context.Context, owner string, box LibraryBox) (LibraryRules, error) {
-	var r LibraryRules
+func readLibraryPrefs(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, owner string, box LibraryBox) (libraryPrefs, error) {
+	var r libraryPrefs
 	var nonce, payload []byte
-	err := s.database.QueryRowContext(ctx, `SELECT nonce,payload FROM sms_library_rules WHERE owner=?`, owner).Scan(&nonce, &payload)
+	err := db.QueryRowContext(ctx, `SELECT nonce,payload FROM sms_library_rules WHERE owner=?`, owner).Scan(&nonce, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		r.AutoClean = true
 		return r, nil
@@ -181,7 +186,7 @@ type libraryFilter struct {
 
 func (q LibraryQuery) filter() (libraryFilter, error) {
 	f := libraryFilter{LibraryQuery: q, max: 1 << 62}
-	for _, v := range []string{q.Line, q.Keyword, q.Sender, q.Topic, q.Purpose} {
+	for _, v := range []string{q.Line, q.Keyword, q.Sender, q.Contact, q.Topic, q.Purpose} {
 		if !validLibraryField(v, 256) {
 			return f, ErrLibraryInput
 		}
@@ -219,6 +224,10 @@ func (q LibraryQuery) filter() (libraryFilter, error) {
 		}
 	}
 	f.Sender = librarySender(q.Sender)
+	f.Contact = strings.ToLower(strings.TrimSpace(q.Contact))
+	if f.Contact != "" && f.View == "archive" {
+		return f, ErrLibraryInput
+	}
 	f.Keyword = strings.ToLower(strings.TrimSpace(q.Keyword))
 	return f, nil
 }
@@ -296,10 +305,11 @@ func archiveAAD(owner, line, at string, digest []byte) []byte {
 func (s *Store) readLibrary(ctx context.Context, p auth.Principal, f libraryFilter, box LibraryBox) (LibraryResult, error) {
 	now := time.Now().UTC()
 	out := LibraryResult{Rows: []LibraryRow{}, Now: databaseTime(now)}
-	rules, err := s.libraryRules(ctx, p.UserID, box)
+	prefs, err := readLibraryPrefs(ctx, s.database, p.UserID, box)
 	if err != nil {
 		return out, err
 	}
+	rules := prefs.LibraryRules
 	out.Rules = &rules
 	scope, args, _ := principalLineScope(ctx, "m.line_id")
 	args = append([]any{p.UserID}, args...)
@@ -318,6 +328,14 @@ func (s *Store) readLibrary(ctx context.Context, p auth.Principal, f libraryFilt
 	if f.Line != "" {
 		sqlText += " AND m.line_id=?"
 		args = append(args, f.Line)
+	}
+	if f.Contact != "" {
+		// Search only this account's address book. EXISTS avoids duplicates
+		// when a number is listed under more than one matching contact.
+		sqlText += ` AND EXISTS (SELECT 1 FROM contact_phones cp
+ JOIN contacts c ON c.id=cp.contact_id
+ WHERE cp.canonical_e164=m.peer AND c.owner_user_id=? AND instr(lower(c.display_name),?)>0)`
+		args = append(args, p.UserID, f.Contact)
 	}
 	if f.cursor > 0 {
 		sqlText += " AND m.id<?"

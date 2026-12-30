@@ -2111,6 +2111,10 @@ export function parseCallSession(value: unknown): CallSession {
     phase,
     control_state: controlState,
     ...(source.handoff_available === true ? { handoff_available: true } : {}),
+    ...(source.assistant_takeover === true ? { assistant_takeover: true } : {}),
+    ...(source.held_by_me === true ? { held_by_me: true } : {}),
+    ...(source.waiting_for_me === true ? { waiting_for_me: true } : {}),
+    ...(source.local_hold === true ? { local_hold: true } : {}),
     media_available: requiredBoolean(source, 'call', 'media_available'),
     created_at: requiredTimestamp(source, 'call', 'created_at'),
     ...(activeAt ? { active_at: activeAt } : {}),
@@ -2784,6 +2788,7 @@ export function parseUserAccount(value: unknown): UserAccount {
     ...(profileName ? { profile_name: profileName } : {}),
     ...(profileAvatar ? { profile_avatar: profileAvatar } : {}),
     line_ids: stringList(user, 'user', 'line_ids'),
+    ...(user.line_permissions != null ? { line_permissions: parseMemberGrants(user.line_permissions) } : {}),
     created_at: requiredString(user, 'user', 'created_at'),
     updated_at: requiredString(user, 'user', 'updated_at')
   }
@@ -2800,6 +2805,14 @@ export function parseUserResponse(value: unknown): UserAccount {
   return parseUserAccount(source.user)
 }
 
+export function parseMemberGrants(value: unknown): Record<string, number> {
+  const grants = objectValue(value, 'line_permissions')
+  for (const [line, mask] of Object.entries(grants)) {
+    if (!line.trim() || typeof mask !== 'number' || !Number.isInteger(mask) || mask < 0 || mask > 15) throw new Error('Invalid member permissions')
+  }
+  return { ...grants } as Record<string, number>
+}
+
 export function createMemberPayload(input: CreateMemberInput): CreateMemberInput {
   const username = input.username.trim()
   const lineIDs = input.line_ids.map(value => value.trim())
@@ -2811,6 +2824,7 @@ export function createMemberPayload(input: CreateMemberInput): CreateMemberInput
     username,
     password: input.password,
     ios_pairing_enabled: input.ios_pairing_enabled,
+    ...(input.line_permissions ? { line_permissions: parseMemberGrants(input.line_permissions) } : {}),
     line_ids: lineIDs
   }
 }
@@ -2832,6 +2846,7 @@ export function createMemberUpdatePayload(input: UpdateMemberInput): UpdateMembe
     ...(input.password ? { password: input.password } : {}),
     enabled: input.enabled,
     ios_pairing_enabled: input.ios_pairing_enabled,
+    ...(input.line_permissions ? { line_permissions: parseMemberGrants(input.line_permissions) } : {}),
     line_ids: lineIDs,
     revision: input.revision
   }

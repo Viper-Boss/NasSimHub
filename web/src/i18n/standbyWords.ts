@@ -1,4 +1,14 @@
 const zh = {
+  takeover: '接管到备用机', failback: '切回原主机',
+  boundary: '只允许人工切换。网络失联不能证明对端已停止。无法确认时保留原授权，停止操作。',
+  isolated: '已现场确认原控制端退出或已物理隔离，其他控制服务不会自动恢复',
+  idle: '已确认设备没有通话和升级任务',
+  revoked: '设备所有者已撤销旧绑定，并为本次切换签发新配对码',
+  expiry: '核验有效期 5 分钟，提交一次后失效。每台设备需单独核验。',
+  local: '本机仍有绑定。如为旧控制端，请先导出清单、停止通信，再在下方移除原绑定。仅移除本地记录不能替代设备侧撤权。',
+  live: '当前可达', offline: '设备离线，控制权未知', success: '新绑定已保存。请核对设备端唯一绑定及本机线路状态，确认后再恢复业务。',
+  unknownCheck: '我已检查两端绑定，确认本机没有取得控制权',
+
   calls: '接打电话',
   sync: '同步短信',
   send: '发送短信',
@@ -20,6 +30,16 @@ const zh = {
   accept: '确认接管此设备'
 }
 const en: typeof zh = {
+  takeover: 'Take over on standby', failback: 'Return to primary',
+  boundary: 'Manual switch only. Lost connectivity does not prove shutdown. Stop if the other controller may still be active.',
+  isolated: 'I independently verified the old controller is stopped or physically isolated and cannot restart automatically',
+  idle: 'The stick has no call or update in progress',
+  revoked: 'The owner revoked the old binding and issued a fresh code for this switch',
+  expiry: 'Verification lasts five minutes and permits one submission per device.',
+  local: 'This NAS has a binding. To retire it, export the plan, stop traffic and remove the binding below. Also revoke access on the stick.',
+  live: 'Reachable', offline: 'Offline, ownership unknown', success: 'Binding saved. Verify the only binding on the stick and local line status before resuming service.',
+  unknownCheck: 'I inspected both ends and verified this NAS did not take control',
+
   calls: 'Calls',
   sync: 'SMS sync',
   send: 'Send SMS',

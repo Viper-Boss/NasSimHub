@@ -170,6 +170,7 @@ func (c *Core) preparePeer(callID string, configuration rtcconfig.Configuration)
 // Session owns one browser peer and its codec. The per-call media hub owns the
 // modem endpoint independently so recording can continue without this peer.
 type Session struct {
+	uplinkGate   sync.Mutex
 	callID       string
 	format       PCMFormat
 	hub          *mediaHub
@@ -451,7 +452,13 @@ func (s *Session) playbackLoop() error {
 		if s.ctx.Err() != nil {
 			return nil
 		}
+		s.uplinkGate.Lock()
+		if s.ctx.Err() != nil {
+			s.uplinkGate.Unlock()
+			return nil
+		}
 		queued, err := s.hub.offerPCM(frame)
+		s.uplinkGate.Unlock()
 		if err != nil {
 			if s.ctx.Err() != nil {
 				return nil

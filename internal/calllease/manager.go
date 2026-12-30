@@ -65,6 +65,8 @@ type OutgoingReservation struct {
 }
 
 type ProjectedCall struct {
+	HeldByMe     bool
+	WaitingForMe bool
 	Call         store.Call
 	ControlState ControlState
 }
@@ -105,6 +107,7 @@ type record struct {
 	createdAt  time.Time
 	orphanAt   time.Time
 	mediaAlive bool
+	held       bool
 	ending     bool
 }
 
@@ -217,7 +220,7 @@ func (m *Manager) ReserveOutgoingFor(
 		if existing.lineID == lineID {
 			return OutgoingReservation{}, ErrCallOwned
 		}
-		if existing.holderID == holderID {
+		if existing.holderID == holderID && !existing.held {
 			return OutgoingReservation{}, ErrHolderBusy
 		}
 	}
@@ -283,7 +286,7 @@ func (m *Manager) ActivateOutgoing(
 		if existing.lineID == reservation.lineID && recordBlocksLine(existing) {
 			return Status{}, ErrCallOwned
 		}
-		if existing.holderID == holderID {
+		if existing.holderID == holderID && !existing.held {
 			return Status{}, ErrHolderBusy
 		}
 	}
@@ -375,6 +378,8 @@ func (m *Manager) ProjectActive(calls []store.Call, holderID string) (ActiveProj
 			matched[record] = struct{}{}
 		}
 		projection.Calls = append(projection.Calls, ProjectedCall{
+			HeldByMe:     record != nil && record.held && record.holderID == holderID && !record.ending,
+			WaitingForMe: m.waitingForMeLocked(call, record, holderID),
 			Call:         call,
 			ControlState: m.controlStateLocked(call, record, holderID),
 		})
@@ -477,7 +482,7 @@ func (m *Manager) Transfer(ctx context.Context, callID, fromHolder string, to Ow
 	if rec == nil || rec.holderID != fromHolder {
 		return ErrNotOwner
 	}
-	if !m.initialized || rec.ending || rec.lineID == "" || rec.lineID != strings.TrimSpace(call.LineID) ||
+	if !m.initialized || rec.ending || rec.held || rec.lineID == "" || rec.lineID != strings.TrimSpace(call.LineID) ||
 		(!rec.mediaAlive && !m.now().Before(rec.orphanAt)) {
 		return ErrCallNotActive
 	}
@@ -485,7 +490,7 @@ func (m *Manager) Transfer(ctx context.Context, callID, fromHolder string, to Ow
 		if other == rec {
 			continue
 		}
-		if other.holderID == to.HolderID {
+		if other.holderID == to.HolderID && !other.held {
 			return ErrHolderBusy
 		}
 		if other.lineID == rec.lineID && recordBlocksLine(other) {
@@ -570,7 +575,7 @@ func (m *Manager) ClaimFor(
 		if existing.lineID == lineID && recordBlocksLine(existing) {
 			return Status{}, ErrCallOwned
 		}
-		if existing.holderID == holderID {
+		if existing.holderID == holderID && !existing.held {
 			return Status{}, ErrHolderBusy
 		}
 	}
@@ -841,7 +846,7 @@ func (m *Manager) controlStateLocked(
 			return ControlOccupied
 		}
 		if record.holderID != "" {
-			if record.holderID == holderID {
+			if record.holderID == holderID && !record.held {
 				return ControlOwned
 			}
 			return ControlOccupied
@@ -855,7 +860,7 @@ func (m *Manager) controlStateLocked(
 		if existing.lineID == lineID && recordBlocksLine(existing) {
 			return ControlOccupied
 		}
-		if existing.holderID == holderID {
+		if existing.holderID == holderID && !existing.held {
 			return ControlOccupied
 		}
 	}

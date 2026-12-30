@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { libraryText } from '../i18n/smsLibrary'
-import {codeExpiry,liveCode} from '../utils/otpLifetime'
+import {codeExpiry,liveCode,statedLifetime} from '../utils/otpLifetime'
 import { computed,ref,watch,onBeforeUnmount,onMounted } from 'vue'
 import { Check, Copy } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
@@ -10,8 +10,10 @@ const emit=defineEmits<{copied:[]}>()
 const now=ref(Date.now())
 const hidden=ref(false)
 const until=computed(()=>codeExpiry(props.content||'',props.timestamp||''))
+const explicit=computed(()=>statedLifetime(props.content||'') > 0)
 const valid=(clock:number)=>!props.timestamp||liveCode(until.value,props.timestamp,clock)
 const timeLeft=computed(()=>{
+ if (!explicit.value) return libraryText(locale.value,'unknownValidity')
  const seconds=Math.ceil((until.value-now.value)/1000)
  return props.timestamp&&seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):props.when
 })
@@ -73,16 +75,17 @@ async function copy(): Promise<void> {
 
 <template>
   <span class="sms-code-action" :class="{ 'code-tile': source }">
-    <small v-if="!valid(now)">{{libraryText(locale,'expired')}}</small>
+    <small v-if="!valid(now)">{{libraryText(locale,explicit ? 'expired' : 'codeHidden')}}</small>
     <button v-else type="button" class="sms-code-copy"  :disabled="busy" :aria-label="[t('homesim.codeTitle'), source, when].filter(Boolean).join(' · ')" @click.stop="copy">
       <template v-if="hidden">{{libraryText(locale,'reveal')}}</template>
       <template v-else-if="source">
         <span>{{ source }}</span>
         <code>{{ code }}</code>
-        <small aria-live="polite">{{ copied === code ? t('homesim.copied') : timeLeft }}</small>
+        <small>{{ copied === code ? t('homesim.copied') : timeLeft }}</small>
       </template>
       <template v-else>
       <code v-if="showCode">{{code}}</code>
+      <small v-if="timestamp">{{ timeLeft }}</small>
       <Check v-if="copied === code" :size="16" aria-hidden="true" /><Copy v-else :size="16" aria-hidden="true" />
       {{ t(copied === code ? 'homesim.copied' : 'homesim.copy') }}
       </template>

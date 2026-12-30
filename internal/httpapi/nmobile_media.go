@@ -29,10 +29,11 @@ type chatUpload struct {
 	Data []byte `json:"data"`
 }
 type chatFile struct {
-	Ref  string `json:"ref"`
-	Name string `json:"name"`
-	Size int    `json:"size"`
-	MIME string `json:"mime"`
+	Digest string `json:"sha256,omitempty"`
+	Ref    string `json:"ref"`
+	Name   string `json:"name"`
+	Size   int    `json:"size"`
+	MIME   string `json:"mime"`
 }
 
 func (f *chatUpload) valid() bool {
@@ -94,7 +95,7 @@ func saveChatFile(dir string, f *chatUpload) (*chatFile, error) {
 			return nil, errors.New("attachment quota exceeded")
 		}
 	}
-	item := &chatFile{Ref: nknChatNewID() + nknChatNewID(), Name: f.Name, Size: len(f.Data), MIME: mediaKind(f.Data)}
+	item := &chatFile{Ref: nknChatNewID() + nknChatNewID(), Name: f.Name, Size: len(f.Data), MIME: mediaKind(f.Data), Digest: chatDigest(f.Data)}
 	path := mediaPath(dir, item.Ref)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -130,7 +131,7 @@ func readChatFile(dir string, item *chatFile) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	data, err := io.ReadAll(io.LimitReader(file, chatFileLimit+1))
-	if err != nil || len(data) != item.Size {
+	if err != nil || len(data) != item.Size || (item.Digest != "" && item.Digest != chatDigest(data)) {
 		return nil, os.ErrNotExist
 	}
 	return data, nil

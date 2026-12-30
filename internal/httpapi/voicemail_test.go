@@ -43,7 +43,7 @@ func TestVoiceMailboxWorksOfflineAndErasesClips(t *testing.T) {
 	if len(h.customGreeting) != 48000 {
 		t.Fatal("incorrect greeting PCM")
 	}
-	api.storeVoicemail(t.Context(), "call-id", wav, h.options)
+	api.storeVoicemail(t.Context(), "call-id", "line1", wav, h.options)
 	inbox := api.hubInbox()
 	if len(inbox) != 1 || inbox[0].VoiceID == "" || inbox[0].Transcript != "" {
 		t.Fatal("missing voice clip")

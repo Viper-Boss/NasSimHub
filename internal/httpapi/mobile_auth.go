@@ -47,6 +47,9 @@ func (api *API) authorizeMobileAPI(
 	request *http.Request,
 ) bool {
 	digest, err := mobileBearerDigest(request)
+	if web := mobileWebFrom(request); web != nil {
+		digest, err = web.digest, nil
+	}
 	if err != nil {
 		writeError(
 			response,
@@ -122,7 +125,7 @@ func (api *API) currentMobilePrincipal(
 	ctx context.Context,
 ) (auth.Principal, error) {
 	authentication, ok := mobileAuthenticationFromContext(ctx)
-	if !ok {
+	if !ok || !api.mobileWebCurrent(ctx) {
 		return auth.Principal{}, errMobileCredentialRevoked
 	}
 	principal, found, err := api.repository.IOSPairingPrincipalByTokenDigest(
@@ -229,5 +232,13 @@ func (api *API) mobileSession(
 		Language:      api.sessionLanguage(request.Context()),
 	}
 	applyPrincipalToSessionResponse(&session, principal)
+	if web := mobileWebFrom(request); web != nil {
+		session.CSRFToken = web.csrf
+		response.Header().Set("Cache-Control", "no-store")
+	} else if request.Header.Get("X-NasSimHub-Web-Session") == "1" {
+		if !api.createMobileWeb(response, request) {
+			return
+		}
+	}
 	writeJSON(response, http.StatusOK, session)
 }

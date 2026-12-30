@@ -60,19 +60,28 @@ func (g *Gateway) ringOne(ctx context.Context, extension, caller string) *ringPh
 // Escalate only while the original caller is still ringing on this line.
 // Each wave is torn down before the next one starts; no second answer command.
 func (g *Gateway) ringStages(ctx context.Context, identity airsimgw.Identity, route LineRoute, call airsimgw.Call) *ringPhone {
+	p, _ := g.ringStagesOutcome(ctx, identity, route, call)
+	return p
+}
+
+// A failed origination, lost caller or cancelled gateway must never be
+// interpreted as permission for another service to answer the call.
+func (g *Gateway) ringStagesOutcome(ctx context.Context, identity airsimgw.Identity, route LineRoute, call airsimgw.Call) (*ringPhone, bool) {
+	route, _ = route.effective(time.Now())
 	caller := call.Number
 	if !dialNumber.MatchString(caller) {
 		caller = "Unknown"
 	}
 	groups, interval := route.stages()
+	complete := len(groups) > 0
 	for i, group := range groups {
 		if ctx.Err() != nil {
-			return nil
+			return nil, false
 		}
 		if i > 0 {
 			c, err := g.findCall(ctx, identity, call.ID)
 			if err != nil || c.Phase != "ringing" || g.backend.Authorize(ctx, identity) != nil {
-				return nil
+				return nil, false
 			}
 		}
 		stage, cancel := context.WithTimeout(ctx, interval)
@@ -82,9 +91,11 @@ func (g *Gateway) ringStages(ctx context.Context, identity airsimgw.Identity, ro
 				break
 			}
 			if p := g.ringOne(stage, ext, caller); p != nil {
+				g.trackLine(p.id, identity.LineID)
 				phones = append(phones, *p)
 			}
 		}
+		complete = complete && len(phones) == len(group)
 		winner, ended := g.firstAnswer(stage, identity, call.ID, phones)
 		timedOut := stage.Err() == context.DeadlineExceeded
 		cancel()
@@ -94,13 +105,17 @@ func (g *Gateway) ringStages(ctx context.Context, identity airsimgw.Identity, ro
 			}
 		}
 		if winner != nil {
-			return winner
+			return winner, false
 		}
 		if !timedOut && !ended {
-			return nil
+			return nil, false
 		}
 	}
-	return nil
+	if !complete || ctx.Err() != nil || g.backend.Authorize(ctx, identity) != nil {
+		return nil, false
+	}
+	c, err := g.findCall(ctx, identity, call.ID)
+	return nil, err == nil && c.Phase == "ringing" && ctx.Err() == nil
 }
 
 // Double star reserves the following extension digits locally. A single
@@ -273,6 +288,7 @@ func (g *Gateway) serveBridge(ctx context.Context, identity airsimgw.Identity, c
 				target = strings.TrimPrefix(target, "*")
 				pending = g.ringOne(ctx, target, current.extension)
 				if pending != nil {
+					g.trackLine(pending.id, identity.LineID)
 					answered, ended = pending.leg.answered, pending.leg.ended
 					expires = time.After(20 * time.Second)
 				}

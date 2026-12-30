@@ -4,7 +4,9 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { BellRing, Send } from '@lucide/vue'
 import { webPushLabels } from '../i18n/webPush'
+import { fixtureMode } from '../api/client'
 import {
+  checkWebPush, repairWebPush,
   disableWebPush, enableWebPush, loadWebPush, setWebPushContent, testWebPush, webPushState as push
 } from '../state/webPush'
 
@@ -39,8 +41,14 @@ loadWebPush()
         </button>
         <button type="button" class="secondary-button" :disabled="!!push.busy" @click="disableWebPush">{{ t.disable }}</button>
       </template>
+      <button v-if="!fixtureMode" type="button" class="secondary-button" :disabled="!!push.busy" @click="checkWebPush">
+        {{push.busy==='check'?t.checking:t.check}}
+      </button>
+      <button v-if="push.enabled && !fixtureMode && (push.health==='mismatch'||push.health==='permission'||push.problem==='failed'||push.problem==='workerFailed')" type="button"
+        class="secondary-button" :disabled="!!push.busy" @click="repairWebPush(router)">{{t.repair}}</button>
     </div>
     <p v-if="push.problem" role="alert" class="notice">{{ t[push.problem] }}</p>
+    <p v-else-if="push.health" role="status" :class="push.health==='ready'?'good':'notice'">{{t[push.health]}}</p>
     <p v-else-if="push.result" role="status" :class="good ? 'good' : 'notice'">{{ t[push.result] }}</p>
     <ul><li v-for="note in t.notes" :key="note">{{ note }}</li></ul>
   </section>

@@ -7,7 +7,7 @@ import { gateway } from '../src/api/client'
 import UserSettingsPanel from '../src/components/UserSettingsPanel.vue'
 import SecuritySettingsPanel from '../src/components/SecuritySettingsPanel.vue'
 
-vi.mock('../src/api/client', () => ({ fixtureMode: true, gateway: {
+vi.mock('../src/api/client', () => ({ API_ROOT: '/api/v1', fixtureMode: true, gateway: {
   listUsers: vi.fn(), revokeUserIOSPairing: vi.fn(), updateMember: vi.fn(), createMember: vi.fn(),
   listAccountSessions: vi.fn(), logoutAccountSession: vi.fn(), logoutOtherAccountSessions: vi.fn()
 } }))

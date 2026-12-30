@@ -71,6 +71,11 @@ export async function createHandoff(
     }
     ticket = receipt.ticket
     const expiresAt = Date.parse(String(receipt.expires_at))
+    if (session.assistant_takeover && receipt.state === 'invited' && Number.isFinite(expiresAt)) {
+      Object.assign(handoff, { stage: 'invited', code: '', expiresAt })
+      pollTimer = setTimeout(() => void poll(attempt, refresh), 350)
+      return
+    }
     if (receipt.state !== 'waiting' || typeof receipt.code !== 'string' ||
         !/^\d{6}$/.test(receipt.code) || !Number.isFinite(expiresAt)) throw new Error()
     Object.assign(handoff, { stage: 'waiting', code: receipt.code, expiresAt })

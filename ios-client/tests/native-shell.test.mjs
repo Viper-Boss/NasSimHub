@@ -160,6 +160,30 @@ test('CallKit owns native WebRTC audio and keeps synthetic calls local', async (
   assert.match(builder, /function showIncomingCallNotification[\s\S]*if \(nativeIOSMode\) return/)
 })
 
+test('an active non-test mobile call can offer a transfer without hanging up on failure', async () => {
+  const views = await source('ios/App/App/ModemDeckCallViews.swift')
+  const api = await source('ios/App/App/ModemDeckAPI.swift')
+  const offer = views.slice(views.indexOf('private struct ModemDeckOfferView'), views.indexOf('struct ModemDeckActiveCallView'))
+  assert.match(api, /func handoff\([^\n]*target: String\? = nil[\s\S]*Payload\(action: action, ticket: ticket, target: target\)/)
+  assert.match(views, /else if isActive \{[\s\S]*if !call.testCall[\s\S]*transferCall = call/)
+  assert.match(views, /座机请按 \*\*\\\(code\)#/)
+  assert.match(offer, /active.callID == callID && active.state == "active" && !active.testCall/)
+  assert.match(offer, /guard current, !busy, !callController.busy/)
+  assert.match(offer, /target: needsTarget \? target : nil/)
+  assert.match(offer, /receipt.deadline[\s\S]*guard deadline != nil/)
+  assert.doesNotMatch(offer, /hangup|endCall|callController\.end|sendCallAction/)
+  for (const action of ['desk', 'offer', 'invite', 'withdraw']) {
+    assert.ok(offer.includes('send("' + action + '")'))
+  }
+  const patterns = offer.match(/let pattern = deadline == nil \? "([^"]+)" : "([^"]+)"/)
+  const extension = new RegExp(patterns[1])
+  const code = new RegExp(patterns[2])
+  for (const value of ['123', '8100']) assert.ok(extension.test(value))
+  for (const value of ['900', '01', '12345', '123456']) assert.ok(!extension.test(value))
+  assert.ok(code.test('001234'))
+  for (const value of ['12345', '1234567', '12x456', '１２３４５６']) assert.ok(!code.test(value))
+})
+
 test('desk transfer waits for authorization and media before claiming a native call', async () => {
   const [views, session, api, native, audio] = await Promise.all([
     source('ios/App/App/ModemDeckCallViews.swift'),

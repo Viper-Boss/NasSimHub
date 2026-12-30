@@ -50,6 +50,7 @@ const options = computed(() => [
         </div>
       </div>
       <p v-if="!secure" class="notice">{{ t.insecure }}</p>
+      <p v-if="companion.accepted && !companion.installed" role="status">{{ t.accepted }}</p>
       <p v-if="companion.failed || companion.workerFailed" role="alert" class="notice">{{ companion.failed ? t.failed : t.workerFailed }}</p>
       <div v-if="instructions" class="phone-steps">
         <div><strong>iPhone / iPad</strong><p>{{ t.iosInstall }}</p></div>

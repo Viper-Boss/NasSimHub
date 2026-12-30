@@ -3,12 +3,15 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/human-agent65535/modemdeck/internal/tlsmanager"
 )
 
 type fakeTLSSettings struct {
@@ -74,11 +77,16 @@ func TestTLSSettingsInstallsUserCertificate(t *testing.T) {
 
 	settings := &fakeTLSSettings{status: testTLSStatus()}
 	api := newTLSSettingsAPI(t, settings)
-	body := bytes.NewBufferString(`{
-		"operation":"install_user",
-		"certificate_pem":"-----BEGIN CERTIFICATE-----\ncertificate\n-----END CERTIFICATE-----",
-		"private_key_pem":"-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----"
-	}`)
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("synthetic test input")})
+	payload, err := json.Marshal(map[string]string{
+		"operation":       "install_user",
+		"certificate_pem": "-----BEGIN CERTIFICATE-----\ncertificate\n-----END CERTIFICATE-----",
+		"private_key_pem": string(key),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := bytes.NewReader(payload)
 	request := httptest.NewRequest(http.MethodPut, "/api/v1/settings/tls", body)
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -89,14 +97,11 @@ func TestTLSSettingsInstallsUserCertificate(t *testing.T) {
 		t.Fatalf("status = %d; body = %s", response.Code, response.Body.String())
 	}
 	if !bytes.Contains(settings.certificatePEM, []byte("certificate")) ||
-		!bytes.Contains(settings.privateKeyPEM, []byte("secret")) {
-		t.Fatalf(
-			"install input = certificate %q, private key %q",
-			settings.certificatePEM,
-			settings.privateKeyPEM,
-		)
+		!bytes.Equal(bytes.TrimSpace(settings.privateKeyPEM), bytes.TrimSpace(key)) {
+		t.Fatal("certificate or key did not reach the installer intact")
 	}
-	if strings.Contains(response.Body.String(), "secret") {
+	if strings.Contains(response.Body.String(), "PRIVATE KEY") ||
+		strings.Contains(response.Body.String(), strings.Split(string(key), "\n")[1]) {
 		t.Fatal("response exposed private key material")
 	}
 }
@@ -238,7 +243,24 @@ func TestTLSSettingsUnavailableAndMethodBoundary(t *testing.T) {
 func TestTLSSettingsDownloadsAutomaticCertificateAuthority(t *testing.T) {
 	t.Parallel()
 
-	const certificate = "-----BEGIN CERTIFICATE-----\nlocal ca\n-----END CERTIFICATE-----\n"
+	manager, err := tlsmanager.Open(tlsmanager.Config{Directory: t.TempDir(), Hosts: []string{"localhost"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := manager.AutomaticCAPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := string(raw)
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("non-key sentinel")})
+	for _, mixed := range []string{"PRIVATE" + certificate, certificate + string(key), certificate + certificate, strings.Replace(certificate, "-----\n", "-----\nSecret: PRIVATE\n\n", 1)} {
+		a := newTLSSettingsAPI(t, &fakeTLSSettings{status: testTLSStatus(), automaticCAPEM: []byte(mixed)})
+		rr := httptest.NewRecorder()
+		a.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/settings/tls/ca", nil))
+		if rr.Code != 503 || strings.Contains(rr.Body.String(), "PRIVATE") || rr.Header().Get("Content-Disposition") != "" {
+			t.Fatal("mixed CA was not rejected", rr.Code)
+		}
+	}
 	settings := &fakeTLSSettings{
 		status:         testTLSStatus(),
 		automaticCAPEM: []byte(certificate),

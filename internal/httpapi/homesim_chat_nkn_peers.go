@@ -145,6 +145,8 @@ func (api *API) nknChatPeersUpsert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_alias", "备注过长", "alias")
 		return
 	}
+	nknChatPeers.mu.Lock()
+	defer nknChatPeers.mu.Unlock()
 	// A contact id that no longer resolves would render as a conversation with
 	// no name at all, so it is rejected here rather than stored and ignored.
 	if input.ContactID != "" {
@@ -154,8 +156,6 @@ func (api *API) nknChatPeersUpsert(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	nknChatPeers.mu.Lock()
-	defer nknChatPeers.mu.Unlock()
 	notes, err := api.loadNKNChatPeers()
 	if err != nil {
 		writeError(w, 500, "peer_notes_unavailable", err.Error(), "")

@@ -15,14 +15,17 @@ import (
 )
 
 type hubArchive struct {
-	Name                   string `json:"name"`
-	Size                   int64  `json:"size"`
-	At                     int64  `json:"at"`
-	HasManifest            bool   `json:"has_manifest"`
-	FormatVersion          int    `json:"format_version,omitempty"`
-	RecordingIndexCount    int64  `json:"recording_index_count,omitempty"`
-	RecordingFilesIncluded int64  `json:"recording_files_included,omitempty"`
-	MissingRecordingFiles  int64  `json:"missing_recording_files,omitempty"`
+	Incremental            bool              `json:"incremental,omitempty"`
+	ReusedFiles            int               `json:"reused_files,omitempty"`
+	Counts                 *hubbackup.Counts `json:"counts,omitempty"`
+	Name                   string            `json:"name"`
+	Size                   int64             `json:"size"`
+	At                     int64             `json:"at"`
+	HasManifest            bool              `json:"has_manifest"`
+	FormatVersion          int               `json:"format_version,omitempty"`
+	RecordingIndexCount    int64             `json:"recording_index_count,omitempty"`
+	RecordingFilesIncluded int64             `json:"recording_files_included,omitempty"`
+	MissingRecordingFiles  int64             `json:"missing_recording_files,omitempty"`
 }
 
 type hubBackupSummary struct {
@@ -39,7 +42,7 @@ type snapshotSource interface {
 	SnapshotTo(context.Context, string) (int64, error)
 }
 
-var hubArchiveName = regexp.MustCompile(`^hub-[0-9]{8}-[0-9]{6}-[0-9]{9}\.tgz$`)
+var hubArchiveName = regexp.MustCompile(`^hub-[0-9]{8}-[0-9]{6}-[0-9]{9}\.(tgz|inc)$`)
 
 func (h *hubRuntime) archiveDir() string { return filepath.Join(filepath.Dir(h.dir), "backups", "hub") }
 
@@ -54,9 +57,16 @@ func (h *hubRuntime) archives() []hubArchive {
 		if !hubArchiveName.MatchString(v.Name()) {
 			continue
 		}
-		if i, e := v.Info(); e == nil && i.Mode().IsRegular() {
+		inc := strings.HasSuffix(v.Name(), ".inc")
+		if i, e := v.Info(); e == nil && ((inc && i.IsDir()) || (!inc && i.Mode().IsRegular())) {
 			item := hubArchive{Name: v.Name(), Size: i.Size(), At: i.ModTime().UnixMilli()}
+			item.Incremental = inc
 			if m, err := hubbackup.ReadManifest(filepath.Join(dir, v.Name())); err == nil {
+				item.Counts = &m.Counts
+				if inc {
+					item.Size = m.LogicalBytes
+					item.ReusedFiles = m.ReusedFiles
+				}
 				item.HasManifest = true
 				item.FormatVersion = m.FormatVersion
 				item.RecordingIndexCount = m.Counts.RecordingIndexCount
@@ -94,6 +104,7 @@ func (h *hubRuntime) backupSummary(list []hubArchive) hubBackupSummary {
 
 var errHubSpace = errors.New("insufficient space")
 var errHubBackupBusy = errors.New("backup task already running")
+var errHubRetention = errors.New("verified backup retained but old snapshots could not be rotated")
 
 func (api *API) hubBackup(ctx context.Context) (err error) {
 	h := &api.hub
@@ -101,8 +112,12 @@ func (api *API) hubBackup(ctx context.Context) (err error) {
 	defer func() {
 		now := time.Now().UnixMilli()
 		h.mu.Lock()
-		h.busy = false
-		if err == nil {
+		if errors.Is(err, errHubRetention) {
+			// Do not retry a successful backup hourly when only pruning failed.
+			h.journal.LastBackup = now
+			h.journal.LastBackupFailedAt = now
+			h.journal.LastBackupError = "新备份已校验，旧备份未完全清理，请检查目录内容和权限"
+		} else if err == nil {
 			h.journal.LastBackup = now
 			h.journal.LastBackupError = ""
 			h.journal.LastBackupFailedAt = 0
@@ -114,14 +129,17 @@ func (api *API) hubBackup(ctx context.Context) (err error) {
 				h.journal.LastBackupError = "备份未完成或校验失败，已保留上一份有效备份"
 			}
 		}
+		message := h.journal.LastBackupError
 		h.mu.Unlock()
-		if errors.Is(err, errHubSpace) || errors.Is(err, hubbackup.ErrInsufficientSpace) {
-			h.event("warning", "备份已取消，需额外预留空间，已保留上一份备份")
-		} else if err != nil {
-			h.event("warning", "备份未完成，已保留上一份备份")
-		} else {
+		h.backupAlert(opt, "backup", err != nil, message)
+		if err == nil {
 			h.event("ok", "已备份并校验通信数据库和配置"+map[bool]string{true: "及录音"}[opt.Recordings])
+		} else {
+			h.persist()
 		}
+		h.mu.Lock()
+		h.busy = false
+		h.mu.Unlock()
 	}()
 	dir := h.archiveDir()
 	src, ok := api.repository.(snapshotSource)
@@ -202,7 +220,19 @@ func (api *API) hubBackup(ctx context.Context) (err error) {
 		return e
 	}
 	finalName := "hub-" + strings.Replace(time.Now().UTC().Format("20060102-150405.000000000"), ".", "-", 1) + ".tgz"
+	var prior string
+	if opt.Incremental {
+		finalName = strings.TrimSuffix(finalName, ".tgz") + ".inc"
+		for _, item := range h.archives() {
+			if item.Incremental && item.HasManifest {
+				prior = filepath.Join(dir, item.Name)
+				break
+			}
+		}
+	}
 	res, e := hubbackup.BuildAndVerify(ctx, hubbackup.BuildOptions{
+		Incremental:        opt.Incremental,
+		PreviousSnapshot:   prior,
 		ArchiveDir:         dir,
 		FinalName:          finalName,
 		SnapshotDBPath:     dbpath,
@@ -218,11 +248,23 @@ func (api *API) hubBackup(ctx context.Context) (err error) {
 		return e
 	}
 	list := h.archives()
-	for i := opt.Keep; i < len(list); i++ {
-		if list[i].Name != filepath.Base(res.ArchivePath) {
-			if e := os.Remove(filepath.Join(dir, list[i].Name)); e != nil {
-				return e
-			}
+	kept := 1 // Always keep the new verified snapshot, even if the clock moved back.
+	for _, item := range list {
+		if item.Name == filepath.Base(res.ArchivePath) {
+			continue
+		}
+		if kept < opt.Keep {
+			kept++
+			continue
+		}
+		old := filepath.Join(dir, item.Name)
+		if item.Incremental {
+			e = hubbackup.RemoveSnapshot(old)
+		} else {
+			e = os.Remove(old)
+		}
+		if e != nil {
+			return errHubRetention
 		}
 	}
 	return nil
@@ -241,7 +283,5 @@ func (api *API) hubVerifyBackup(ctx context.Context, name string) (hubbackup.Dri
 	h.busy = true
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); h.busy = false; h.mu.Unlock() }()
-	dir := h.archiveDir()
-	path := filepath.Join(dir, name)
-	return hubbackup.VerifyArchiveWithSpace(ctx, path, hubSpace)
+	return api.runBackupDrill(ctx, name, false)
 }

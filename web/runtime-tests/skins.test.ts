@@ -86,7 +86,7 @@ async function home(skin: string, errors: string[] = []) {
   const threads = [thread('a', 'line-a', '【示例】验证码 135790，五分钟内有效。'), thread('b', 'line-b', '晚上一起吃饭')]
   const line = (id: string, registered: boolean) => ({
     line: { id, line_id: id, iccid: '', carrier: id, phone_number: '' }, number: '', ip: '', usb: false,
-    label: id, registered, strength: registered ? '80%' : null, alert: ''
+    label: id, registered, bars: registered ? 4 : null, strength: registered ? '80%' : null, alert: ''
   })
   return mount(SkinHome, {
     props: {
@@ -106,6 +106,31 @@ it.each(['cards', 'night', 'signal'])('%s home shows the newest code, unknown fi
   expect(view.get('[role="status"]').text()).toBe('短信加载失败')
   // An unknown count must not read as zero.
   expect(view.get('.skin-stats').text()).toContain('—')
+  view.unmount()
+})
+
+it('shows consistent levels while retaining the native metric and a single voice status', async () => {
+  const { homeSignalBars } = await import('../src/state/moduleContacts')
+  const { homeVoice } = await import('../src/i18n/fleetVitals')
+  const { readModuleRoutes } = await import('../src/state/moduleContacts')
+  const v = readModuleRoutes({devices: [{id: 'a', line_epoch: 1, online: true, registered: true,
+    diagnostics: {voice: 'no_imsa', rsrp: -100}}]}).get('a')!.vitals
+  expect(homeSignalBars(null, -100)).toBe(3)
+  expect(homeSignalBars(67)).toBe(3)
+  expect(homeSignalBars(0, -90)).toBe(0)
+  expect(homeSignalBars(101, -200)).toBeNull()
+  expect(homeVoice(v, 'zh-CN')).toBe('IMS 待确认')
+  expect(homeVoice({...v, active: false}, 'zh-CN')).toBe('已离线')
+  const view = await home('cards')
+  const lines = ['-100 dBm', '67%'].map((strength, i) => ({
+    line: {id: String(i), iccid: 'rsh:test:1', phone_number: ''}, number: '', registered: true,
+    strength, bars: 3, vitals: v, voice: homeVoice(v, 'zh-CN')
+  }))
+  await view.setProps({ lines } as never)
+  const facts = view.findAll('.skin-sim__facts')
+  expect(facts[0]!.text()).toBe(facts[1]!.text())
+  expect(facts[0]!.text().match(/IMS/g)).toHaveLength(1)
+  expect(facts.map(row => row.get('.home-signal').attributes('title'))).toEqual(['RSRP -100 dBm', '67%'])
   view.unmount()
 })
 

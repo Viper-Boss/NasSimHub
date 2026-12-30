@@ -1,13 +1,8 @@
-export const issues:Record<string,[string,string]>={
-  line_pending:['管理在线，业务待确认','Management online, services pending'],modem_reset:['近期出现调制解调器复位','Recent modem reset'],ims_pending:['IMS 尚未确认','IMS not confirmed'],
-  boot_fault:['启动检查异常','Boot check failed'],disk_risk:['存储异常','Storage at risk'],disk_warning:['存储预警','Storage warning'],
-  slow_stop:['上次关机缓慢或未完成','Previous shutdown slow or incomplete'],recovery_paused:['自动恢复已退避','Recovery paused'],stale_link:['状态过期','Status stale'],
-  sim_locked:['SIM 卡已锁定','SIM locked'], sim_absent:['未检测到 SIM 卡','SIM absent'],
-  offline:['设备离线','Offline'], network:['未驻网','Not registered'], hot:['温度偏高','High temperature'],
-  space:['应用空间不足','Low app space'], data:['数据分区不足','Low data space'],
-  storage_error:['写入异常','Storage error'], sms:['短信同步重试中','Retrying SMS sync'], restart:['设备已重启','Restart detected']
-}
+import { entryWords } from './fleetEntry'
+export { issues } from './fleetEntry'
+
 const words = {
+  ...entryWords,
   peakSpan:['音量峰值 · 每格秒数','Peak level · seconds per bar'],
   peakHint:['从接通到结束。短线表示零，空白表示静音或无读数。','From connection to end. Short bars mean zero. Gaps indicate mute or unavailable readings.'],
   playbackBlocked:['浏览器暂停了播放，请检查自动播放权限。','Playback blocked. Check browser autoplay permission.'],
@@ -32,18 +27,6 @@ const words = {
     "导出脱敏指标",
     "Export anonymous metrics"
   ],
-  "line": [
-    "线路",
-    "Line"
-  ],
-  "ringing": [
-    "响铃",
-    "Ringing"
-  ],
-  "busy": [
-    "占用",
-    "Busy"
-  ],
   "signal": [
     "信号",
     "Signal"
@@ -51,10 +34,6 @@ const words = {
   "freeSpace": [
     "应用可用",
     "Free space"
-  ],
-  "deviceAlert": [
-    "设备提醒 · ",
-    "Device alert · "
   ],
   "allOff": [
     "全部关闭",

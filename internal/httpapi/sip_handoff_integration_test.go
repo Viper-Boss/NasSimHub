@@ -82,11 +82,13 @@ func handoffSignal(pcm []byte) bool {
 }
 
 func TestSIPHandoffHTTPWebRTC(t *testing.T) {
-	t.Run("commit", func(t *testing.T) { testDeskWebRTC(t, false) })
-	t.Run("cancel-after-ICE", func(t *testing.T) { testDeskWebRTC(t, true) })
+	for _, mode := range []string{"hold-resume", "return-to-desk", "second-browser", "cancel-after-ICE"} {
+		t.Run(mode, func(t *testing.T) { testDeskWebRTC(t, mode) })
+	}
 }
 
-func testDeskWebRTC(t *testing.T, cancelAfterICE bool) {
+func testDeskWebRTC(t *testing.T, mode string) {
+	cancelAfterICE := mode == "cancel-after-ICE"
 	const id, line = "desk-call", "sim-a"
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
@@ -137,12 +139,26 @@ func testDeskWebRTC(t *testing.T, cancelAfterICE bool) {
 		fakeRepository: &fakeRepository{callLineID: line},
 		users:          []store.User{{ID: source.UserID, Role: auth.RoleAdmin, Enabled: true, LineIDs: []string{line}}},
 	}
-	api, err := New(repo, Options{CallMedia: service, CallLeases: leases, Authenticator: &apiTestAuthenticator{service: authService}})
+	api, err := New(repo, Options{CallMedia: service, CallLeases: leases, Authenticator: authService})
 	check(err)
 	b := airsimBackend{api: api}
 	phone, err := b.AttachPCM(ctx, source, id)
 	check(err)
 	defer phone.Close()
+	rec, err := core.SubscribeDuplex(ctx, callmedia.ActiveCall{ID: id, State: callmedia.CallStateActive})
+	check(err)
+	defer rec.Close()
+	check(rec.Start(ctx))
+	assertRecorded := func(payload []byte) {
+		t.Helper()
+		for {
+			f, e := rec.Next(ctx)
+			check(e)
+			if bytes.Equal(f.DownlinkPCM, payload) {
+				return
+			}
+		}
+	}
 	unregister := b.SIPHandoffReady(source, id)
 	defer func() {
 		if unregister != nil {
@@ -254,6 +270,7 @@ func testDeskWebRTC(t *testing.T, cancelAfterICE bool) {
 	endpoint.down <- frame
 	got, err := phone.ReadDownlink(ctx)
 	check(err)
+	assertRecorded(frame)
 	if !bytes.Equal(got, frame) || len(remote) != 0 || len(endpoint.up) != 0 {
 		t.Fatal("media leaked before acceptance")
 	}
@@ -316,5 +333,137 @@ func testDeskWebRTC(t *testing.T, cancelAfterICE bool) {
 	check(err)
 	if !handoffSignal(decoded.PCM) || endpoint.opens.Load() != 1 {
 		t.Fatal("missing downlink audio or reopened cellular endpoint")
+	}
+	assertRecorded(frame)
+	token := service.WebSource(id)
+	if token == "" {
+		t.Fatal("no live WebRTC owner")
+	}
+	action := func(action, target string, want int) {
+		t.Helper()
+		post(session, "handoff", map[string]string{"action": action, "target": target}, nil, want)
+	}
+	action("offer", "", 200)
+	offered := api.deskFor(id)
+	if offered == nil || !api.liveHandoffSource(ctx, offered) {
+		t.Fatal("missing live source authorization")
+	}
+	users.mu.Lock()
+	users.principal.AllowedLineIDs = []string{"another-line"}
+	users.mu.Unlock()
+	if api.liveHandoffSource(ctx, offered) {
+		t.Fatal("revoked line still authorized")
+	}
+	users.mu.Lock()
+	users.principal.AllowedLineIDs = []string{line}
+	users.mu.Unlock()
+	action("invite", "123456", 409)
+	if mode == "second-browser" {
+		// Keep the original caller speaking during the second ICE negotiation.
+		// Otherwise the real RTP gap watchdog correctly retires the first peer.
+		audio, err := codec.Encode(frame)
+		check(err)
+		keep, stop := context.WithCancel(ctx)
+		finished := make(chan struct{})
+		defer func() { stop(); <-finished }()
+		go func() {
+			defer close(finished)
+			clock := time.NewTicker(format.FrameDuration)
+			defer clock.Stop()
+			for {
+				select {
+				case <-keep.Done():
+					return
+				case <-clock.C:
+					if mic.WriteSample(media.Sample{Data: audio, Duration: format.FrameDuration}) != nil {
+						return
+					}
+				}
+			}
+		}()
+		next := opaqueTestToken(61)
+		var dest deskReply
+		post(next, "handoff", map[string]string{"action": "create"}, &dest, 200)
+		action("invite", dest.Code, 200)
+		destPeer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+		check(err)
+		defer destPeer.Close()
+		destMic, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "mic", "second")
+		check(err)
+		_, err = destPeer.AddTrack(destMic)
+		check(err)
+		destOffer, err := destPeer.CreateOffer(nil)
+		check(err)
+		ready := webrtc.GatheringCompletePromise(destPeer)
+		check(destPeer.SetLocalDescription(destOffer))
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("second peer ICE timeout")
+		}
+		var res callMediaResponse
+		post(next, "media", callMediaRequest{HandoffTicket: dest.Ticket, OwnerToken: "second-media", OfferSDP: destPeer.LocalDescription().SDP}, &res, 200)
+		check(destPeer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: res.AnswerSDP}))
+		for {
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				t.Fatal("second web client timeout")
+			}
+			check(destMic.WriteSample(media.Sample{Data: []byte{0xf8, 0xff, 0xfe}, Duration: format.FrameDuration}))
+			var progress deskReply
+			post(next, "handoff", map[string]any{"action": "status", "ticket": dest.Ticket, "ready": true}, &progress, 200)
+			if progress.State == "accepted" {
+				break
+			}
+			if progress.State != "connecting" {
+				t.Fatal("second web client transfer", progress.State)
+			}
+		}
+		check(leases.Require(ctx, id, callLeaseHolderForSessionToken(auth.SessionToken(next))))
+		action("hold", "", 409)
+		if endpoint.opens.Load() != 1 || api.deskFor(id) != nil {
+			t.Fatal("browser transfer reopened endpoint or left offer live")
+		}
+		return
+	}
+	action("withdraw", "", 200)
+	if api.deskFor(id) != nil || service.WebSource(id) != token {
+		t.Fatal("cancel changed media owner")
+	}
+	if mode == "hold-resume" {
+		action("hold", "", 200)
+		action("hold", "", 409)
+		action("offer", "", 409)
+		if service.WebSource(id) != "" {
+			t.Fatal("parked media still active")
+		}
+		if _, e := service.AttachPCM(ctx, id, airsimOwnerToken(source.PairingID)); e == nil {
+			t.Fatal("parked call admitted PCM")
+		}
+		action("resume", "", 200)
+		check(leases.Require(ctx, id, callLeaseHolderForSessionToken(auth.SessionToken(session))))
+		action("resume", "", 409)
+		return
+	}
+	link, err := service.MoveToPCM(id, token, airsimOwnerToken(source.PairingID), func(commit func() error) error {
+		return leases.Transfer(ctx, id, callLeaseHolderForSessionToken(auth.SessionToken(session)), owner, commit)
+	})
+	check(err)
+	defer link.Close()
+	check(leases.Require(ctx, id, owner.HolderID))
+	action("hold", "", 409)
+	_, err = link.WriteUplink(frame)
+	check(err)
+	select {
+	case endpoint.down <- frame:
+	case <-ctx.Done():
+		t.Fatal("media endpoint stalled")
+	}
+	pcm, err := link.ReadDownlink(ctx)
+	check(err)
+	assertRecorded(frame)
+	if !handoffSignal(pcm) || endpoint.opens.Load() != 1 || service.WebSource(id) != "" {
+		t.Fatal("reverse transfer broke the media path")
 	}
 }

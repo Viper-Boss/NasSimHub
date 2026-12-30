@@ -3,12 +3,14 @@ import { ListChecks } from '@lucide/vue'
 import { scope, readQueue } from './api'
 import { useFeed } from './useFeed'
 import { useWords } from './copy'
+import NoticeButton from '../daily/NoticeButton.vue'
 
 const w = useWords()
 const { data, error } = useFeed(readQueue, 90_000, { history: true })
 </script>
 
 <template>
+  <NoticeButton />
   <RouterLink v-if="scope" class="secondary-button followup-link" to="/center/followups" :title="error ? w.error : w.title">
     <ListChecks :size="17" />{{ w.title }}
     <span v-if="data?.total" class="num">{{ data.total }}</span>

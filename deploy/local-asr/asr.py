@@ -1,6 +1,8 @@
 """Loopback-only transcriber for NasSimHub Ogg Opus recording segments."""
 import ctypes as c
+import io
 import json
+import wave
 import os
 import re
 import struct
@@ -75,10 +77,49 @@ def bind(lib, name, result, *args):
     return func
 
 
+def pcm_message(data):
+    # Only NAS-generated, uncompressed mono messages. Keep the worker's
+    # memory bound independent of any untrusted WAV header declarations.
+    with wave.open(io.BytesIO(data), "rb") as wav:
+        rate = wav.getframerate()
+        if (rate not in (8000, 16000) or wav.getnchannels() != 1 or
+                wav.getsampwidth() != 2 or wav.getcomptype() != "NONE" or
+                not 0 < wav.getnframes() <= rate * 3600):
+            raise ValueError
+        samples = wav.readframes(wav.getnframes())
+        if len(samples) != wav.getnframes() * 2:
+            raise ValueError
+        if rate == 16000:
+            return samples
+        # Repeat each sample for the recognizer's 16 kHz input.
+        result = bytearray(2 * len(samples))
+        result[::4] = result[2::4] = samples[::2]
+        result[1::4] = result[3::4] = samples[1::2]
+        return bytes(result)
+
+
+def transcript(results):
+    parts, cues = [], []
+    for result in results:
+        text = re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", result["text"].strip())
+        if not text:
+            continue
+        parts.append(text)
+        words = result.get("result")
+        if words:
+            cues.append({"text": text, "start": words[0]["start"], "end": words[-1]["end"]})
+    text = "\n".join(parts)
+    out = {"text": text[:MAX_TEXT]}
+    if len(text) <= MAX_TEXT and 0 < len(cues) == len(parts) <= 1000:
+        out["segments"] = cues
+    return out
+
+
 def recognize(data):
     # Called in a disposable process. No filename, paths, options or model
     # selectors from the request ever reach either native library.
-    if data is not None:
+    pcm = pcm_message(data) if data and data.startswith(b"RIFF") else None
+    if data is not None and pcm is None:
         stream = packets(data)
         head = next(stream, b"")
         if (len(head) != 19 or head[:9] != b"OpusHead\x01" or head[9] not in (1, 2)
@@ -106,6 +147,7 @@ def recognize(data):
         raise RuntimeError
     if data is None:
         return "ready"
+    bind(vosk, "vosk_recognizer_set_words", None, ptr, integer)(rec, 1)
     samples = (c.c_int16 * 1920)()  # At most 120 ms per Opus packet.
     pending = bytearray()
     total = 0
@@ -116,9 +158,15 @@ def recognize(data):
         if code < 0:
             raise RuntimeError
         if code:
-            results.append(json.loads(partial(rec))["text"])
+            results.append(json.loads(partial(rec)))
         pending.clear()
 
+    if pcm is not None:
+        total = len(pcm) // 2
+        for pos in range(0, len(pcm), 8000):
+            pending.extend(pcm[pos:pos + 8000])
+            feed()
+        stream = ()
     for packet in stream:
         if not packet:
             raise ValueError
@@ -137,9 +185,8 @@ def recognize(data):
         feed()
     if not total:
         raise ValueError
-    results.append(json.loads(final(rec))["text"])
-    return re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "",
-                  " ".join(results).strip())[:MAX_TEXT]
+    results.append(json.loads(final(rec)))
+    return json.dumps(transcript(results), ensure_ascii=False)
 
 
 def worker(data=None):
@@ -150,7 +197,8 @@ def worker(data=None):
     if run.returncode == 2:
         raise ValueError
     run.check_returncode()
-    return run.stdout.decode("utf-8")
+    raw = run.stdout.decode("utf-8")
+    return raw if data is None else json.loads(raw)
 
 
 def multipart(body, boundary):
@@ -171,7 +219,7 @@ def multipart(body, boundary):
         fields[found[0]] = content
     audio = fields.get(b"file", b"")
     if (not re.fullmatch(rb"[a-zA-Z0-9_./:-]{1,128}", fields.get(b"model", b""))
-            or not 64 <= len(audio) <= MAX_FILE or not audio.startswith(b"OggS")):
+            or not 64 <= len(audio) <= MAX_FILE or not audio.startswith((b"OggS", b"RIFF"))):
         raise ValueError
     return audio
 
@@ -225,9 +273,10 @@ class Handler(BaseHTTPRequestHandler):
             clip = multipart(data, match[1].encode("ascii"))
             del data
             result = worker(clip)
-            if not result.strip():
+            if not result["text"].strip():
                 return self.reply(422, {})
-            self.reply(200, {"text": result[:MAX_TEXT]})
+            result["text"] = result["text"][:MAX_TEXT]
+            self.reply(200, result)
         except ValueError:
             self.reply(422, {})
         except subprocess.TimeoutExpired:
@@ -271,7 +320,7 @@ if __name__ == "__main__":
         try:
             text = recognize(None if sys.argv[1] == "--check" else sys.stdin.buffer.read(MAX_FILE + 1))
             sys.stdout.buffer.write(text.encode("utf-8"))
-        except ValueError:
+        except (ValueError, wave.Error, EOFError):
             raise SystemExit(2)
     else:
         raise SystemExit(1)

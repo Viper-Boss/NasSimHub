@@ -19,26 +19,29 @@ var (
 )
 
 type User struct {
-	ID                            string    `json:"id"`
-	Username                      string    `json:"username"`
-	Role                          auth.Role `json:"role"`
-	Enabled                       bool      `json:"enabled"`
-	IOSPairingEnabled             bool      `json:"ios_pairing_enabled"`
-	IOSPairingHasCredential       bool      `json:"ios_pairing_has_credential"`
-	IOSPairingCredentialCreatedAt string    `json:"ios_pairing_credential_created_at,omitempty"`
-	IOSPairingPaired              bool      `json:"ios_pairing_paired"`
-	IOSPairingPairedAt            string    `json:"ios_pairing_paired_at,omitempty"`
-	IOSPairingDeviceCount         int       `json:"ios_pairing_device_count"`
-	IOSPairingPending             bool      `json:"ios_pairing_pending"`
-	Revision                      int64     `json:"revision"`
-	ProfileName                   string    `json:"profile_name,omitempty"`
-	ProfileAvatar                 string    `json:"profile_avatar,omitempty"`
-	LineIDs                       []string  `json:"line_ids"`
-	CreatedAt                     string    `json:"created_at"`
-	UpdatedAt                     string    `json:"updated_at"`
+	RevokeCalls                   bool           `json:"-"`
+	LinePermissions               map[string]int `json:"line_permissions,omitempty"`
+	ID                            string         `json:"id"`
+	Username                      string         `json:"username"`
+	Role                          auth.Role      `json:"role"`
+	Enabled                       bool           `json:"enabled"`
+	IOSPairingEnabled             bool           `json:"ios_pairing_enabled"`
+	IOSPairingHasCredential       bool           `json:"ios_pairing_has_credential"`
+	IOSPairingCredentialCreatedAt string         `json:"ios_pairing_credential_created_at,omitempty"`
+	IOSPairingPaired              bool           `json:"ios_pairing_paired"`
+	IOSPairingPairedAt            string         `json:"ios_pairing_paired_at,omitempty"`
+	IOSPairingDeviceCount         int            `json:"ios_pairing_device_count"`
+	IOSPairingPending             bool           `json:"ios_pairing_pending"`
+	Revision                      int64          `json:"revision"`
+	ProfileName                   string         `json:"profile_name,omitempty"`
+	ProfileAvatar                 string         `json:"profile_avatar,omitempty"`
+	LineIDs                       []string       `json:"line_ids"`
+	CreatedAt                     string         `json:"created_at"`
+	UpdatedAt                     string         `json:"updated_at"`
 }
 
 type CreateMemberInput struct {
+	LinePermissions   map[string]int
 	Username          string
 	PasswordHash      string
 	IOSPairingEnabled bool
@@ -46,6 +49,7 @@ type CreateMemberInput struct {
 }
 
 type UpdateMemberInput struct {
+	LinePermissions   map[string]int
 	Username          string
 	PasswordHash      string
 	Enabled           bool
@@ -205,7 +209,7 @@ func (s *Store) CreateMember(ctx context.Context, input CreateMemberInput) (User
 	); err != nil {
 		return User{}, fmt.Errorf("insert member preferences: %w", err)
 	}
-	if err := replaceUserLines(ctx, transaction, userID, lineIDs); err != nil {
+	if err := replaceUserLines(ctx, transaction, userID, lineIDs, input.LinePermissions); err != nil {
 		return User{}, err
 	}
 	if err := transaction.Commit(); err != nil {
@@ -331,7 +335,35 @@ func (s *Store) UpdateMember(
 	if affected != 1 {
 		return User{}, userWriteMiss(ctx, transaction, userID, input.Revision)
 	}
-	if err := replaceUserLines(ctx, transaction, userID, lineIDs); err != nil {
+	if auth.Role(role) == auth.RoleAdmin && input.LinePermissions != nil {
+		return User{}, ErrUserValidation
+	}
+	revoked := false
+	if auth.Role(role) == auth.RoleMember {
+		next := map[string]bool{}
+		for _, line := range lineIDs {
+			next[line] = input.LinePermissions == nil || input.LinePermissions[line]&auth.Calls != 0
+		}
+		rows, err := transaction.QueryContext(ctx, "SELECT line_id FROM modemdeck_user_lines WHERE user_id=? AND (permissions & 2)!=0", userID)
+		if err != nil {
+			return User{}, err
+		}
+		for rows.Next() {
+			var line string
+			if err = rows.Scan(&line); err != nil {
+				rows.Close()
+				return User{}, err
+			}
+			if !next[line] {
+				revoked = true
+			}
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return User{}, err
+		}
+	}
+	if err := replaceUserLines(ctx, transaction, userID, lineIDs, input.LinePermissions); err != nil {
 		return User{}, err
 	}
 	if _, err := transaction.ExecContext(ctx, `
@@ -365,7 +397,9 @@ func (s *Store) UpdateMember(
 	if err := transaction.Commit(); err != nil {
 		return User{}, fmt.Errorf("commit member update: %w", err)
 	}
-	return s.User(ctx, userID)
+	user, err := s.User(ctx, userID)
+	user.RevokeCalls = revoked
+	return user, err
 }
 
 func (s *Store) SetMemberPassword(
@@ -465,7 +499,7 @@ func (s *Store) loadUserLines(ctx context.Context, users []User) error {
 		index[users[position].ID] = position
 	}
 	rows, err := s.database.QueryContext(ctx, `
-		SELECT user_id, line_id
+		SELECT user_id, line_id, permissions
 		FROM modemdeck_user_lines
 		ORDER BY user_id, line_id
 	`)
@@ -475,10 +509,17 @@ func (s *Store) loadUserLines(ctx context.Context, users []User) error {
 	defer rows.Close()
 	for rows.Next() {
 		var userID, lineID string
-		if err := rows.Scan(&userID, &lineID); err != nil {
+		var mask int
+		if err := rows.Scan(&userID, &lineID, &mask); err != nil {
 			return fmt.Errorf("scan user line: %w", err)
 		}
 		if position, exists := index[userID]; exists {
+			if mask != auth.AllLinePermissions {
+				if users[position].LinePermissions == nil {
+					users[position].LinePermissions = map[string]int{}
+				}
+				users[position].LinePermissions[lineID] = mask
+			}
 			users[position].LineIDs = append(users[position].LineIDs, lineID)
 		}
 	}
@@ -524,7 +565,31 @@ func replaceUserLines(
 	transaction *sql.Tx,
 	userID string,
 	lineIDs []string,
+	grants map[string]int,
 ) error {
+	if grants == nil {
+		// Legacy clients do not submit a permissions map. Preserve every
+		// surviving restriction instead of resetting it to full access.
+		grants = map[string]int{}
+		for _, line := range lineIDs {
+			var mask int
+			err := transaction.QueryRowContext(ctx, "SELECT permissions FROM modemdeck_user_lines WHERE user_id=? AND line_id=?", userID, line).Scan(&mask)
+			if errors.Is(err, sql.ErrNoRows) {
+				mask = auth.AllLinePermissions
+			} else if err != nil {
+				return err
+			}
+			grants[line] = mask
+		}
+	}
+	if len(grants) != len(lineIDs) {
+		return ErrUserValidation
+	}
+	for _, line := range lineIDs {
+		if mask, ok := grants[line]; !ok || mask < 0 || mask > auth.AllLinePermissions {
+			return ErrUserValidation
+		}
+	}
 	if _, err := transaction.ExecContext(
 		ctx,
 		"DELETE FROM modemdeck_user_lines WHERE user_id = ?",
@@ -534,9 +599,9 @@ func replaceUserLines(
 	}
 	for _, lineID := range lineIDs {
 		if _, err := transaction.ExecContext(ctx, `
-			INSERT INTO modemdeck_user_lines (user_id, line_id)
-			VALUES (?, ?)
-		`, userID, lineID); err != nil {
+			INSERT INTO modemdeck_user_lines (user_id, line_id, permissions)
+			VALUES (?, ?, ?)
+		`, userID, lineID, grants[lineID]); err != nil {
 			return fmt.Errorf("insert user line: %w", err)
 		}
 	}

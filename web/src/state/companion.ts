@@ -6,10 +6,11 @@ type InstallPrompt = Event & {
 }
 const prompt = shallowRef<InstallPrompt | null>(null)
 const installed = ref(false)
+const accepted = ref(false)
 const failed = ref(false)
 const busy = ref(false)
 const workerFailed = ref(false)
-export const companion = readonly({ prompt, installed, failed, busy, workerFailed })
+export const companion = readonly({ prompt, installed, accepted, failed, busy, workerFailed })
 
 let listening = false
 let workerRequested = false
@@ -28,10 +29,12 @@ export function initializeCompanion() {
     if (typeof (event as InstallPrompt).prompt !== 'function') return
     event.preventDefault()
     prompt.value = event as InstallPrompt
+    accepted.value = false
     installed.value = false
     failed.value = false
   })
   window.addEventListener('appinstalled', () => {
+    accepted.value = false
     prompt.value = null
     installed.value = true
     failed.value = false
@@ -62,7 +65,9 @@ export async function installCompanion() {
   try {
     await choice.prompt()
     const { outcome } = await choice.userChoice
-    if (outcome === 'accepted') installed.value = true
+    // A user's acceptance does not prove installation has completed.
+    accepted.value = outcome === 'accepted' && !installed.value
+    if (accepted.value) void registerOfflineNotice()
   } catch {
     failed.value = true
   } finally {

@@ -67,8 +67,9 @@ import {
 } from '../state/dashboardDevices'
 import { acquireNodeFleet, nodeFleetState, releaseNodeFleet } from '../state/nodeFleet'
 import { fixtureMode, writeJSON } from '../api/client'
-import { elapsed, imsText, vitalsWords, warnings as nodeWarnings } from '../i18n/fleetVitals'
-import { moduleRows, nodeSignal, readModuleRoutes } from '../state/moduleContacts'
+import { elapsed, homeVoice, imsText, vitalsWords, warnings as nodeWarnings } from '../i18n/fleetVitals'
+import { homeSignalBars, moduleRows, nodeSignal, readModuleRoutes } from '../state/moduleContacts'
+import HomeSignal from '../components/HomeSignal.vue'
 import { sessionState } from '../state/session'
 import {
   acquireSystemMetrics,
@@ -150,6 +151,10 @@ import { lineDisplayLabel, lineTagFallback, lineTagLine } from '../utils/lineIde
 import GatewayOverview from '../components/GatewayOverview.vue'
 import { accessTechnologyLabel } from '../utils/phoneRegion'
 import { skin } from '../state/appearance'
+import { daily, mostRecent } from '../components/daily/api'
+import { dailyCopy } from '../components/daily/copy'
+import { useFeed } from '../components/followups/useFeed'
+import { useStamp } from '../components/followups/presentation'
 // Only the skins need it; the classic home page stays in this view.
 const SkinHome = defineAsyncComponent(() => import('../components/SkinHome.vue'))
 const FollowupEntry = defineAsyncComponent(() => import('../components/followups/FollowupEntry.vue'))
@@ -786,18 +791,42 @@ function retryActivities(): void {
 const routesChecked = ref(false)
 const moduleRoutes = ref(readModuleRoutes(null))
 const vitalsText = computed(() => vitalsWords(locale.value))
+const recentFeed = useFeed(async signal => {
+  const latest = mostRecent(await daily('activity',signal))
+  return { latest, now_ms:Date.now(), next_ms:0 }
+}, 120_000, {history:true,paused:()=>!showLanding.value})
+const stamp = useStamp()
+function recentLabel(id:string) {
+  const zh = locale.value.startsWith('zh')
+  const copy = dailyCopy(zh)
+  if (recentFeed.error.value) return copy.missing
+  if (!recentFeed.data.value) return '—'
+  const last = recentFeed.data.value.latest.get(id)
+  if (!last?.at) return copy.none
+  const kind = last.kind === 'sms' ? copy.sms : copy.call
+  return kind + ' · ' + stamp(last.at)
+}
 const moduleCards = computed(() =>
   moduleRows(presentModules.value, devicesResource.data, moduleRoutes.value, isAdmin.value).map(row => {
     const { changed, line, number, vitals } = row
     const unavailable = !!routeScope.value && line.iccid.startsWith('rsh:') && !vitals && !changed
+    const zh = locale.value.startsWith('zh')
+    const { unknown, unsupported, ready } = dailyCopy(zh)
+    const registered = !changed && !unavailable && (vitals?.registered ?? isRegisteredNetwork(line))
+    const bars = !registered ? null : vitals ? homeSignalBars(vitals.signal, vitals.rsrp) : homeSignalBars(line.signal_quality)
+    const voice = changed || unavailable ? unknown : vitals ? homeVoice(vitals, locale.value)
+      : line.capabilities?.voice === false ? unsupported
+      : isVoiceServiceReady(line) && lineCanPlaceVoiceCall(line) ? ready : unknown
     return {
       ...row,
+      voice, recent: changed ? '—' : recentLabel(line.id),
       label: changed ? vitalsText.value.swapped : lineDisplayLabel({ ...line, phone_number: number }),
-      strength: changed || unavailable ? null : vitals ? nodeSignal(vitals) :
+      strength: bars == null ? null : vitals ? nodeSignal(vitals) :
         line.signal_quality != null ? line.signal_quality + '%' : null,
-      registered: !changed && !unavailable && (vitals?.registered ?? isRegisteredNetwork(line)),
+      registered, bars,
       alert: unavailable ? (routesChecked.value ? vitalsText.value.failed : vitalsText.value.wait) :
-        vitals ? nodeWarnings(vitals, locale.value) : ''
+        vitals ? nodeWarnings({ ...vitals, alerts: vitals.alerts.filter(k =>
+          k !== 'ims_pending' && k !== 'offline' && (k !== 'network' || registered)) }, locale.value) : ''
     }
   })
 )
@@ -955,23 +984,23 @@ onBeforeUnmount(() => {
             <RouterLink to="/devices">{{ t('dashboard.manageDevices') }}<ChevronRight :size="16" /></RouterLink>
           </header>
           <div v-if="presentModules.length" class="home-lines">
-            <RouterLink v-for="{ line, number, ip, usb, label, registered, strength, vitals, alert } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
+            <RouterLink v-for="{ line, number, ip, usb, label, registered, strength, bars, vitals, alert, voice, recent } in moduleCards" :key="lineKey(line)" class="home-line" :to="{ path: '/devices', query: line.id && !line.module_only ? { device: line.id } : {} }">
               <span class="sim-symbol" :class="{ registered }"><Smartphone :size="21" /></span>
               <span class="home-line__identity">
                 <strong :title="label">{{ label }}</strong>
                 <small class="home-line__contact">
                   <span v-if="!number">{{ t('calls.unknownNumber') }}</span>
                   <span v-if="isAdmin && (ip || line.iccid.startsWith('rsh:'))"><b>{{ usb ? 'USB' : 'IP' }}</b><bdi dir="ltr">{{ ip || '—' }}</bdi></span>
-                  <span v-if="vitals?.active" :title="vitalsText.ims"><b>IMS</b>{{ imsText(vitals.ims, locale) }}</span>
+                  <span :title="vitals?.registered ? imsText(vitals.ims, locale) : undefined">{{ voice }}</span>
                   <span v-if="vitals?.temperature != null" :title="vitalsText.temperature">{{ vitals.temperature.toFixed(1) }} °C</span>
                   <span v-if="vitals?.online != null">{{ vitalsText.online }} {{ elapsed(vitals.online, locale) }}</span>
                 </small>
+                <small class="recent-line"><History :size="13"/>{{ recent }}</small>
                 <small v-if="alert" class="node-warning">{{ alert }}</small>
               </span>
               <span class="signal">
                 <b v-if="registered">{{ accessTechnologyLabel(line.serving_radio?.access_technology) }}</b>
-                <small v-if="strength != null" :title="vitals?.signal == null && vitals?.rsrp != null ? vitalsText.rsrp : undefined" dir="ltr">{{ strength }}</small>
-                <small v-else>{{ t('signal.unknown') }}</small>
+                <HomeSignal :bars="bars" :reading="strength" />
               </span>
             </RouterLink>
           </div>
@@ -1635,14 +1664,15 @@ onBeforeUnmount(() => {
 .home-line__contact :is(svg,b) {color:var(--accent-strong);flex:none}
 .home-line__contact b {font-size:11px;font-weight:650}
 .home-line .signal {max-width:7em;overflow-wrap:anywhere}
+.home-panel .recent-line {display:flex;align-items:center;gap:6px;color:var(--muted-strong);font-variant-numeric:tabular-nums;white-space:normal}
 @container dashboard (max-width: 480px) {
   .home-lines {max-height:none}
   .home-line {gap:8px}
-  .home-line .signal {max-width:5em}
+  .home-line .signal {max-width:7em}
 }
 .sim-symbol {--tone:var(--muted);display:grid;place-items:center}
 .sim-symbol.registered {--tone:var(--success)}
-.signal {text-align:right;font-size:13px}
+.signal {display:grid;justify-items:end;text-align:right;font-size:13px}
 .signal b {font-weight:600;color:var(--accent-strong)}
 .home-facts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 20px;padding:14px;border-radius:12px;background:var(--surface-subtle)}
 .home-facts dd {margin:5px 0 0;font-size:17px;font-weight:600}

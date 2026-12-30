@@ -9,7 +9,30 @@ export interface SIPExtension {
 }
 
 export type SIPGroup = {id:string; name:string; members:string[]}
+export interface SIPRingRule {
+  name: string
+  day: 'all'|'weekday'|'weekend'|'holiday'
+  start: string
+  end: string
+  mode: 'silent'|'normal'|'subset'
+  members?: string[]
+}
+export interface SIPSchedule {
+  zone: string
+  holidays?: string[]
+  rules: SIPRingRule[]
+}
+export interface SIPPreview {
+  line_id: string
+  local: string
+  zone: string
+  rule: number
+  stages: string[][]
+  seconds: number
+  no_answer: string
+}
 export interface SIPLineRoute {
+  schedule?: SIPSchedule
   group_id?: string
   no_answer?: string
   line_id: string
@@ -36,7 +59,8 @@ export interface SIPStatus {
   configuration: SIPConfiguration
   revision: string
   connected: boolean
-  endpoints: { number: string; state: string }[]
+  endpoints: { number: string; state: string; activity?: string; lines?: string[] }[]
+  plans?: SIPPreview[] | null
 }
 
 export interface SIPSettingsResponse {
@@ -64,4 +88,10 @@ export async function readSIPSettings(): Promise<SIPSettingsResponse> {
 export async function saveSIPSettings(revision: string, configuration: SIPConfiguration): Promise<SIPSettingsResponse> {
   if (fixtureMode) throw new Error('Demo mode')
   return await writeJSON(`${API_ROOT}/settings/sip`, 'PUT', { revision, configuration }, 200) as SIPSettingsResponse
+}
+
+// This request includes only one draft route, never extension passwords.
+export async function previewSIPRoute(route:SIPLineRoute, when:string): Promise<SIPPreview> {
+  if (fixtureMode) throw new Error('Demo mode')
+  return await writeJSON(`${API_ROOT}/settings/sip`, 'POST', { route, when }, 200) as SIPPreview
 }

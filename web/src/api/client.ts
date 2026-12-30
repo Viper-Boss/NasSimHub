@@ -23,6 +23,7 @@ import {
   createCallPayload,
   createCallRecordingPayload,
   createMemberPayload,
+  parseMemberGrants,
   createMemberUpdatePayload,
   createDeviceConfigurationPayload,
   createDTMFPayload,
@@ -410,6 +411,7 @@ function parseSession(value: unknown): SessionResponse {
   if (role) session.role = role as 'admin' | 'member'
   const profileContactID = stringProperty(source, 'profile_contact_id')
   if (profileContactID) session.profile_contact_id = profileContactID
+  if (source.line_permissions != null) session.line_permissions = parseMemberGrants(source.line_permissions)
   if (Array.isArray(source.allowed_line_ids)) {
     if (!source.allowed_line_ids.every(value => typeof value === 'string' && value.trim())) {
       throw new ApiError('NasSimHub returned invalid line access', 0, 'invalid_response')
@@ -1285,6 +1287,8 @@ function subscribeEventSource(
 ): () => void {
   let source: EventSource | undefined
   let inactivityTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+  let retryTimer: ReturnType<typeof globalThis.setTimeout> | undefined
+  let retries = 0
   let stopped = false
 
   const clearInactivityTimer = () => {
@@ -1294,22 +1298,27 @@ function subscribeEventSource(
   }
 
   const connect = () => {
-    if (stopped) return
+    if (stopped || source) return
+    retryTimer = undefined
     const current = new EventSource(path, { withCredentials: true })
     source = current
     const isActive = () => !stopped && source === current
-    const restart = (error: Error) => {
+    const restart = (error: Error, idle = false) => {
       if (!isActive()) return
       clearInactivityTimer()
       current.close()
+      source = undefined
       handlers.onError(error)
-      connect()
+      if (stopped) return
+      // An idle timeout already waited for the heartbeat interval.
+      if (idle || retries++ === 0) connect()
+      else retryTimer = globalThis.setTimeout(connect, 1000 * 2 ** Math.min(retries - 1, 5))
     }
     const markActivity = () => {
       if (!isActive() || !inactivityTimeoutMilliseconds) return
       clearInactivityTimer()
       inactivityTimer = globalThis.setTimeout(() => {
-        restart(new Error('事件流长时间没有响应'))
+        restart(new Error('事件流长时间没有响应'), true)
       }, inactivityTimeoutMilliseconds)
     }
     current.onopen = () => {
@@ -1318,16 +1327,31 @@ function subscribeEventSource(
       handlers.onOpen()
     }
     current.onerror = () => {
-      if (isActive()) handlers.onError()
+      if (!isActive()) return
+      if (current.readyState === 2) restart(new Error('事件流已断开'))
+      else handlers.onError() // CONNECTING preserves the browser's Last-Event-ID.
     }
-    bind(current, restart, isActive, markActivity)
+    bind(current, restart, isActive, () => {
+      if (!isActive()) return
+      // Only a valid event resets the backoff. A malformed event calls restart synchronously.
+      queueMicrotask(() => { if (isActive()) retries = 0 })
+      markActivity()
+    })
     markActivity()
   }
 
+  const resume = () => {
+    if (retryTimer === undefined) return
+    globalThis.clearTimeout(retryTimer)
+    connect()
+  }
+  globalThis.addEventListener?.('online', resume)
   connect()
   return () => {
     if (stopped) return
     stopped = true
+    globalThis.removeEventListener?.('online', resume)
+    if (retryTimer !== undefined) globalThis.clearTimeout(retryTimer)
     clearInactivityTimer()
     source?.close()
   }
@@ -3203,6 +3227,7 @@ export async function saveDHTSettings(settings: DHTSettings): Promise<DHTRespons
 }
 
 export interface NKNChatMessage {
+  notice_id?: string
   ts: number
   dir: 'in' | 'out'
   peer: string

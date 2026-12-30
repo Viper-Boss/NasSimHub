@@ -14,6 +14,7 @@ import type {
 import { ApiError } from '../api/types'
 import { translate } from '../i18n'
 import { showBrowserNotification } from './browserNotifications'
+import { clearEndedAndroidCalls } from './androidBridge'
 import { syncCallSounds } from './browserSounds'
 import {
   capabilityReason,
@@ -103,6 +104,8 @@ function foregroundPriority(session: CallSession): number {
   ) {
     return 1
   }
+  // After transferring the foreground call away, keep our parked SIM reachable.
+  if (session.held_by_me && session.phase === 'active') return 1.5
   if (session.control_state === 'occupied') return 2
   return 3
 }
@@ -280,6 +283,8 @@ function reconcileActiveSnapshot(
   }
   callState.sessions = liveSessions
   callState.reservations = snapshot.reservations.slice()
+  clearEndedAndroidCalls(liveSessions.filter(call => call.direction === 'incoming' &&
+    call.phase === 'ringing' && call.control_state === 'available').map(call => call.id))
   for (const session of liveSessions) showIncomingCallNotification(session)
 
   const foreground = selectForegroundSession(liveSessions, preferredCallID)
@@ -417,6 +422,13 @@ function showIncomingCallNotification(session: CallSession): void {
       ? translate('runtime.incomingCallOnLine', { line: lineLabel(line) })
       : translate('runtime.incomingCall'),
     tag: `modemdeck-call-${session.id}`,
+    onCallAction: async action => {
+      if (generation !== runtimeGeneration) return
+      await requestActiveCallRefresh()
+      if (generation !== runtimeGeneration || !showActiveCallForLine(session.line_id, session.id)) return
+      if (action === 'answer') await answerCall(session.id)
+      else await rejectCall(session.id)
+    },
     onClick: () => {
       if (generation !== runtimeGeneration) return
       window.focus()
@@ -479,6 +491,11 @@ async function finishCallMutation(): Promise<void> {
 export async function reconcileCallHeartbeat(): Promise<void> {
   if (!runtimeStarted) return
   void renewActiveCallLease()
+  for (const held of callState.sessions) {
+    if (held.held_by_me && held.phase === 'active') {
+      void gateway.renewCallLease(held.id).catch(() => { /* The next snapshot reconciles expiry. */ })
+    }
+  }
   if (!runtimeStarted || callState.busy) return
   if (callState.sessions.length || callState.reservations.length) {
     await requestActiveCallRefresh()
@@ -534,6 +551,7 @@ export function shutdownCallRuntime(): void {
   runtimeStarted = false
   runtimeGeneration += 1
   notifiedIncomingCallIDs.clear()
+  clearEndedAndroidCalls([])
   activeCallRefreshRequested = false
   deferredRuntimeCallRefresh = false
   activeRouter = undefined

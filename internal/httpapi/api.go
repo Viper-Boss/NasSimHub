@@ -367,6 +367,8 @@ type Options struct {
 }
 
 type API struct {
+	standbyChecks              standbyChecks
+	memberAccessRevision       atomic.Uint64
 	nodeFleet                  NasSimHubNodeService
 	rustTransport              *rustsimbt.Fleet
 	updateBusy                 sync.Mutex
@@ -391,6 +393,7 @@ type API struct {
 	mobileInviteMu             sync.Mutex
 	wireGuardMu                sync.Mutex
 	mobileInvites              map[[32]byte]mobileInvite
+	mobileWeb                  mobileWebSessions
 	homeSIMNKNClients          map[string]*homeSIMNKNClient
 	nknNode                    *nknNodeManager
 	nknNetwork                 *nknNetworkManager
@@ -406,6 +409,8 @@ type API struct {
 	simAutoUnlockMu            sync.Mutex
 	contactBackupDirectory     string
 	settingsSecrets            SecretBox
+	voiceQueue                 recordingQueue
+	assistant                  assistantRuntime
 	airsim                     *airsimgw.Gateway
 	sipManager                 *siphub.Manager
 	desks                      deskBook
@@ -597,6 +602,9 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.mobileTunnelProbe(response, request)
 		return
 	}
+	if !api.prepareMobileWeb(response, request) {
+		return
+	}
 	if request.URL.Path == "/api/v1/session" {
 		api.session(response, request)
 		return
@@ -621,6 +629,21 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if !api.authorizeAPI(response, request) {
+		return
+	}
+	if operation := memberAuditOperation(request); operation != "" {
+		logged := &memberAuditResponse{ResponseWriter: response}
+		response = logged
+		defer func() {
+			p, _ := auth.PrincipalFromContext(request.Context())
+			status := logged.status
+			if status == 0 {
+				status = 200
+			}
+			api.auditMember(request, p.UserID, operation, status)
+		}()
+	}
+	if !restrictMember(response, request) {
 		return
 	}
 	if adminOnlyAPIPath(request.URL.Path, request.Method) &&
@@ -676,6 +699,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.nassimhubNodeUpdateRollback)
 	case "/api/v1/mobile/session":
 		api.getOnly(response, request, api.mobileSession)
+	case "/api/v1/client/capabilities":
+		api.getOnly(response, request, api.clientCapabilities)
 	case "/api/v1/bootstrap":
 		api.getOnly(response, request, api.bootstrap)
 	case "/api/v1/about":
@@ -720,10 +745,14 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.postOnly(response, request, api.mobilePushTestCall)
 	case "/api/v1/users":
 		api.usersCollection(response, request)
+	case "/api/v1/security/member-access":
+		api.memberAccess(response, request)
 	case "/api/v1/contacts":
 		api.contactsCollection(response, request)
 	case "/api/v1/contacts/batch":
 		api.contactsBatch(response, request)
+	case "/api/v1/dial-rules":
+		api.postOnly(response, request, api.dialRules)
 	case "/api/v1/contacts/backup":
 		// GET lists what has been written, POST writes one. The listing is the
 		// first half of the restore path the operator asked for.
@@ -748,6 +777,14 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.homeSIMCallFilter(response, request)
 	case "/api/v1/followups":
 		api.postOnly(response, request, api.followups)
+	case "/api/v1/voicemail":
+		api.postOnly(response, request, api.voicemail)
+	case "/api/v1/assistant":
+		api.postOnly(response, request, api.assistantRequest)
+	case "/api/v1/recordings/transcripts":
+		api.postOnly(response, request, api.recordingTranscripts)
+	case "/api/v1/daily":
+		api.postOnly(response, request, api.daily)
 	case "/api/v1/messages/library":
 		api.messageLibrary(response, request)
 	case "/api/v1/messages/scheduled":
@@ -882,6 +919,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.dhtSettingsHandler(response, request)
 	case "/api/v1/settings/direct":
 		api.directSettings(response, request)
+	case "/api/v1/settings/direct/probe":
+		api.postOnly(response, request, api.directProbe)
 	case "/api/v1/settings/direct/pairing":
 		api.directPairing(response, request)
 	case "/api/v1/settings/direct/peers":
@@ -892,6 +931,8 @@ func (api *API) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 		api.nknNetworkSettings(response, request)
 	case "/api/v1/settings/nkn-network/peers":
 		api.getOnly(response, request, api.nknNetworkPeers)
+	case "/api/v1/nkn/chat/preferences":
+		api.postOnly(response, request, api.chatPreferences)
 	case "/api/v1/nkn/chat/messages":
 		api.getOnly(response, request, api.nknChatMessagesHandler)
 	case "/api/v1/nkn/chat/clear":
@@ -1300,6 +1341,10 @@ func (api *API) contactsBatch(response http.ResponseWriter, request *http.Reques
 	}
 	var input contactsBatchRequest
 	if !decodeJSONBody(response, request, &input) {
+		return
+	}
+	if input.Action == "merge" {
+		api.mergeContacts(response, request, input.Contacts)
 		return
 	}
 	if strings.TrimSpace(input.Action) != "delete" {

@@ -2,6 +2,8 @@ import { API_ROOT, fixtureMode, writeJSON } from './client'
 import type { LibraryQuery, ArchiveRecord, RuleSettings, LibraryPage } from '../utils/smsLibrary'
 
 export type LibraryCommand =
+  | { action: 'brands' }
+  | { action: 'brand'; correction: { id: string; mode: 'set' | 'exclude' | 'reset'; label: string } }
   | { action: 'search'; query: LibraryQuery & { cursor?: string } }
   | { action: 'junk' | 'keep' | 'auto' | 'archive' | 'purge'; ids: string[] }
   | { action: 'rules'; rules: RuleSettings }

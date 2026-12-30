@@ -6,7 +6,7 @@ import { get, type NKNChatMessage } from '../api/client'
 import { allowedPreview, attachmentCopy, downloadName, fileLimit, type LocalAttachment } from './nmobileMedia'
 
 const props=defineProps<{ file?:NKNChatMessage['file']; disabled?:boolean; pending?:LocalAttachment }>()
-const emit=defineEmits<{ select:[value?:LocalAttachment] }>()
+const emit=defineEmits<{ select:[value?:LocalAttachment]; preparing:[value:boolean] }>()
 const {locale}=useI18n()
 const copy=computed(()=>attachmentCopy(locale.value))
 const picker=ref<HTMLInputElement>()
@@ -25,6 +25,7 @@ function forget(){
   if(ownVoice.value)URL.revokeObjectURL(ownVoice.value)
   url.value=ownVoice.value=''
 }
+watch(()=>busy.value||recording.value,value=>{if(!props.file)emit('preparing',value)},{flush:'sync'})
 watch(()=>props.pending,v=>{if(!v)forget()})
 onBeforeUnmount(()=>{
   expired=true

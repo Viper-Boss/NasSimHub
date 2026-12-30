@@ -30,9 +30,14 @@ type deskBook struct {
 	tickets sync.Map // random ticket -> *deskTicket; retained briefly after commit
 }
 type deskCall struct {
-	source  airsimgw.Identity
-	mu      sync.Mutex
-	targets map[string]*deskTicket
+	assistant *assistantTransfer
+	webScope  callLeaseSessionScope
+	webMobile bool
+	webOwner  calllease.Owner
+	webToken  string
+	source    airsimgw.Identity
+	mu        sync.Mutex
+	targets   map[string]*deskTicket
 }
 type deskTicket struct {
 	desk   *deskCall
@@ -127,7 +132,7 @@ func (t *deskTicket) finish(state string) {
 }
 func (api *API) newDeskTicket(call string, owner calllease.Owner, ctx context.Context) (deskReply, bool) {
 	d := api.deskFor(call)
-	if d == nil || !canAccessLine(ctx, d.source.LineID) {
+	if !d.allowsTakeover(ctx) {
 		return deskReply{}, false
 	}
 	d.mu.Lock()
@@ -176,6 +181,14 @@ func (api *API) newDeskTicket(call string, owner calllease.Owner, ctx context.Co
 	id := uuid.NewString()
 	reply := deskReply{Ticket: id, Code: code, State: "waiting", Expires: time.Now().UTC().Add(time.Minute)}
 	t := &deskTicket{desk: d, owner: owner, call: call, reply: reply}
+	if d.assistant != nil {
+		if d.assistant.taken.Load() || d.assistant.lifetime.Err() != nil || !api.hub.config().Assistant || t.invite(d.assistant.lifetime, code) == nil {
+			return deskReply{}, false
+		}
+		t.mu.Lock()
+		reply = t.reply
+		t.mu.Unlock()
+	}
 	d.targets[owner.HolderID] = t
 	api.desks.tickets.Store(id, t)
 	time.AfterFunc(90*time.Second, func() {
@@ -195,7 +208,7 @@ func (api *API) ticketFor(r *http.Request, call, id string) *deskTicket {
 	v, _ := api.desks.tickets.Load(id)
 	t, _ := v.(*deskTicket)
 	owner, err := api.callLeaseOwner(r.Context())
-	if err != nil || t == nil || t.owner != owner || t.call != call || !canAccessLine(r.Context(), t.desk.source.LineID) || !secureManagementRequest(r) {
+	if err != nil || t == nil || t.owner != owner || t.call != call || !t.desk.allowsTakeover(r.Context()) || !secureManagementRequest(r) {
 		return nil
 	}
 	return t
@@ -230,7 +243,11 @@ func (api *API) exchangeHandoff(w http.ResponseWriter, r *http.Request, call str
 	t.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	answer, media, err := service.PrepareHandoff(ctx, call, airsimOwnerToken(t.desk.source.PairingID), in.OwnerToken, in.OfferSDP, api.callMediaRequiresRelay(r))
+	token := t.desk.webToken
+	if token == "" {
+		token = airsimOwnerToken(t.desk.source.PairingID)
+	}
+	answer, media, err := service.PrepareHandoff(ctx, call, token, in.OwnerToken, in.OfferSDP, api.callMediaRequiresRelay(r))
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err != nil || media == nil || t.reply.State != "connecting" || !time.Now().Before(t.reply.Expires) || ctx.Err() != nil {
@@ -259,16 +276,28 @@ func (t *deskTicket) progress(api *API, r *http.Request, cancel, ready bool) des
 		mover, ok := api.callLeases.(leaseMover)
 		ctx, done := context.WithTimeout(r.Context(), 2*time.Second)
 		defer done()
-		if !ok || b.Authorize(ctx, source) != nil {
+		holder := b.holder(source)
+		if t.desk.webToken != "" {
+			holder = t.desk.webOwner.HolderID
+		}
+		if !ok || (t.desk.webToken == "" && b.Authorize(ctx, source) != nil) ||
+			(t.desk.webToken != "" && t.desk.assistant == nil && !api.liveHandoffSource(ctx, t.desk)) ||
+			(t.desk.assistant != nil && (!t.desk.allowsTakeover(ctx) || !api.hub.config().Assistant)) {
 			t.finish("failed")
 		} else {
 			moved, err := t.media.Switch(func(swap func() error) error {
 				return t.bridge.Commit(func() error {
-					return mover.Transfer(ctx, t.call, b.holder(source), t.owner, func() error {
+					return mover.Transfer(ctx, t.call, holder, t.owner, func() error {
 						if ctx.Err() != nil || !t.bridge.PhoneActive() || !time.Now().Before(t.reply.Expires) || api.deskFor(t.call) != t.desk {
 							return siphub.ErrHandoffClosed
 						}
-						return swap()
+						if err := swap(); err != nil {
+							return err
+						}
+						if a := t.desk.assistant; a != nil {
+							a.taken.Store(true)
+						}
+						return nil
 					})
 				})
 			})
@@ -276,6 +305,9 @@ func (t *deskTicket) progress(api *API, r *http.Request, cancel, ready bool) des
 				t.finish("failed")
 			} else if moved {
 				t.finish("accepted")
+				if t.desk.webToken != "" && t.desk.assistant == nil {
+					api.desks.active.CompareAndDelete(t.call, t.desk)
+				}
 			}
 		}
 	}
@@ -295,6 +327,7 @@ func (api *API) callHandoff(w http.ResponseWriter, r *http.Request, call string)
 		Ready  bool   `json:"ready"`
 		Action string `json:"action"`
 		Ticket string `json:"ticket"`
+		Target string `json:"target"`
 	}
 	if !decodeJSONBody(w, r, &in) {
 		return
@@ -303,6 +336,10 @@ func (api *API) callHandoff(w http.ResponseWriter, r *http.Request, call string)
 	_, internal := airsimInternalFromContext(r.Context())
 	if err != nil || internal || !secureManagementRequest(r) || owner.HolderID == developmentCallLeaseHolderID {
 		handoffFailure(w)
+		return
+	}
+	if in.Action == "hold" || in.Action == "resume" || in.Action == "offer" || in.Action == "invite" || in.Action == "desk" || in.Action == "withdraw" {
+		api.ownerAction(w, r, call, owner, in.Action, in.Target)
 		return
 	}
 	if in.Action == "create" {

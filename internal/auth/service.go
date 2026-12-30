@@ -644,6 +644,21 @@ func (s *Service) Authenticate(ctx context.Context, token SessionToken) (Authent
 	}, nil
 }
 
+// SessionStillAllowsLine rechecks a previously authenticated source without
+// storing its bearer token or prolonging the session on another user's poll.
+func (s *Service) SessionStillAllowsLine(ctx context.Context, digest SessionTokenDigest, subject, line string) bool {
+	repo, ok := s.repository.(MultiUserRepository)
+	if !ok || subject == "" || line == "" {
+		return false
+	}
+	record, p, found, err := repo.UserSessionByTokenDigest(ctx, digest)
+	if err != nil || !found || p.UserID != subject || s.sessionExpired(record.CreatedAt, record.LastSeenAt) {
+		return false
+	}
+	_, err = s.authenticationFromUserSession(record, p)
+	return err == nil && p.Allows(line, Calls)
+}
+
 func (s *Service) authenticationFromUserSession(
 	record UserSessionRecord,
 	principal Principal,

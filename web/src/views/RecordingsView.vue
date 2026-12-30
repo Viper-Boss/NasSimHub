@@ -7,7 +7,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { AudioLines, Download, Phone, Star, Trash2 } from '@lucide/vue'
 import type { RecordingEntry } from '../api/types'
 import { sessionState } from '../state/session'
-import { hubStatus, requestTranscript, type HubNote } from '../api/hubOps'
+import { useRecordingTranscripts, voiceCopy } from '../components/recordingTranscript'
+import RecordingBrief from '../components/RecordingBrief.vue'
 import { recordingText } from '../i18n/recordingCenter'
 import { matchingNotes, monthQuery } from '../utils/recordingCenter'
 import BatchActionBar from '../components/BatchActionBar.vue'
@@ -79,31 +80,11 @@ const month=ref('')
 const titleQuery=ref('')
 const search=computed(()=>monthQuery(month.value,titleQuery.value))
 const noteTerm=ref('')
-const notes=ref<HubNote[]>([])
-const noteFailed=ref(false)
-const localReady=ref(false)
-const pending=ref('')
-const failedSegment=ref('')
+const { board, jobs, notes, noteFailed, refreshNotes, scope, pending, failure, change } = useRecordingTranscripts()
+const voice = computed(() => voiceCopy(locale.value))
 const allowed=computed(()=>sessionState.status==='authenticated' && sessionState.role==='admin')
 const matching=computed(()=>matchingNotes(notes.value,noteTerm.value))
 let ownerGeneration=0
-let requestNumber=0
-async function refreshNotes(){
-  if(!allowed.value)return
-  const token=++requestNumber
-  try{
-    const result=await hubStatus()
-    if(token!==requestNumber)return
-    notes.value=matchingNotes(result.inbox??[],'')
-    localReady.value=result.localRecordingReady===true
-    noteFailed.value=false
-  }catch{
-    if(token!==requestNumber)return
-    noteFailed.value=true
-    notes.value=[]
-    localReady.value=false
-  }
-}
 const lineFilterKey = ref('all')
 const favoriteOnly = ref(route.query.favorite === '1')
 const deletingRecordingID = ref('')
@@ -141,11 +122,7 @@ watch(() => JSON.stringify([
     clearRecordingCatalog()
   }
   ownerGeneration++
-  requestNumber++
-  pending.value=failedSegment.value=noteTerm.value=''
-  notes.value=[]
-  localReady.value=noteFailed.value=false
-  void refreshNotes()
+  noteTerm.value=''
 },{immediate:true,flush:'sync'})
 
 const selectedID = computed(() =>
@@ -196,24 +173,23 @@ watch(
   },
   { immediate: true }
 )
-const transcript=computed(()=>notes.value.find(n=>n.call===selected.value?.call.id && n.segment===selected.value?.id))
-async function transcribe(record:RecordingEntry){
-  if(!localReady.value || !allowed.value || pending.value || !record.playable)return
-  const generation=ownerGeneration
-  if(!await requestConfirmation({title:words.value.transcribe,message:words.value.confirm,confirmLabel:words.value.transcribe})) return
-  if(generation!==ownerGeneration || pending.value || !isSelected(record))return
-  pending.value=record.id
-  failedSegment.value=''
-  try{
-    await requestTranscript(record.call.id,record.id,true)
-    if(generation===ownerGeneration)await refreshNotes()
-  }catch{
-    if(generation===ownerGeneration)failedSegment.value=record.id
-  }finally{
-    if(generation===ownerGeneration)pending.value=''
-  }
+function matchesSelected(item: { call: string; segment?: string; line: string }) {
+  return item.call === selected.value?.call_id && item.segment === selected.value?.id && item.line === selected.value?.call.line_id
 }
-function openTranscript(n:HubNote){
+const transcript = computed(() => notes.value.find(matchesSelected))
+const task = computed(() => jobs.value.find(matchesSelected))
+const processing = computed(() => task.value && task.value.stage !== 'failed')
+const permitted = computed(() => board.value?.lines?.includes(selected.value?.call.line_id ?? ''))
+watch(selected, () => { failure.value = '' })
+async function changeTranscript(record: RecordingEntry, action: 'queue' | 'delete') {
+  if (pending.value) return
+  const generation = ownerGeneration
+  const title = action === 'queue' ? words.value.transcribe : processing.value ? voice.value.cancel : voice.value.remove
+  const message = action === 'queue' ? words.value.confirm + ' ' + voice.value.privacy : voice.value.deleteQuestion
+  if (!await requestConfirmation({title, message, confirmLabel: title})) return
+  if (generation === ownerGeneration && isSelected(record)) await change(action, record.call.id, record.id)
+}
+function openTranscript(n: { call: string; segment?: string }){
   if(!n.segment)return
   month.value=''
   titleQuery.value=n.segment
@@ -515,7 +491,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   setRecordingDetailVerifier()
   ownerGeneration++
-  requestNumber++
   recordingCatalogState.detail = null
   window.removeEventListener('keydown', onSelectionKeydown)
   if (searchTimer !== undefined) window.clearTimeout(searchTimer)
@@ -577,21 +552,27 @@ onBeforeUnmount(() => {
         </template>
       </CommunicationListToolbar>
       <details class="recording-archive">
-        <summary class="ui-disclosure-summary">{{ words.month }} · {{ month || words.all }}<template v-if="allowed"> · {{ words.search }}</template></summary>
+        <summary class="ui-disclosure-summary">{{ words.month }} · {{ month || words.all }}<template v-if="scope"> · {{ words.search }}</template></summary>
         <div class="archive-row">
           <input v-model="month" type="month" :aria-label="words.month" />
           <button type="button" class="text-button" @click="month=''">{{ words.all }}</button>
         </div>
         <small>{{ words.archive }}</small>
-        <template v-if="allowed">
+        <template v-if="scope">
           <div class="archive-row">
             <SearchField v-model="noteTerm" :label="words.search" :placeholder="words.search" />
             <button class="text-button" type="button" @click="refreshNotes">{{ words.refresh }}</button>
           </div>
           <small v-if="noteFailed" role="alert">{{ words.inaccessible }}</small>
           <small v-else>{{ matching.length ? words.history : words.none }}</small>
+          <div v-if="jobs.length" class="note-hits">
+            <strong>{{ voice.queue }} · {{ jobs.length }}</strong>
+            <button v-for="job in jobs" :key="job.call + '/' + job.segment" type="button" @click="openTranscript(job)">
+              {{ voice[job.stage] }} · {{ new Date(job.at).toLocaleString(locale) }} · {{ words.open }}
+            </button>
+          </div>
           <div class="note-hits">
-            <button v-for="note in matching" :key="note.segment" type="button" @click="openTranscript(note)">
+            <button v-for="note in matching" :key="note.call + '/' + note.segment" type="button" @click="openTranscript(note)">
               <small>{{ new Date(note.at).toLocaleString(locale) }} · {{ words.open }}</small>
               <span>{{ note.transcript }}</span>
             </button>
@@ -836,7 +817,7 @@ onBeforeUnmount(() => {
                 :key="recordingKey(selected)"
                 class="recording-player__controls"
                 :src="selected.download_url"
-                :cues="allowed?transcript?.cues:undefined"
+                :cues="transcript?.cues"
                 :expected-seconds="selected.duration_seconds"
                 :label="t('recordings.playback')"
               />
@@ -866,22 +847,29 @@ onBeforeUnmount(() => {
               <button v-if="allowed" type="button" class="secondary-button" :disabled="changingLock" :aria-pressed="!!selected.protected" @click="toggleProtection(selected)">{{selected.protected?words.unlock:words.lock}}</button>
             </div>
           </section>
-          <section v-if="allowed && selected.playable" class="transcription">
+          <section v-if="scope && selected.playable" class="transcription">
             <div class="archive-row">
               <strong>{{ words.text }}</strong>
+              <button v-if="task || transcript" type="button" class="text-button" :disabled="pending" @click="changeTranscript(selected,'delete')">
+                {{ processing ? voice.cancel : voice.remove }}
+              </button>
               <button type="button" class="secondary-button"
-                :disabled="!!pending || !localReady || selected.size_bytes > 24*1024*1024" @click="transcribe(selected)">
-                {{ pending === selected.id ? words.busy : transcript ? words.retry : words.transcribe }}
+                :disabled="pending || processing || !permitted || !board?.ready || selected.size_bytes > 24*1024*1024"
+                @click="changeTranscript(selected,'queue')">
+                {{ processing ? words.busy : transcript || task ? words.retry : words.transcribe }}
               </button>
             </div>
-            <p v-if="transcript?.summary">{{transcript.summary}}</p>
-            <div v-if="transcript?.tasks?.length"><strong>{{words.tasks}}</strong><ul><li v-for="task in transcript.tasks" :key="task">{{task}}</li></ul></div>
-            <p v-if="transcript">{{ transcript.transcript }}</p>
-            <small v-if="failedSegment===selected.id" role="alert">{{ words.failed }}</small>
+            <div v-if="task && processing" role="status">
+              <progress :max="4" :value="['queued','reading','recognizing','saving'].indexOf(task.stage) + 1" />
+              {{ voice[task.stage] }}
+            </div>
+            <small v-if="failure || task?.stage === 'failed'" role="alert">{{ failure === 'busy' ? voice.busy : words.failed }}</small>
             <small v-if="selected.size_bytes > 24*1024*1024">{{ words.oversized }}</small>
-            <small v-else-if="noteFailed">{{ words.inaccessible }}</small>
-            <small v-else-if="!localReady">{{ words.unavailable }}</small>
-            <small>{{ words.info }}</small>
+            <small v-else-if="noteFailed" role="alert">{{ words.inaccessible }} <button class="text-button" type="button" @click="refreshNotes">{{ words.refresh }}</button></small>
+            <small v-else-if="board && !permitted"><RouterLink to="/assistant">{{ voice.grant }}</RouterLink></small>
+            <small v-else-if="board && !board.ready">{{ words.unavailable }}</small>
+            <RecordingBrief v-if="transcript" :note="transcript" :contact="displayName(selected)" />
+            <small>{{ voice.privacy }}</small>
           </section>
           <section class="detail-section detail-facts">
             <h3>{{ t('recordings.details') }}</h3>

@@ -7,7 +7,7 @@ import { useI18n } from 'vue-i18n'
 import { loadMoreThreads, messageResources, threadsPagination } from '../state/workspace'
 import type { MessageThread, Message } from '../api/types'
 import { gateway } from '../api/client'
-import { collectCodeSuggestions } from '../utils/smsInsight'
+import { collectCodeSuggestions, type BrandIndex } from '../utils/smsInsight'
 import { formatRelativeDate } from '../utils/format'
 import { groupedPhone } from '../utils/homesimDisplay'
 import { requestConfirmation } from '../state/confirmation'
@@ -15,7 +15,7 @@ import InfiniteScrollTrigger from './InfiniteScrollTrigger.vue'
 import ListItemStatusRail from './ListItemStatusRail.vue'
 import SmsCodeButton from './SmsCodeButton.vue'
 import OverlayDialog from './OverlayDialog.vue'
-const props = defineProps<{ threads: MessageThread[]; lineFilter?: string; selectedKey?: string }>()
+const props = defineProps<{ threads: MessageThread[]; lineFilter?: string; selectedKey?: string; brands?: BrandIndex }>()
 const emit = defineEmits<{ select: [threadKey: string]; deleted: [threadKeys: string[]];vault:[] }>()
 const { t,locale } = useI18n()
 const clock=ref(Date.now())
@@ -33,10 +33,12 @@ onBeforeUnmount(()=>{
  window.removeEventListener('pageshow',refreshClock)
 })
 const expanded = ref(false)
+const showPast = ref(false)
 const scanCancelled = ref(false)
 function closeHistory(): void {
   if (scanning.value) cancelScan()
   expanded.value = false
+  showPast.value = false
 }
 function openThread(threadKey: string): void {
   closeHistory()
@@ -57,10 +59,12 @@ const codes = computed(() => {
     const loaded = messageResources[key]?.data
     if (loaded?.length) messages[key] = { data: [...loaded, ...(messages[key]?.data || [])] }
   }
-  return collectCodeSuggestions([...threads.values()], messages, props.lineFilter, Infinity)
+  return collectCodeSuggestions([...threads.values()], messages, props.lineFilter, Infinity, true, props.brands)
     .filter(item => !dismissed.value.has(item.key))
 })
 const timed=computed(()=>codes.value.map(item=>({...item,expiry:codeExpiry(item.content,item.timestamp)})))
+const available = computed(() => timed.value.filter(item => liveCode(item.expiry, item.timestamp, clock.value)))
+const history = computed(() => showPast.value ? timed.value : available.value)
 const recent=computed(()=>timed.value.filter(item=>!copiedIDs.value.has(item.key)&&liveCode(item.expiry,item.timestamp,clock.value)).slice(0,3))
 function cancelScan(): void {
   generation++
@@ -211,7 +215,7 @@ async function deleteAllCodes(): Promise<void> {
       </div>
       <div class="item-list sms-code-shelf__list">
         <div
-          v-for="item in codes"
+          v-for="item in history"
           :key="item.key"
           class="list-item sms-code-shelf__item"
           :class="{ 'is-selected': item.threadKey === selectedKey }"
@@ -224,13 +228,16 @@ async function deleteAllCodes(): Promise<void> {
             @click="openThread(item.threadKey)"
           >
             <strong>{{ item.source }}</strong>
-            <code v-if="!copiedIDs.has(item.key)&&liveCode(codeExpiry(item.content,item.timestamp),item.timestamp,clock)">{{ item.code }}</code>
+            <code v-if="!copiedIDs.has(item.key)&&liveCode(item.expiry,item.timestamp,clock)">{{ item.code }}</code>
             <small>{{ groupedPhone(item.peer) }}</small>
           </button>
           <ListItemStatusRail :date="formatRelativeDate(item.timestamp)" :date-time="item.timestamp">
             <SmsCodeButton :code="item.code" :content="item.content" :timestamp="item.timestamp" @copied="copiedIDs.add(item.key)" />
           </ListItemStatusRail>
         </div>
+        <button v-if="timed.length > available.length" type="button" class="text-button code-history__past" :aria-expanded="showPast" @click="showPast=!showPast">
+          {{ libraryText(locale,'pastCodes') }} · {{ timed.length - available.length }} · {{ libraryText(locale,showPast ? 'collapse':'showAll') }}
+        </button>
         <p v-if="!codes.length && !scanning" class="sms-code-shelf__empty">{{ t('homesim.noCodes') }}</p>
         <InfiniteScrollTrigger
           v-if="!scanning && !scanComplete"
@@ -272,6 +279,7 @@ async function deleteAllCodes(): Promise<void> {
 .code-history { display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--mobile-nav-height), 60px)); }
 .code-history header { padding: 12px 18px 0; justify-content: space-between; }
 .code-history h2 { font-size: 1.1rem; }
+.code-history__past { width:100%; padding:12px; min-height:44px; color:var(--accent-strong) }
 .code-history > p, .code-history__tools { padding: 2px 18px 10px; color: var(--muted); font-size: .81rem; }
 .code-history footer, .code-history__tools { flex-wrap: wrap; }
 .code-history footer { padding: 12px 16px; justify-content: space-between; border-top: 1px solid var(--border); }

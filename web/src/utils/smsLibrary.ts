@@ -1,3 +1,4 @@
+import { brandFor, type BrandIndex, type BrandRule } from './smsInsight'
 // Portable, content-only snapshots. Never export internal hardware IDs, login
 // data, read markers or forwarding metadata. HTML is a report, not an input.
 export type ArchiveRecord = {
@@ -37,6 +38,7 @@ export type LibraryQuery = {
   line_id: string
   keyword: string
   sender: string
+  contact?: string
   topic: string
   purpose: string
   min: string
@@ -45,6 +47,7 @@ export type LibraryQuery = {
   before: string
 }
 export type LibraryPage = {
+  brands?: BrandRule[]
   rows: LibraryRow[]
   rules: RuleSettings
   now: string
@@ -205,12 +208,20 @@ export function expireCodes(rows: LibraryRow[], now: number, clean: boolean) {
   })
   return remaining || rows
 }
-export function groupMessages(rows: LibraryRow[], view: LibraryView, similar: boolean) {
+export function rowBrand(r: LibraryRow, rules?: BrandIndex) {
+  return r.direction === 'incoming'
+    ? brandFor(rules, r.line_id, r.peer, r.details.platform || '')
+    : { name: '', edited: false }
+}
+export function groupMessages(rows: LibraryRow[], view: LibraryView, similar: boolean, brands?: BrandIndex) {
   const groups = new Map<string, [LibraryRow, ...LibraryRow[]]>()
   for (const r of rows) {
+    const brand = brands && rowBrand(r, brands)
     const key =
       view === 'vault'
-        ? 'source:' + (r.details.platform || r.peer)
+        ? brand?.name ? 'source:' + brand.name : brand?.edited ? 'id:' + r.id : 'source:' + (r.details.platform || r.peer)
+        : brand?.name
+          ? 'brand:' + brand.name
         : similar && r.cluster
           ? 'cluster:' + r.cluster
           : 'id:' + r.id

@@ -87,11 +87,14 @@ func TestRolloutCanaryThenThree(t *testing.T) {
 		}
 		for elapsed := 0; elapsed <= duration; elapsed += 15 {
 			f.sample(t, start.Add(time.Duration(elapsed)*time.Second))
+			if elapsed < duration && f.snapshot().StableSeconds != int64(elapsed) {
+				t.Fatal("incorrect confirmed sample interval", f.snapshot())
+			}
 			if elapsed < duration && f.snapshot().Index != i {
 				t.Fatal("advanced early", f.snapshot())
 			}
 		}
-		if f.snapshot().Index != i+1 {
+		if f.snapshot().Index != i+1 || f.snapshot().StableSeconds != 0 {
 			t.Fatal("missing progress", f.snapshot())
 		}
 	}

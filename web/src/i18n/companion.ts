@@ -1,4 +1,5 @@
 const zh = {
+  accepted: '已确认安装。请等待浏览器完成安装，再从主屏幕或应用列表打开。',
   heading: '把 NAS 猫窝放到主屏幕',
   intro: '从手机打开当前网关，像打开应用一样访问短信、通话和联系人。需要保持网络连接，离线时不会展示通信记录。',
   install: '安装到此设备', installed: '已安装或正独立运行', installing: '等待确认…', noPrompt: '查看安装步骤', failed: '安装未完成，可尝试从浏览器菜单添加。',
@@ -20,6 +21,7 @@ const zh = {
   expired: '未生成有效的限时邀请，请重新生成。'
 }
 const en: typeof zh = {
+  accepted: 'Installation accepted. Wait for the browser to finish, then open the app from the home screen or apps list.',
   heading: 'Add NasSimHub to your home screen',
   intro: 'Open this gateway on your phone for messages, calls and contacts. A connection is required. Communications are not shown offline.',
   install: 'Install on this device', installed: 'Installed or running standalone', installing: 'Waiting for confirmation…', noPrompt: 'Installation instructions', failed: 'Installation did not finish. Try the browser menu.',

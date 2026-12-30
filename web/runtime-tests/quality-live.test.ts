@@ -2,8 +2,33 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { observeQuality, quality, reports } from '../src/state/quality'
 import { safeQuality } from '../src/state/linkQuality'
 
-vi.mock('../src/state/session',()=>({ sessionState:{ userID:'quality-test' } }))
+const { readMetrics }=vi.hoisted(()=>({readMetrics:vi.fn()}))
+vi.mock('../src/api/client', async importOriginal=>({
+  ...(await importOriginal<typeof import('../src/api/client')>()),fixtureMode:false,get:readMetrics
+}))
+vi.mock('../src/state/session',()=>({ sessionState:{ userID:'quality-test', status:'authenticated' } }))
 afterEach(()=>vi.useRealTimers())
+
+it('refreshes only the current PCM boundaries and excludes raw IDs from a saved report',async()=>{
+  vi.useFakeTimers()
+  const m={callID:'private-call-key',muted:false,inputLevel:0,inputRunning:true,playbackBlocked:false}
+  const cadence={frames:12,gaps:1,gap_ms:300,current_ms:0}
+  readMetrics.mockResolvedValueOnce({capture:cadence,playback:cadence,dropped:2,threshold_ms:200,extra:'private-value'})
+    .mockRejectedValueOnce(new Error('offline'))
+  const peer={connectionState:'connected',getStats:async()=>new Map()} as unknown as RTCPeerConnection
+  const stop=observeQuality(()=>peer,m,()=>[undefined,undefined])
+  try{
+    await vi.advanceTimersByTimeAsync(180)
+    expect(readMetrics).toHaveBeenCalledWith('/api/v1/calls/private-call-key/media?quality=1')
+    expect(quality.links?.pcm?.capture.gap_ms).toBe(300)
+    expect(JSON.stringify(quality.links)).not.toContain('private-')
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(quality.links?.pcm).toBeUndefined()
+  }finally{stop()}
+  expect(JSON.stringify(reports.value)).not.toContain('private-')
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(readMetrics).toHaveBeenCalledTimes(2)
+})
 
 it('samples inbound loss and concealment by interval, preserves weighted totals across peers and never exports identity',async()=>{
   vi.useFakeTimers()

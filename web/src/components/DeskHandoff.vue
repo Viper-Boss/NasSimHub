@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { screeningWord } from '../i18n/callScreening'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CallSession } from '../api/types'
@@ -9,6 +10,7 @@ import { callMediaState, resumeCallAudio } from '../state/callMedia'
 
 const props = defineProps<{ session: CallSession; now: number }>()
 const { locale } = useI18n()
+const takeover = computed(() => screeningWord(locale.value, 'takeover'))
 const handoffSeconds = computed(() => Math.max(0, Math.ceil((handoff.expiresAt - props.now) / 1000)))
 
 // Component is keyed by call ID. Never retarget an old control after a line changes.
@@ -44,7 +46,7 @@ function receiveTransfer() {
     <div>
       <button v-if="['idle','expired','failed'].includes(handoff.stage)" type="button"
         :disabled="callState.busy || !canRequestHandoff(session)" @click="requestTransfer">
-        {{ word(locale, 'create') }}
+        {{ session.assistant_takeover ? takeover : word(locale, 'create') }}
       </button>
       <template v-else-if="handoff.stage !== 'accepted'">
         <button v-if="handoff.stage === 'connecting' && callMediaState.playbackBlocked" type="button" @click="resumeCallAudio">

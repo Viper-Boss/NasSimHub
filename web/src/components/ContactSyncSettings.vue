@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { gateway } from '../api/client'
+import { contactPages } from '../utils/contactReview'
+import { requestConfirmation } from '../state/confirmation'
+import { sessionState } from '../state/session'
+import { importReview } from '../i18n/contactTools'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -40,7 +45,21 @@ const GOOGLE_CLIENT_STORAGE_KEY = 'modemdeck.contacts.googleClientId'
 const MAX_VCARD_BYTES = 5 * 1024 * 1024
 const MAX_IMPORT_CONTACTS = 1000
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const owner = sessionState.userID
+function checkOwner() {
+  if (sessionState.status !== 'authenticated' || sessionState.userID !== owner) {
+    throw new Error(t('contacts.loading'))
+  }
+}
+async function addressBook() {
+  const book = await contactPages(cursor => {
+    checkOwner()
+    return gateway.listContacts({cursor,limit:200})
+  })
+  checkOwner()
+  return book
+}
 const clientID = ref('')
 const googleToken = ref('')
 const googleBusy = ref(false)
@@ -89,22 +108,31 @@ function saveGoogleClientID(notify = false): boolean {
   return true
 }
 
-async function importContacts(transfers: TransferContact[]): Promise<{
+async function importContacts(transfers: TransferContact[], review = false): Promise<{
   created: number
   updated: number
   skipped: number
   failed: number
 }> {
-  await loadContacts(true)
+  const book = await addressBook()
   let created = 0
   let updated = 0
   let skipped = 0
   let failed = 0
 
+  if (review) {
+    const plans = transfers.map(row => planContactImport(row, book, defaultRegion.value))
+    const matches = plans.filter(plan => plan.existing).length
+    const invalid = plans.filter(plan => plan.conflict || !plan.input).length
+    const summary = importReview(locale.value, transfers.length, matches, invalid)
+    if (!await requestConfirmation(summary)) return { created, updated, skipped: transfers.length, failed }
+  }
+
   for (const transfer of transfers.slice(0, MAX_IMPORT_CONTACTS)) {
+    checkOwner()
     const plan = planContactImport(
       transfer,
-      contactsResource.data,
+      book,
       defaultRegion.value
     )
     if (plan.conflict || !plan.input) {
@@ -112,7 +140,10 @@ async function importContacts(transfers: TransferContact[]): Promise<{
       continue
     }
     try {
-      await saveContact(plan.input, plan.existing?.id)
+      const saved = await saveContact(plan.input, plan.existing?.id)
+      const index = book.findIndex(c=>c.id===saved.id)
+      if (index<0) book.push(saved)
+      else book[index]=saved
       if (plan.existing) updated += 1
       else created += 1
     } catch {
@@ -201,7 +232,7 @@ async function importVCard(event: Event): Promise<void> {
     if (transfers.length > MAX_IMPORT_CONTACTS) {
       throw new Error(t('contactSync.tooManyContacts', { count: MAX_IMPORT_CONTACTS }))
     }
-    const result = await importContacts(transfers)
+    const result = await importContacts(transfers, true)
     vcardNotice.value = importSummary(result)
   } catch (error) {
     vcardError.value = errorMessage(error, t('contactSync.vcardImportFailed'))
@@ -216,11 +247,11 @@ async function exportVCard(): Promise<void> {
   vcardError.value = ''
   vcardNotice.value = ''
   try {
-    await loadContacts(true)
-    if (contactsResource.data.length === 0) {
+    const book = await addressBook()
+    if (book.length === 0) {
       throw new Error(t('contactSync.noContactsToExport'))
     }
-    const blob = new Blob([serializeContactsToVCard(contactsResource.data)], {
+    const blob = new Blob([serializeContactsToVCard(book)], {
       type: 'text/vcard;charset=utf-8'
     })
     const url = URL.createObjectURL(blob)
@@ -230,7 +261,7 @@ async function exportVCard(): Promise<void> {
     link.click()
     URL.revokeObjectURL(url)
     vcardNotice.value = t('contactSync.exportedContacts', {
-      count: contactsResource.data.length
+      count: book.length
     })
   } catch (error) {
     vcardError.value = errorMessage(error, t('contactSync.vcardExportFailed'))

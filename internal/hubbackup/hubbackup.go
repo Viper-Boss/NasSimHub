@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -71,6 +72,9 @@ type Counts struct {
 
 // Manifest is stored at manifest.json inside every hub backup archive.
 type Manifest struct {
+	Incremental             bool              `json:"incremental,omitempty"`
+	ReusedFiles             int               `json:"reused_files,omitempty"`
+	LogicalBytes            int64             `json:"logical_bytes,omitempty"`
 	FormatVersion           int               `json:"format_version"`
 	MinSupportedVersion     int               `json:"min_supported_version"`
 	AppVersion              string            `json:"app_version,omitempty"`
@@ -84,6 +88,8 @@ type Manifest struct {
 
 // BuildOptions controls a single atomic backup archive creation.
 type BuildOptions struct {
+	Incremental        bool
+	PreviousSnapshot   string
 	ArchiveDir         string
 	FinalName          string
 	SnapshotDBPath     string
@@ -115,6 +121,7 @@ type DrillReport struct {
 	ContactsQueryable       bool     `json:"contacts_queryable"`
 	MessagesQueryable       bool     `json:"messages_queryable"`
 	CallsQueryable          bool     `json:"calls_queryable"`
+	RecordingIndexQueryable bool     `json:"recording_index_queryable"`
 	ReauthorizationRequired []string `json:"reauthorization_required"`
 	Warnings                []string `json:"warnings,omitempty"`
 }
@@ -213,6 +220,11 @@ func BuildAndVerify(ctx context.Context, opts BuildOptions) (BuildResult, error)
 		MissingRecordings:       missing,
 		SHA256:                  checksums,
 		ReauthorizationRequired: DefaultReauthorizationItems(),
+	}
+	if opts.Incremental {
+		manifest.Incremental = true
+		manifest.LogicalBytes = totalBytes
+		return buildSnapshot(ctx, opts, tmpDir, manifest, entries)
 	}
 	manifestRaw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -337,6 +349,9 @@ func VerifyArchiveWithSpace(ctx context.Context, archivePath string, spaceCheck 
 
 // ReadManifest reads only manifest.json from an archive without extracting DB/audio.
 func ReadManifest(archivePath string) (Manifest, error) {
+	if strings.HasSuffix(archivePath, ".inc") {
+		return snapshotManifest(archivePath)
+	}
 	f, err := openRegular(archivePath)
 	if err != nil {
 		return Manifest{}, err
@@ -440,6 +455,9 @@ func restoreDrill(ctx context.Context, archivePath, targetDir string, spaceCheck
 		return report, err
 	}
 	defer root.Close()
+	if strings.HasSuffix(archivePath, ".inc") {
+		return restoreSnapshot(ctx, archivePath, targetDir, root, spaceCheck)
+	}
 	f, err := openRegular(archivePath)
 	if err != nil {
 		return report, err
@@ -540,6 +558,11 @@ func restoreDrill(ctx context.Context, archivePath, targetDir string, spaceCheck
 		}
 	}
 
+	return verifyExtracted(ctx, manifest, extracted)
+}
+
+func verifyExtracted(ctx context.Context, manifest *Manifest, extracted map[string]string) (DrillReport, error) {
+	report := DrillReport{ReauthorizationRequired: DefaultReauthorizationItems()}
 	if manifest == nil {
 		report.Warnings = append(report.Warnings, "旧版备份没有校验清单，仅完成结构与数据库演练，无法逐文件验证摘要")
 	} else {
@@ -600,10 +623,17 @@ func restoreDrill(ctx context.Context, archivePath, targetDir string, spaceCheck
 	}
 	counts.RecordingFilesIncluded = int64(len(recordingFiles))
 	report.Counts = counts
+	if manifest != nil && (counts != manifest.Counts || !slices.Equal(missing, manifest.MissingRecordings)) {
+		return report, ErrCorruptArchive
+	}
 	report.MissingRecordings = missing
 	report.ContactsQueryable = tableExists(ctx, db, "contacts")
 	report.MessagesQueryable = tableExists(ctx, db, "sms")
 	report.CallsQueryable = tableExists(ctx, db, "call_history")
+	report.RecordingIndexQueryable = tableExists(ctx, db, "modemdeck_call_recordings")
+	if !report.RecordingIndexQueryable && manifest != nil {
+		return report, ErrCorruptArchive
+	}
 	if !report.ContactsQueryable || !report.MessagesQueryable || !report.CallsQueryable {
 		return report, fmt.Errorf("%w: required communication tables absent", ErrCorruptArchive)
 	}
@@ -740,15 +770,6 @@ func tableExists(ctx context.Context, db *sql.DB, table string) bool {
 	return err == nil && name == table
 }
 
-func countTable(ctx context.Context, db *sql.DB, table string) int64 {
-	if !tableExists(ctx, db, table) {
-		return 0
-	}
-	var count int64
-	_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count)
-	return count
-}
-
 func readyRecordingPaths(ctx context.Context, dbPath string) (map[string]bool, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -784,10 +805,11 @@ func inspectDatabaseCounts(ctx context.Context, dbPath string, recordingFiles ma
 	}
 	defer db.Close()
 
-	counts := Counts{
-		Contacts: countTable(ctx, db, "contacts"),
-		Messages: countTable(ctx, db, "sms"),
-		Calls:    countTable(ctx, db, "call_history"),
+	var counts Counts
+	for table, target := range map[string]*int64{"contacts": &counts.Contacts, "sms": &counts.Messages, "call_history": &counts.Calls} {
+		if !tableExists(ctx, db, table) || db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(target) != nil {
+			return Counts{}, nil, ErrCorruptArchive
+		}
 	}
 	var missing []string
 	if tableExists(ctx, db, "modemdeck_call_recordings") {

@@ -13,43 +13,51 @@ import (
 )
 
 type hubDocument struct {
-	Transfer *simTransfer    `json:"transfer,omitempty"`
-	Revision int64           `json:"revision"`
-	Value    json.RawMessage `json:"value"`
+	ApprovedBy string          `json:"approvedBy,omitempty"`
+	Transfer   *simTransfer    `json:"transfer,omitempty"`
+	Revision   int64           `json:"revision"`
+	Value      json.RawMessage `json:"value"`
 }
 
 type hubOptions struct {
-	Mailbox         bool     `json:"mailbox"`
-	VoiceNotify     bool     `json:"voiceNotify"`
-	LocalVoiceASR   bool     `json:"localVoiceASR"`
-	Maintenance     bool     `json:"maintenance"`
-	MaintenanceFrom string   `json:"maintenanceFrom"`
-	MaintenanceTo   string   `json:"maintenanceTo"`
-	Fallback        string   `json:"fallback"`
-	Enabled         bool     `json:"enabled"`
-	Temp            int      `json:"temp"`
-	RAM             int      `json:"ram"`
-	Disk            int      `json:"disk"`
-	Channel         string   `json:"channel"`
-	Daily           bool     `json:"daily"`
-	Heartbeat       bool     `json:"heartbeat"`
-	Repair          int      `json:"repair"`
-	Backup          bool     `json:"backup"`
-	Recordings      bool     `json:"recordings"`
-	Keep            int      `json:"keep"`
-	Quiet           bool     `json:"quiet"`
-	From            int      `json:"from"`
-	To              int      `json:"to"`
-	Zone            string   `json:"zone"`
-	VIP             []string `json:"vip"`
-	Filter          bool     `json:"filter"`
-	Deny            []string `json:"deny"`
-	Assistant       bool     `json:"assistant"`
-	UnknownOnly     bool     `json:"unknownOnly"`
-	Delay           int      `json:"delay"`
-	Duration        int      `json:"duration"`
-	Greeting        string   `json:"greeting"`
-	PushSummary     bool     `json:"pushSummary"`
+	approvedBy      string
+	Screening       screeningRules `json:"screening"`
+	Mailbox         bool           `json:"mailbox"`
+	VoiceNotify     bool           `json:"voiceNotify"`
+	LocalVoiceASR   bool           `json:"localVoiceASR"`
+	Maintenance     bool           `json:"maintenance"`
+	MaintenanceFrom string         `json:"maintenanceFrom"`
+	MaintenanceTo   string         `json:"maintenanceTo"`
+	Fallback        string         `json:"fallback"`
+	Enabled         bool           `json:"enabled"`
+	Temp            int            `json:"temp"`
+	RAM             int            `json:"ram"`
+	Disk            int            `json:"disk"`
+	Channel         string         `json:"channel"`
+	Daily           bool           `json:"daily"`
+	Heartbeat       bool           `json:"heartbeat"`
+	Repair          int            `json:"repair"`
+	Backup          bool           `json:"backup"`
+	BackupAt        string         `json:"backupAt"`
+	Incremental     bool           `json:"incremental"`
+	DrillDays       int            `json:"drillDays"`
+	Recordings      bool           `json:"recordings"`
+	Keep            int            `json:"keep"`
+	Quiet           bool           `json:"quiet"`
+	From            int            `json:"from"`
+	To              int            `json:"to"`
+	Zone            string         `json:"zone"`
+	VIP             []string       `json:"vip"`
+	Filter          bool           `json:"filter"`
+	Deny            []string       `json:"deny"`
+	Assistant       bool           `json:"assistant"`
+	UnknownOnly     bool           `json:"unknownOnly"`
+	Delay           int            `json:"delay"`
+	Duration        int            `json:"duration"`
+	Greeting        string         `json:"greeting"`
+	PushSummary     bool           `json:"pushSummary"`
+	ClipDays        int            `json:"clipDays"`
+	LogDays         int            `json:"logDays"`
 }
 
 func hubDefaults() hubOptions {
@@ -62,11 +70,20 @@ func hubParse(data []byte) (hubOptions, error) {
 	if err := dec.Decode(&v); err != nil {
 		return v, err
 	}
+	if v.ClipDays < 0 || v.ClipDays > 3650 || v.LogDays < 0 || v.LogDays > 3650 {
+		return v, errors.New("invalid retention period")
+	}
 	if v.Mailbox && v.Assistant || v.VoiceNotify && v.Channel == "" || v.LocalVoiceASR && !v.Mailbox || !v.validWindow() || v.Temp < 40 || v.Temp > 110 || v.RAM < 50 || v.RAM > 99 || v.Disk < 50 || v.Disk > 99 || v.Repair < 0 || v.Repair > 3 || v.Keep < 1 || v.Keep > 10 || v.From < 0 || v.From > 23 || v.To < 0 || v.To > 23 || v.Quiet && v.To == v.From || v.Delay < 5 || v.Delay > 60 || v.Duration < 30 || v.Duration > 300 || len(v.Greeting) > 900 || len(v.Greeting) == 0 || len(v.Zone) > 80 || v.Zone == "" || len(v.VIP)+len(v.Deny) > 200 || len(v.Channel) > 64 || (v.PushSummary || v.Daily) && v.Channel == "" {
 		return v, errors.New("invalid hub settings")
 	}
 	if _, err := time.LoadLocation(v.Zone); err != nil {
 		return v, err
+	}
+	if !v.Screening.valid() {
+		return v, errors.New("invalid screening rules")
+	}
+	if _, err := time.Parse("15:04", v.BackupAt); (v.BackupAt != "" && (len(v.BackupAt) != 5 || err != nil)) || v.DrillDays < 0 || v.DrillDays > 30 {
+		return v, errors.New("invalid backup schedule")
 	}
 	seen := map[string]bool{}
 	for _, p := range append(append([]string{}, v.VIP...), v.Deny...) {
@@ -91,6 +108,7 @@ type hubRuntime struct {
 	journal        hubJournal
 	busy           bool
 	ready          bool
+	spacePlan      *spacePlan
 	dir            string
 	inbox          sync.Mutex
 	recordings     string
@@ -152,6 +170,7 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBodyWithLimit(w, r, &next, (1<<20)+1024) {
 			return
 		}
+		next.ApprovedBy = ""
 		if len(next.Value) == 0 || len(next.Value) > 1<<20 || next.Value[0] != '{' {
 			writeError(w, 400, "invalid_argument", "请输入有效的配置对象", "value")
 			return
@@ -186,6 +205,14 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			opts = v
+			if opts.Assistant || opts.Screening.Lookup {
+				opts.approvedBy = api.callApprover(r.Context())
+				if opts.approvedBy == "" {
+					writeError(w, 403, "permission_denied", "请先在 AI 隐私设置中授权线路", "")
+					return
+				}
+				next.ApprovedBy = opts.approvedBy
+			}
 			if opts.Mailbox {
 				api.hub.mu.Lock()
 				available := len(api.hub.customGreeting) > 0
@@ -195,8 +222,12 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			if opts.Assistant && !hubAIReady() {
-				writeError(w, 409, "not_configured", "请先在服务器配置语音服务", "")
+			if opts.Assistant && !api.assistantReady() {
+				writeError(w, 409, "not_configured", "请先在本机配置问候语合成与转写服务", "")
+				return
+			}
+			if opts.Screening.Lookup && spamProvider() == "" {
+				writeError(w, 409, "not_configured", "请先在服务器配置来电识别服务", "")
 				return
 			}
 			if opts.Heartbeat && hubHeartbeatURL() == "" {
@@ -222,6 +253,7 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
+		cur.ApprovedBy = ""
 		if key == "ops" && cur.Revision == 0 {
 			cur.Value, _ = json.Marshal(hubDefaults())
 		}
@@ -254,6 +286,7 @@ func (api *API) hubData(w http.ResponseWriter, r *http.Request) {
 		}
 		h.mu.Unlock()
 	}
+	next.ApprovedBy = ""
 	writeJSON(w, 200, next)
 }
 
@@ -278,6 +311,7 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 		var opt hubOptions
 		opt, err = hubParse(data.Value)
 		if err == nil {
+			opt.approvedBy = data.ApprovedBy
 			h.options = opt
 		}
 	}
@@ -298,6 +332,8 @@ func (api *API) StartHub(ctx context.Context, recordings string) {
 	go api.watchCarrierQueries(ctx)
 	go api.watchUpgrades(ctx)
 	go api.hubWatch(ctx)
+	go api.dailyReports(ctx)
+	go api.watchBackupSchedule(ctx)
 	go api.hubCalls(ctx)
 }
 func (h *hubRuntime) config() hubOptions { h.mu.Lock(); defer h.mu.Unlock(); return h.options }
@@ -316,13 +352,17 @@ func (api *API) hubStatus(w http.ResponseWriter, r *http.Request) {
 	state["backups"] = backups
 	state["backupSummary"] = h.backupSummary(backups)
 	state["localRecordingReady"] = localRecordingBase() != "" && api.recordings != nil && api.settingsSecrets != nil
-	state["inbox"] = api.hubInbox()
+	state["inbox"] = api.visibleInbox(r.Context())
+	state["localAssistantReady"] = api.assistantReady()
+	state["spamLookupReady"] = spamProvider() != ""
+	state["callConsent"] = api.callApprover(r.Context()) != ""
 	writeJSON(w, 200, state)
 }
 func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Action string `json:"action"`
-		Name   string `json:"name,omitempty"`
+		Action  string `json:"action"`
+		Name    string `json:"name,omitempty"`
+		Confirm bool   `json:"confirm,omitempty"`
 	}
 	if !decodeJSONBody(w, r, &input) {
 		return
@@ -358,13 +398,16 @@ func (api *API) hubAction(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		api.hubDiagnose(w, r, input.Action == "inspect")
 		return
+	case "space-preview", "space-clean":
+		api.spaceAction(w, r, input.Action, input.Name, input.Confirm)
+		return
 	case "read":
 		h.mu.Lock()
 		h.journal.ReadAt = time.Now().UnixMilli()
 		h.mu.Unlock()
 		h.persist()
 	case "clear-inbox":
-		if err := api.clearHubInbox(); err != nil {
+		if err := api.removeMatchingNotes(api.noteAccess(r.Context())); err != nil {
 			writeError(w, 503, "store_error", "清空留言失败", "")
 			return
 		}

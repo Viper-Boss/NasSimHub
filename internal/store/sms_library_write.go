@@ -20,7 +20,7 @@ import (
 func (s *Store) MessageLibrary(ctx context.Context, req LibraryRequest, box LibraryBox) (LibraryResult, error) {
 	var empty LibraryResult
 	p, ok := auth.PrincipalFromContext(ctx)
-	if !ok || req.Query.Line != "" && !p.CanAccessLine(req.Query.Line) {
+	if !ok || req.Query.Line != "" && !p.CanAccessLine(req.Query.Line) || req.Correction != nil && req.Action != "brand" {
 		return empty, ErrLibraryInput
 	}
 	switch req.Action {
@@ -33,23 +33,8 @@ func (s *Store) MessageLibrary(ctx context.Context, req LibraryRequest, box Libr
 			return empty, err
 		}
 		return s.readLibrary(ctx, p, f, box)
-	case "rules":
-		if req.Rules == nil || !req.Rules.valid() || len(req.IDs)+len(req.Records) > 0 {
-			return empty, ErrLibraryInput
-		}
-		if box == nil {
-			return empty, ErrLibraryKey
-		}
-		raw, err := json.Marshal(req.Rules)
-		if err != nil {
-			return empty, err
-		}
-		nonce, payload, err := box.Seal(raw, libraryRulesAAD(p.UserID))
-		if err != nil {
-			return empty, ErrLibraryKey
-		}
-		_, err = s.database.ExecContext(ctx, `INSERT INTO sms_library_rules(owner,nonce,payload) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET nonce=excluded.nonce,payload=excluded.payload`, p.UserID, nonce, payload)
-		return LibraryResult{Rules: req.Rules}, err
+	case "rules", "brand", "brands":
+		return s.libraryPreferences(ctx, p, req, box)
 	case "junk", "keep", "auto", "archive", "purge":
 		if req.Rules != nil || len(req.IDs) == 0 || len(req.IDs) > libraryBatch || len(req.Records) > 0 {
 			return empty, ErrLibraryInput

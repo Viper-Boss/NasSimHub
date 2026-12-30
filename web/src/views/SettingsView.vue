@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { guideTitle } from '../i18n/firstRun'
 import { sipText } from '../i18n/sipMessages'
 import { directSubtitle, directTitle } from '../i18n/directEntry'
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
@@ -60,6 +61,7 @@ import { deviceConfigurationResource, deviceConfigurationState, loadDeviceConfig
 import { loadNetwork, networkState } from '../state/network'
 import { showError } from '../state/feedback'
 import { advancedNetworkVisible } from '../state/advancedNetwork'
+import { directory, directoryCopy, type DirectoryLevel } from '../components/settings/directory'
 
 type SettingsSectionDefinition = {
   id: SettingsSection
@@ -126,6 +128,7 @@ const NknNodePanel = defineAsyncComponent(loadNknNodePanel)
 const NknNetworkPanel = defineAsyncComponent(loadNknNetworkPanel)
 const MobileEnrollmentPanel = defineAsyncComponent(() => import('../components/MobileEnrollmentPanel.vue'))
 
+const FirstRunGuide = defineAsyncComponent(() => import('./FirstRunGuide.vue'))
 const route = useRoute()
 // Remounting the panel just reads cached values and discards unsaved input.
 const refreshingDevices = ref(false)
@@ -270,6 +273,18 @@ const sections = computed<SettingsSectionDefinition[]>(() => {
     .filter((section): section is SettingsSectionDefinition => section !== undefined)
 })
 const settingsQuery = ref('')
+const labels = computed(() => directoryCopy(locale.value))
+const level = ref<DirectoryLevel>('all')
+const levels: DirectoryLevel[] = ['all', 'basic', 'advanced']
+function scopeLabel(id: SettingsSection) {
+  const scope = id === 'forwarding' && !isAdmin.value ? ['account'] as const : directory[id].scope
+  return scope.map(k => labels.value[k]).join(' · ')
+}
+function levelLabel(id: SettingsSection) {
+  return directory[id].advanced ? 'advanced' : 'basic'
+}
+const hasAdvanced = computed(() => sections.value.some(s => directory[s.id].advanced))
+watch(hasAdvanced, available => { if (!available) level.value = 'all' })
 const searchInput = ref<HTMLInputElement | null>(null)
 const mobile = window.matchMedia('(max-width: 860px)')
 const compact = ref(mobile.matches)
@@ -299,7 +314,7 @@ const searchAliases = computed<Partial<Record<SettingsSection, string[]>>>(() =>
   devices: ['SIM', 'USB', 'LTE', 'VoLTE']
 }))
 const sectionGroups = computed(() => {
-  const labels: Record<SettingsSectionGroup, string> = {
+  const groupTitles: Record<SettingsSectionGroup, string> = {
     general: t('workspaceRedesign.settings.general'),
     security: t('workspaceRedesign.settings.security'),
     communication: t('workspaceRedesign.communication'),
@@ -309,11 +324,14 @@ const sectionGroups = computed(() => {
   }
   return groupIDs.map(group => ({
     id: group,
-    label: labels[group],
+    label: groupTitles[group],
     sections: sections.value.filter(section => {
       if (settingsSectionGroup(section.id) !== group) return false
+      if (level.value !== 'all' && levelLabel(section.id) !== level.value) return false
       if (!searchTerms.value.length) return true
-      const fields = [labels[group], section.id, section.label, section.description, ...(searchAliases.value[section.id] || [])]
+      const fields = [groupTitles[group], section.id, section.label, section.description,
+        directory[section.id].keywords, labels.value[levelLabel(section.id)], scopeLabel(section.id),
+        ...(searchAliases.value[section.id] || [])]
       const index = normalize(fields.join(' '))
       return searchTerms.value.every(term => index.includes(term))
     })
@@ -503,10 +521,12 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <section class="settings-workspace" :class="{ 'settings-workspace--users': selectedSection === 'users' }">
+  <FirstRunGuide v-if="isAdmin && route.query.guide === '1'" :key="sessionState.userID" />
+  <section v-else class="settings-workspace" :class="{ 'settings-workspace--users': selectedSection === 'users' }">
     <div v-if="showSettingsNav" v-show="!compact || !selectedSection" class="settings-navigation">
       <header class="settings-tools">
         <h1>{{ t('settings.title') }}</h1>
+        <button v-if="isAdmin" class="guide-entry" type="button" @click="router.push('/settings?guide=1')">{{ guideTitle(locale) }}</button>
         <div class="settings-search">
           <Search :size="16" aria-hidden="true" />
           <input
@@ -522,9 +542,17 @@ async function logout(): Promise<void> {
             <X :size="15" />
           </button>
         </div>
+        <div v-if="hasAdvanced" class="settings-levels" role="group" :aria-label="labels.level">
+          <button v-for="key in levels" :key="key" type="button" :aria-pressed="key === level" @click="level = key">
+            {{ labels[key] }}
+          </button>
+        </div>
       </header>
 
       <nav class="workspace-section-nav settings-groups" :aria-label="t('settings.title')">
+        <p v-if="searchTerms.length && sectionGroups.length" role="status">
+          {{ sectionGroups.reduce((count, group) => count + group.sections.length, 0) }} {{ labels.matches }}
+        </p>
         <section v-for="group in sectionGroups" :key="group.id" :aria-labelledby="'settings-group-' + group.id">
           <h2 :id="'settings-group-' + group.id">{{ group.label }}</h2>
           <RouterLink
@@ -538,13 +566,19 @@ async function logout(): Promise<void> {
           >
             <component :is="section.icon" :size="17" aria-hidden="true" />
             <span class="settings-link-copy">
-              {{ section.label }}
+              <span>{{ section.label }}</span>
+              <span class="directory-scope" :aria-label="labels.scope + ' · ' + scopeLabel(section.id)">
+                {{ scopeLabel(section.id) }}
+              </span>
               <small v-if="section.description">{{ section.description }}</small>
             </span>
             <ArrowUpRight v-if="workspacePath(section.id)" class="settings-jump" :size="14" aria-hidden="true" />
           </RouterLink>
         </section>
-        <p v-if="!sectionGroups.length" role="status">{{ t('homesim.settingsNoResults') }}</p>
+        <p v-if="!sectionGroups.length" role="status">
+          {{ t('homesim.settingsNoResults') }}
+          <button v-if="level !== 'all'" class="text-button" type="button" @click="level = 'all'">{{ labels.search }}</button>
+        </p>
       </nav>
       <footer class="settings-account">
         <span class="settings-account__icon"><UserRound :size="19" /></span>
@@ -585,6 +619,7 @@ async function logout(): Promise<void> {
           </button>
           <div class="settings-heading">
             <h2>{{ current.label }}</h2>
+            <span class="directory-scope">{{ labels[levelLabel(current.id)] }} · {{ labels.scope }} · {{ scopeLabel(current.id) }}</span>
             <p v-if="showSettingsNav && current.description">{{ current.description }}</p>
           </div>
           <button v-if="selectedSection === 'devices'" class="secondary-button device-refresh" type="button"
@@ -746,6 +781,7 @@ async function logout(): Promise<void> {
   border-inline-end: 1px solid var(--border);
   background: var(--surface);
 }
+.guide-entry { color: var(--accent); font-weight: 600; min-height: 38px; margin-block-end: 6px; }
 .settings-tools { padding: 20px 16px 12px; }
 .settings-tools h1 { margin: 0 0 16px 4px; font-size: 1.22rem; }
 .settings-search { position: relative; color: var(--muted); }
@@ -778,6 +814,31 @@ async function logout(): Promise<void> {
   color: var(--muted-strong);
 }
 .settings-search button:hover { background: var(--surface-hover); }
+.settings-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 12px;
+  margin-top: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.settings-levels button {
+  overflow-wrap: anywhere;
+  font-size: .78rem;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted-strong);
+  min-height: 34px;
+}
+.settings-levels [aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: var(--elevation-sm);
+  color: var(--accent-strong);
+  font-weight: 650;
+}
+.directory-scope { display: block; margin-top: 3px; color: var(--muted); font-size: .72rem; line-height: 1.4; font-weight: 500; text-wrap: balance; word-break: keep-all; }
+.settings-heading .directory-scope { color: var(--accent-strong); }
 .settings-navigation .settings-groups {
   display: block;
   flex: 1;
@@ -859,7 +920,6 @@ async function logout(): Promise<void> {
 }
 .preferences-content :deep(.settings-preference-row) { padding-block: 12px; }
 .preferences-content :deep(.settings-preference-row:last-child) { border-bottom: 0; }
-.preferences-content :deep(.homesim-appearance-setting) { margin-bottom: 14px; border-radius: 14px; }
 .settings-detail-pane :deep(.security-settings-panel) {
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -953,6 +1013,7 @@ async function logout(): Promise<void> {
   .settings-tools { padding: 14px 14px 8px; }
   .settings-tools h1 { display: none; }
   .settings-search input { height: 44px; font-size: 1rem; }
+  .settings-levels button { min-height: 42px; }
   .settings-navigation .settings-groups { padding-inline: 14px; }
   .settings-groups h2 { padding: 8px 3px; font-size: .8rem; }
   .settings-groups a {
@@ -980,5 +1041,11 @@ async function logout(): Promise<void> {
   .settings-detail-header.with-refresh { display: flex; min-height: 0; padding: 6px 14px; }
   .settings-detail-header :is(.settings-heading, .section-back) { display: none; }
   .settings-detail-pane :deep(.device-detail .device-tabs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) and (max-height: 450px) {
+  .settings-tools { display: flex; align-items: center; gap: 6px; padding-block: 6px; }
+  .settings-levels { margin-top: 0; flex: 1; }
+  .settings-levels button { min-height: 36px; }
+  .settings-search { flex: 1; min-width: 0; }
 }
 </style>

@@ -1,4 +1,8 @@
 const zh={
+  scheduled:'自动备份', backupTime:'每日时间，留空则每 24 小时执行', incremental:'文件级增量备份',
+  incHint:'增量目录不压缩，复用未变化的备份文件。不支持硬链接时复制文件。显示逻辑大小，实际占用以存储系统为准。',
+  reuse:'复用文件', drillDays:'自动演练间隔（天，0 关闭，最多 30 天）',drillHint:'启用后首次检查最新备份，此后按间隔在临时目录演练，不覆盖现有数据。失败记录在运维时间线，启用监测并设置渠道后可推送。',
+  lastDrill:'最近恢复演练', autoDrill:'自动',manualDrill:'手动', preview:'恢复内容预览（来自清单，未重新校验）', rotate:'下一份备份校验通过后预计移除',settingsCount:'配置文件', waitingBackup:'暂无备份可供演练',
   actions:'可能需要处理',customClip:'独立语音信箱',pushNotice:'有新留言时推送提醒（不含内容）',localOnly:'仅用本机服务转写留言',listen:'收听留言',audioOnly:'音频已保存，可直接收听',
   maintenanceWindow:'限制自动维护时段',windowStart:'开始时间',windowEnd:'结束时间',windowHint:'按下方时区每天执行，可跨午夜。飞牛和棒子自动升级、异常模组自动重启仅在窗口内开始。通话、备份或语音任务进行中会延后，已提交的升级继续核验。手动操作单独确认。',
   title:'网关守护',live:'正在监测',off:'未启用',updated:'采样于',refresh:'刷新',absent:'开启监测并保存后，每分钟采样一次。',on:'已连接',offline:'未连接',empty:'暂无记录',agent:'设备代理',bt:'蓝牙绑定',peers:'直连',lines:'条线路',signals:'信号变化',noSignal:'等待模组上报信号',window:'最近 120 个样本',monitor:'持续监测',monitorHint:'连续两次异常才提醒。记录仅保留最近 150 项，关闭网页后仍运行。',temp:'温度阈值 °C',ram:'内存阈值 %',disk:'磁盘阈值 %',repair:'自动重启故障模组',repairHint:'仅处理连续 5 次故障、无线电已启用且无通话的模组。每小时最多一次，会短暂中断该模组的网络。',times:'次 / 24 小时',
@@ -7,6 +11,10 @@ const zh={
   keepLimit:'保留上限',archiveCount:'当前份数',totalSize:'总体积',lastFail:'上次失败',verifiedTag:'含校验清单',noManifest:'未含清单',recIndex:'已完成录音索引',recFiles:'归档音频',recMissing:'缺失文件',verifyBtn:'校验恢复',verifyOk:'恢复校验通过',verifyBad:'恢复校验未通过',verifyErr:'备份校验失败，请检查归档完整性或版本兼容性',contactsLbl:'联系人',messagesLbl:'短信',callsLbl:'通话',playableLbl:'容器校验通过',reauthHint:'新 NAS 恢复后需重新授权',migrationNote:'迁移提示'
 }
 const en:typeof zh={
+  scheduled:'Automatic backups',backupTime:'Daily time, blank for every 24 hours',incremental:'File-level incremental backups',
+  incHint:'Uncompressed snapshots reuse unchanged files. Files are copied if hard links are unavailable. Sizes are logical, actual disk usage varies.',
+  reuse:'Files reused',drillDays:'Days between automatic drills (0 off, up to 30)',drillHint:'Test the latest backup immediately and at each interval in a temporary directory. Live data stays intact. Failures appear in events and can be sent when monitoring and a destination are enabled.',
+  lastDrill:'Last restore drill',autoDrill:'Automatic',manualDrill:'Manual',preview:'Restore preview from manifest, pending verification',rotate:'Expected removal after the next successful backup',settingsCount:'Settings files',waitingBackup:'No backup available for a drill',
   actions:'Possible action items',customClip:'Standalone voicemail',pushNotice:'Notify on new voicemail without its contents',localOnly:'Transcribe voicemail on this NAS only',listen:'Listen',audioOnly:'Audio is ready to play',
   maintenanceWindow:'Limit automatic maintenance',windowStart:'Start time',windowEnd:'End time',windowHint:'Daily in the time zone below. May span midnight. NAS and stick auto-updates and automatic modem recovery start only in this window. Calls, backups or voice tasks defer new work. Submitted updates remain under observation. Manual actions have separate confirmation.',
  title:'Gateway health',live:'Monitoring',off:'Off',updated:'Sampled',refresh:'Refresh',absent:'Enable and save monitoring for minute-by-minute samples.',on:'Connected',offline:'Disconnected',empty:'No history',agent:'Host agent',bt:'Bluetooth',peers:'direct',lines:'lines',signals:'Signal history',noSignal:'Waiting for signal data',window:'Last 120 samples',monitor:'Monitor continuously',monitorHint:'Alerts follow two consecutive failures. The last 150 events remain available when the browser closes.',temp:'Temperature °C',ram:'Memory %',disk:'Disk %',repair:'Restart failed modems',repairHint:'Requires 5 failed samples, radio enabled and no calls. At most once an hour. May interrupt connectivity.',times:'per 24 h',

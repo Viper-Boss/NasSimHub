@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -290,7 +289,7 @@ func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 		clip := greetingID
 		if req.ID != greetingID {
 			found := false
-			for _, n := range api.hubInbox() {
+			for _, n := range api.visibleInbox(r.Context()) {
 				if n.VoiceID == req.ID && req.ID != "" {
 					found = true
 					clip = n.VoiceID
@@ -312,7 +311,7 @@ func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(audio)
 		return
 	case "delete":
-		if req.ID == greetingID || req.ID == "" || api.deleteVoiceNote(req.ID) != nil {
+		if req.ID == greetingID || req.ID == "" || api.deleteVoiceNote(r.Context(), req.ID) != nil {
 			writeError(w, 409, "not_found", "留言不存在或删除失败", "")
 			return
 		}
@@ -322,7 +321,7 @@ func (api *API) voicemailRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
-func (api *API) deleteVoiceNote(id string) error {
+func (api *API) deleteVoiceNote(ctx context.Context, id string) error {
 	h := &api.hub
 	h.inbox.Lock()
 	defer h.inbox.Unlock()
@@ -331,7 +330,7 @@ func (api *API) deleteVoiceNote(id string) error {
 		return e
 	}
 	for i, n := range notes {
-		if n.VoiceID == id {
+		if n.VoiceID == id && api.noteAccess(ctx)(n) {
 			if voiceName(n.VoiceID) == "" || n.VoiceID == greetingID {
 				return errVoice
 			}
@@ -359,15 +358,21 @@ func (api *API) finishVoice(n hubNote) error {
 	return errVoice
 }
 
-func (api *API) storeVoicemail(ctx context.Context, call string, wav []byte, opt hubOptions) {
+func (api *API) storeVoicemail(ctx context.Context, call, line string, wav []byte, opt hubOptions) {
 	h := &api.hub
+	if opt.Assistant && (!h.config().Assistant || !api.callAuthorized(ctx, opt.approvedBy, line)) {
+		return
+	}
 	id := uuid.NewString()
 	n := hubNote{At: time.Now().UnixMilli(), Call: call, VoiceID: id, Source: "来电留言"}
+	if opt.Assistant {
+		n.Owner, n.Line = opt.approvedBy, line
+	}
 	if err := api.writeVoice(id, wav); err != nil {
 		h.event("warning", "留言音频未能写入，请检查存储")
 		return
 	}
-	if err := api.saveNote(n); err != nil {
+	if err := api.saveNoteFor(ctx, n); err != nil {
 		_ = api.removeVoice(id)
 		h.event("warning", "语音留言保存失败")
 		return
@@ -378,13 +383,32 @@ func (api *API) storeVoicemail(ctx context.Context, call string, wav []byte, opt
 		return
 	}
 	if opt.Assistant || opt.LocalVoiceASR {
+		if opt.Assistant {
+			task, done, ok := api.startAI(ctx, opt.approvedBy)
+			if !ok {
+				h.event("warning", "本机转写繁忙，请收听原始留言")
+				return
+			}
+			defer done()
+			ctx = task
+			if !api.callAuthorized(ctx, opt.approvedBy, line) {
+				return
+			}
+		}
 		h.mu.Lock()
 		h.jobs[id] = true
 		h.mu.Unlock()
 		defer func() { h.mu.Lock(); delete(h.jobs, id); h.mu.Unlock() }()
-		result, e := analyzeRecording(ctx, call, n.Source, "message.wav", wav, opt.LocalVoiceASR)
+		result, e := analyzeRecording(ctx, call, n.Source, "message.wav", wav, true)
+		if opt.Assistant && (ctx.Err() != nil || !h.config().Assistant || !api.callAuthorized(ctx, opt.approvedBy, line)) {
+			return
+		}
 		if e == nil {
+			if opt.Assistant && result.Summary == "" {
+				result.Summary = safeBrief(result.Transcript)
+			}
 			result.VoiceID = id
+			result.Owner, result.Line = n.Owner, n.Line
 			result.At = n.At
 			if api.finishVoice(result) != nil {
 				return
@@ -398,8 +422,8 @@ func (api *API) storeVoicemail(ctx context.Context, call string, wav []byte, opt
 	if !live.answering() || live.Channel != opt.Channel || opt.Channel == "" {
 		return
 	}
-	if opt.PushSummary && live.PushSummary && opt.Assistant && live.Assistant && strings.TrimSpace(n.Summary) != "" && !live.quiet(time.Now()) {
-		api.hubPush(ctx, opt.Channel, "NasSimHub 来电摘要", safeBrief(n.Summary))
+	if opt.PushSummary && live.PushSummary && opt.Assistant && live.Assistant && !live.quiet(time.Now()) {
+		api.hubPush(ctx, opt.Channel, "NasSimHub 来电摘要", assistantNotice(n))
 	} else if opt.VoiceNotify && live.VoiceNotify {
 		h.enqueueNotice(live, []string{"收到一条新语音留言，请在语音信箱收听。"}, time.Now())
 	}

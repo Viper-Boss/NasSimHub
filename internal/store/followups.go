@@ -92,7 +92,7 @@ func followupDetail(ctx context.Context, now int64, ref FollowupRef) (string, []
 	args := []any{p.UserID, now, ref.ID}
 	var source string
 	if ref.Kind == "call" || ref.Kind == "missed" {
-		scope, lines, _ := principalLineScope(ctx, "ch.line_id")
+		scope, lines, _ := principalLineScope(auth.ForPermission(ctx, auth.Calls), "ch.line_id")
 		args = append(args, lines...)
 		source = `
  SELECT CASE WHEN ` + missedCallFilter + ` THEN 'missed' ELSE 'call' END,
@@ -102,7 +102,7 @@ func followupDetail(ctx context.Context, now int64, ref FollowupRef) (string, []
    ON f.owner=` + viewerUserIDSQL + ` AND f.call_id=ch.id
  WHERE ch.id=? AND ` + endedCallSQL + ` AND ` + scope
 	} else {
-		scope, lines, _ := principalLineScope(ctx, "m.line_id")
+		scope, lines, _ := principalLineScope(auth.ForPermission(ctx, auth.SMS), "m.line_id")
 		args = append(args, lines...)
 		source = `
  SELECT CASE WHEN ` + failedSMSSQL + ` THEN 'failed' ELSE 'message' END,
@@ -122,9 +122,9 @@ func followupDetail(ctx context.Context, now int64, ref FollowupRef) (string, []
 // No copies of phone numbers, SMS bodies or contact names are persisted here.
 func followupSource(ctx context.Context, now int64, selected bool) (string, []any) {
 	p, _ := auth.PrincipalFromContext(ctx)
-	threads, threadArgs, _ := principalLineScope(ctx, "sc.line_id")
-	sms, smsArgs, _ := principalLineScope(ctx, "m.line_id")
-	calls, callArgs, _ := principalLineScope(ctx, "ch.line_id")
+	threads, threadArgs, _ := principalLineScope(auth.ForPermission(ctx, auth.SMS), "sc.line_id")
+	sms, smsArgs, _ := principalLineScope(auth.ForPermission(ctx, auth.SMS), "m.line_id")
+	calls, callArgs, _ := principalLineScope(auth.ForPermission(ctx, auth.Calls), "ch.line_id")
 	manual := calls
 	saved, failed := sms, sms
 	if selected {
@@ -305,7 +305,10 @@ func (s *Store) followupsAt(ctx context.Context, req FollowupRequest, now time.T
 // deletions, not the grants in effect when the reminder was scheduled.
 func (s *Store) followupClock(ctx context.Context, p auth.Principal, now int64) (FollowupResult, error) {
 	out := FollowupResult{NowMS: now}
-	scope, lines, _ := principalLineScope(ctx, "COALESCE(ch.line_id,m.line_id)")
+	sms, lines, _ := principalLineScope(auth.ForPermission(ctx, auth.SMS), "m.line_id")
+	calls, other, _ := principalLineScope(auth.ForPermission(ctx, auth.Calls), "ch.line_id")
+	scope := "((" + sms + ") OR (" + calls + "))"
+	lines = append(lines, other...)
 	args := append([]any{now, now, now, p.UserID}, lines...)
 	err := s.database.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE f.due_ms<=?),
 		COALESCE(MAX(f.due_ms) FILTER (WHERE f.due_ms<=?),0),
@@ -314,10 +317,7 @@ func (s *Store) followupClock(ctx context.Context, p auth.Principal, now int64) 
 		LEFT JOIN sms m ON m.id=f.sms_id
 		LEFT JOIN call_history ch ON ch.id=f.call_id
 		WHERE f.owner=? AND f.done=0 AND f.due_ms>0 AND `+scope+`
-		AND ((m.id IS NOT NULL AND m.deleted_at IS NULL AND
-		  (f.kind='message' OR (`+failedSMSSQL+`)))
-		  OR (f.kind='call' AND `+endedCallSQL+`)
-		  OR (f.kind='missed' AND `+missedCallFilter+`))`, args...).Scan(&out.DueCount, &out.LatestMS, &out.NextMS)
+		AND `+validReminderSource, args...).Scan(&out.DueCount, &out.LatestMS, &out.NextMS)
 	return out, err
 }
 

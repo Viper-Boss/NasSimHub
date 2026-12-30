@@ -139,17 +139,25 @@ func (r *Runtime) sendRelayed(ctx context.Context, id string, m message) (answer
 	}
 	var result answer
 	if p.NKNAddress != "" && r.relayAddress() != "" {
+		start := time.Now()
 		if e, err := r.overNKN(ctx, p, number, data); err == nil && p.channel.unwrap(e, &result) == nil {
+			if m.Kind == kindEvent || m.Kind == kindProbe {
+				r.routeResult(id, "nkn", start)
+			}
 			r.contacted(id, "", true)
 			return result, nil
 		}
 	}
 	for _, conn := range r.others(id) {
+		start := time.Now()
 		carried, err := request(ctx, conn, message{Kind: kindRelay, Peer: id, Data: data})
 		var e envelope
 		if err != nil || !carried.OK || json.Unmarshal(carried.Data, &e) != nil ||
 			!e.Answer || e.ID != number || p.channel.unwrap(e, &result) != nil {
 			continue
+		}
+		if m.Kind == kindEvent || m.Kind == kindProbe {
+			r.routeResult(id, "peer", start)
 		}
 		r.contacted(id, "", true)
 		return result, nil

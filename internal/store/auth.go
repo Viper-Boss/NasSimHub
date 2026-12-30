@@ -518,7 +518,7 @@ func (s *Store) UserSessionByTokenDigest(
 
 	rows, err := s.database.QueryContext(
 		ctx,
-		`SELECT line_id
+		`SELECT line_id,permissions
 		 FROM modemdeck_user_lines
 		 WHERE user_id = ?
 		 ORDER BY line_id`,
@@ -530,10 +530,17 @@ func (s *Store) UserSessionByTokenDigest(
 	defer rows.Close()
 	for rows.Next() {
 		var lineID string
-		if err := rows.Scan(&lineID); err != nil {
+		var mask int
+		if err := rows.Scan(&lineID, &mask); err != nil {
 			return auth.UserSessionRecord{}, auth.Principal{}, false, fmt.Errorf("scan user line access: %w", err)
 		}
 		principal.AllowedLineIDs = append(principal.AllowedLineIDs, lineID)
+		if mask != auth.AllLinePermissions {
+			if principal.LinePermissions == nil {
+				principal.LinePermissions = map[string]int{}
+			}
+			principal.LinePermissions[lineID] = mask
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return auth.UserSessionRecord{}, auth.Principal{}, false, fmt.Errorf("iterate user line access: %w", err)

@@ -57,6 +57,31 @@ async function directory(path = '/settings', mobile = false) {
   return { wrapper, router }
 }
 
+it('shows each permitted entry once, filters by level and searches scope plus setting aliases', async () => {
+  const { wrapper } = await directory()
+  const list = () => wrapper.findAll('.settings-groups a')
+  const links = list().map(a => a.attributes('href'))
+  expect(new Set(links).size).toEqual(links.length)
+  const levels = wrapper.findAll('.settings-levels button')
+  await levels[1]!.trigger('click')
+  const basic = list().map(a => a.attributes('href'))
+  expect(basic).toContain('/settings/preferences')
+  expect(basic).not.toContain('/settings/users')
+  const search = wrapper.get('input[type=search]')
+  await search.setValue('OLED 当前账号')
+  expect(list()).toHaveLength(1)
+  expect(list()[0]!.text()).toContain('本机浏览器')
+  await levels[2]!.trigger('click')
+  expect(list()).toHaveLength(0)
+  await search.setValue('全局 分机')
+  expect(list().some(item => item.attributes('href')?.startsWith('/devices/sip'))).toBe(true)
+  await search.setValue('')
+  const advanced = list().map(a => a.attributes('href'))
+  expect(advanced).toContain('/settings/users')
+  expect(advanced.length + basic.length).toBe(links.length)
+  expect(advanced.some(href => basic.includes(href))).toBe(false)
+})
+
 it('searches all visible groups, normalizes keywords and returns to settings from a shortcut', async () => {
   const { wrapper, router } = await directory()
   const search = wrapper.get('input[type=search]')

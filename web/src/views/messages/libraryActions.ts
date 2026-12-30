@@ -8,7 +8,6 @@ import {
   dayBoundary,
   expireCodes,
   exportMessages,
-  groupMessages,
   importMessages,
   type LibraryRow,
   type LibraryView,
@@ -34,6 +33,7 @@ const blank = (view: LibraryView, line: string): LibraryQuery => ({
   line_id: line,
   keyword: '',
   sender: '',
+  contact: '',
   since: '',
   before: '',
   min: '',
@@ -127,7 +127,6 @@ export function useLibrary(line: string, initial: LibraryView, close: () => void
     }
   })
   const visible = computed(() => rows.value)
-  const grouped = computed(() => groupMessages(visible.value, query.view, similar.value))
   const active = computed(() => !dirty.value && !busy.value && (!!rows.value.length || !!cursor.value))
   const validCode = (row: LibraryRow) => !!row.details.code && !!countdown(row.expires, serverTime())
   async function call(cmd: LibraryCommand) {
@@ -242,6 +241,13 @@ export function useLibrary(line: string, initial: LibraryView, close: () => void
     work(async () => {
       await call({ action, ids: [row.id] })
       await read()
+    })
+  const correct = (correction: Extract<LibraryCommand, { action: 'brand' }>['correction'],
+    apply: (result: NonNullable<Awaited<ReturnType<typeof call>>['brands']>) => void) =>
+    work(async () => {
+      const result = await call({ action: 'brand', correction })
+      apply(result.brands || [])
+      notice.value = w('saved')
     })
   function toggle(id: string) {
     if (chosen.has(id)) chosen.delete(id)
@@ -368,7 +374,7 @@ export function useLibrary(line: string, initial: LibraryView, close: () => void
     applied,
     cursor,
     scanned,
-    groups: grouped,
+    correct,
     editing,
     form,
     expanded,

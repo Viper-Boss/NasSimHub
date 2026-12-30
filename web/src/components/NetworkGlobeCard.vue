@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAmbientMotion } from '../composables/useAmbientMotion'
 import { useI18n } from 'vue-i18n'
 import { globeCanvasLabel, globeScopeNote, networkCardLabels } from '../i18n/networkCardNotes'
 import { buildGlobe, type SpherePoint } from './networkGlobeGeometry'
@@ -77,9 +78,6 @@ async function load(): Promise<void> {
   }
 }
 
-const reducedMotion = typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const nknActive = computed(() => nknState.value === 'active')
 // Only a routing table with peers in it can carry a lookup. "isolated" means
@@ -87,6 +85,7 @@ const nknActive = computed(() => nknState.value === 'active')
 const dhtReady = computed(() => dht.value?.state === 'ready')
 
 const canvas = ref<HTMLCanvasElement | null>(null)
+const reducedMotion = useAmbientMotion(canvas)
 // Sampled once. The land test is a point against a dozen polygons, and doing
 // it per frame for five thousand points is the one thing here expensive enough
 // to drop frames on a NAS-class browser.
@@ -150,6 +149,10 @@ function render(): void {
 }
 
 function tick(now: number): void {
+  if (lastFrameAt && now - lastFrameAt < 1000 / 30) {
+    frame = requestAnimationFrame(tick)
+    return
+  }
   // Seconds, clamped: a tab that was in the background for a minute must not
   // jump the globe a minute forward when it comes back.
   if (lastFrameAt) time += Math.min((now - lastFrameAt) / 1000, 0.05)
@@ -160,6 +163,14 @@ function tick(now: number): void {
 
 let observer: ResizeObserver | undefined
 
+function refreshMotion() {
+  if (frame) cancelAnimationFrame(frame)
+  lastFrameAt = 0
+  if (reducedMotion.value) render()
+  else frame = requestAnimationFrame(tick)
+}
+watch(reducedMotion, refreshMotion)
+
 onMounted(() => {
   void load()
   timer = setInterval(() => { void load() }, 60_000)
@@ -169,8 +180,7 @@ onMounted(() => {
   }
   // A reader who asked for no motion gets the picture, still. It carries the
   // same information -- the information is in the figures and the rows.
-  if (reducedMotion) render()
-  else frame = requestAnimationFrame(tick)
+  refreshMotion()
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
@@ -179,7 +189,7 @@ onBeforeUnmount(() => {
 })
 
 // Repaint when the state changes, so a still picture still follows the channel.
-watch(nknActive, () => { if (reducedMotion) render() })
+watch(nknActive, () => { if (reducedMotion.value) render() })
 
 const stateLabel = computed(() => {
   switch (nknState.value) {

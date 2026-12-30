@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import {
   KeyRound,
   LoaderCircle,
@@ -39,7 +39,17 @@ import SettingsLoadBoundary from './settings/SettingsLoadBoundary.vue'
 import SettingsMasterDetail from './settings/SettingsMasterDetail.vue'
 import SettingsResourceStatus from './settings/SettingsResourceStatus.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const MemberAudit = defineAsyncComponent(()=>import('./MemberAudit.vue'))
+const zh=computed(()=>locale.value.startsWith('zh'))
+import { grantNames, grantHint } from '../i18n/memberAudit'
+const grantLabels=computed(()=>grantNames(zh.value))
+const grants=ref(new Map<string,number>())
+function setGrant(line:string,bit:number,enabled:boolean){
+  const mask=grants.value.get(line)??0
+  grants.value.set(line,enabled?mask|bit:mask&~bit)
+}
+const grantPayload=computed(()=>Object.fromEntries(lineIDs.value.map(line=>[line,grants.value.get(line)??0])))
 const route = useRoute()
 const router = useRouter()
 const users = ref<UserAccount[]>([])
@@ -119,6 +129,7 @@ const formChanged = computed(() => {
     enabled.value !== user.enabled ||
     iosPairingEnabled.value !== user.ios_pairing_enabled ||
     currentLines.length !== savedLines.length ||
+    currentLines.some(id=>grantPayload.value[id] !== (user.line_permissions?.[id]??15)) ||
     currentLines.some((id, index) => id !== savedLines[index])
   )
 })
@@ -143,6 +154,7 @@ function applyUser(user?: UserAccount): void {
   enabled.value = user?.enabled ?? true
   iosPairingEnabled.value = user?.ios_pairing_enabled ?? false
   lineIDs.value = [...(user?.line_ids || [])]
+  grants.value=new Map(lineIDs.value.map(line=>[line,user?.line_permissions?.[line]??15]))
   saveError.value = ''
 }
 
@@ -172,6 +184,7 @@ function startCreate(): void {
 
 function toggleLine(id: string, checked: boolean): void {
   if (saving.value || selectedUser.value?.role === 'admin') return
+  if (checked&&!grants.value.has(id)) grants.value.set(id,1)
   lineIDs.value = checked
     ? [...new Set([...lineIDs.value, id])]
     : lineIDs.value.filter(value => value !== id)
@@ -227,6 +240,7 @@ async function submit(): Promise<void> {
           username: username.value,
           password: password.value,
           ios_pairing_enabled: iosPairingEnabled.value,
+          ...(lineIDs.value.length ? { line_permissions: grantPayload.value } : {}),
           line_ids: lineIDs.value
         })
       : editableUser.value
@@ -234,6 +248,7 @@ async function submit(): Promise<void> {
             username: username.value,
             enabled: enabled.value,
             ios_pairing_enabled: iosPairingEnabled.value,
+            ...(editableUser.value.role==='member'?{line_permissions:grantPayload.value}:{}),
             line_ids: lineIDs.value,
             revision: editableUser.value.revision
           })
@@ -674,7 +689,18 @@ onMounted(() => {
                 :disabled="saving"
                 @toggle-line="toggleLine"
               />
+              <template v-if="creating || selectedUser?.role==='member'">
+                <p v-if="lineIDs.length">{{ grantHint(zh) }}</p>
+                <fieldset v-for="id in lineIDs" :key="id" class="member-grants" :disabled="saving">
+                  <legend>{{lineForID(id) ? lineLabel(lineForID(id)!) : t('users.unknownLine')}}</legend>
+                  <label v-for="(label,index) in grantLabels" :key="index">
+                    <input type="checkbox" class="ui-check" :checked="Boolean((grants.get(id)??0)&(1<<index))"
+                      @change="setGrant(id,1<<index,($event.target as HTMLInputElement).checked)">{{label}}
+                  </label>
+                </fieldset>
+              </template>
             </fieldset>
+            <MemberAudit v-if="!creating && selectedUser" :key="selectedUser.id" :user="selectedUser" :users="users" :dirty="formChanged||saving" @revoked="load" />
 
             <footer
               v-if="creating || selectedUser"
@@ -788,6 +814,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.member-grants { display: flex; flex-wrap: wrap; gap: .7rem 1rem; padding: .75rem; border: 1px solid var(--border); border-radius: .75rem; min-width:0; }
+.member-grants label { display: flex; align-items: center; gap: .35rem; }
+.member-grants legend { font-weight: 600; overflow-wrap: anywhere; }
 .user-row > span:nth-child(2) {
   display: flex;
   min-width: 0;

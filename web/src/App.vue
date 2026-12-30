@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import ApplicationUpdateBar from './components/ApplicationUpdateBar.vue'
-import ConfirmationDialog from './components/ConfirmationDialog.vue'
+import { defineAsyncComponent } from 'vue'
+import { answerConfirmation, confirmationState } from './state/confirmation'
 import FeedbackHost from './components/FeedbackHost.vue'
+
+// The confirmation UI is only needed for an explicit request. A missing
+// chunk after an update must leave the requested operation unapproved.
+const ConfirmationDialog = defineAsyncComponent({
+  loader: () => import('./components/ConfirmationDialog.vue'),
+  onError(_error, _retry, fail) {
+    answerConfirmation(false)
+    fail()
+  }
+})
 </script>
 
 <template>
@@ -14,6 +25,8 @@ import FeedbackHost from './components/FeedbackHost.vue'
     </Transition>
   </RouterView>
   <ApplicationUpdateBar />
-  <ConfirmationDialog />
+  <template v-if="confirmationState.request">
+    <ConfirmationDialog />
+  </template>
   <FeedbackHost />
 </template>

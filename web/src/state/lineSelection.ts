@@ -144,6 +144,7 @@ export function resolveLineChoice(
   options: {
     contextKey?: string
     preferredLineID?: string
+    ruleLineID?: string
     number?: string
     requireKnownLine?: boolean
   } = {}
@@ -155,7 +156,8 @@ export function resolveLineChoice(
   for (const candidate of [
     options.preferredLineID,
     options.contextKey,
-    contact?.preferred_line_id
+    contact?.preferred_line_id,
+    options.ruleLineID
   ]) {
     const id = candidate?.trim()
     if (!id) continue

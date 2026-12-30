@@ -15,6 +15,16 @@ let request = 0
 
 export const appearance = ref<Appearance>('dark')
 export const skin = ref<Skin>('classic')
+export type DisplayMode = Appearance | 'system' | 'oled'
+export const displayMode = ref<DisplayMode>('dark')
+export const accents = ['default', 'ocean', 'jade', 'violet', 'rose'] as const
+export type Accent = typeof accents[number]
+export const accent = ref<Accent>('default')
+export const reduceMotion = ref(false)
+const systemDark = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: dark)') : null
+systemDark?.addEventListener('change', () => {
+  if (displayMode.value === 'system') applyAppearance()
+})
 
 function read(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -27,17 +37,28 @@ const skinModeKey = () => skin.value === 'classic' ? modeKey : modeKey + '.' + s
 
 function applyAppearance(): void {
   const { dataset } = document.documentElement
+  const mode = displayMode.value
+  appearance.value = mode === 'system' ? (systemDark?.matches ? 'dark' : 'light') : mode === 'oled' ? 'dark' : mode
+  if (mode === 'oled') dataset.oled = 'true'
+  else delete dataset.oled
+  if (accent.value === 'default') delete dataset.accent
+  else dataset.accent = accent.value
+  if (reduceMotion.value) dataset.motion = 'reduce'
+  else delete dataset.motion
+  if (mode === 'oled' || accent.value !== 'default' || reduceMotion.value) {
+    void import('../styles/display.css').catch(() => { /* retain the base skin offline */ })
+  }
   dataset.theme = appearance.value
   if (skin.value === 'classic') delete dataset.skin
   else dataset.skin = skin.value
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', look[appearance.value])
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'oled' ? '#000000' : look[appearance.value])
 }
 
 function show(id: Skin, next: Look): void {
   skin.value = id
   look = next
   const saved = read(skinModeKey())
-  appearance.value = saved === 'light' || saved === 'dark' ? saved : look.mode
+  displayMode.value = saved === 'light' || saved === 'dark' || saved === 'system' || saved === 'oled' ? saved : look.mode
   applyAppearance()
 }
 
@@ -57,6 +78,9 @@ export async function setSkin(id: Skin): Promise<boolean> {
 
 /** Settles once the saved skin is on screen; never rejects. */
 export async function initializeAppearance(): Promise<void> {
+  const color = read('homesim.accent')
+  accent.value = accents.find(id => id === color) ?? 'default'
+  reduceMotion.value = read('homesim.motion') === 'reduce'
   show('classic', classic)
   const saved = read(skinKey)
   if (saved && saved !== 'classic') {
@@ -71,7 +95,23 @@ export async function initializeAppearance(): Promise<void> {
 }
 
 export function toggleAppearance(): void {
-  appearance.value = appearance.value === 'dark' ? 'light' : 'dark'
+  setMode(appearance.value === 'dark' ? 'light' : 'dark')
+}
+
+export function setMode(mode: DisplayMode): void {
+  displayMode.value = mode
+  write(skinModeKey(), mode)
   applyAppearance()
-  write(skinModeKey(), appearance.value)
+}
+
+export function setAccent(value: Accent): void {
+  accent.value = value
+  write('homesim.accent', value)
+  applyAppearance()
+}
+
+export function setReduceMotion(value: boolean): void {
+  reduceMotion.value = value
+  write('homesim.motion', value ? 'reduce' : 'system')
+  applyAppearance()
 }

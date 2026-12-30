@@ -17,6 +17,7 @@ func TestNKNChatIsAdministratorOnly(t *testing.T) {
 
 	member := harness.aliceClient()
 	for _, request := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/nkn/chat/preferences", `{"action":"read"}`},
 		{http.MethodGet, "/api/v1/nkn/chat/messages", ""},
 		{http.MethodGet, "/api/v1/nkn/chat/messages?attachment=1234", ""},
 		{http.MethodPost, "/api/v1/nkn/chat/clear", "{}"},

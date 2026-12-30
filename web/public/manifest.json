@@ -7,6 +7,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "shortcuts": [
+    { "name": "短信收件箱", "url": "/messages" },
+    { "name": "未接来电", "url": "/calls?filter=missed" },
+    { "name": "通信待办", "url": "/center/followups" }
+  ],
   "theme_color": "#090f1c",
   "background_color": "#090f1c",
   "icons": [

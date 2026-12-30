@@ -26,6 +26,7 @@ type integrationBackend struct {
 	accept         string
 	transferred    string
 	staleHangup    bool
+	returnedOwner  string
 	dtmf           int
 }
 
@@ -102,7 +103,7 @@ func (b *integrationBackend) Dial(_ context.Context, id airsimgw.Identity, numbe
 func (b *integrationBackend) CallAction(_ context.Context, id airsimgw.Identity, callID, action, _, _ string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if action == "hangup" && callID == b.transferred {
+	if action == "hangup" && callID == b.transferred && (b.returnedOwner == "" || b.returnedOwner != id.PairingID) {
 		b.staleHangup = true
 	}
 	if action == "dtmf" {
@@ -199,7 +200,7 @@ func (p *integrationPCM) WriteUplink(_ context.Context, frame []byte) error {
 	return nil
 }
 
-// This opt-in test drives a real loopback Asterisk fixture and two real SIP
+// This opt-in test drives a real loopback Asterisk fixture and four SIP
 // protocol clients. The cellular leg is simulated so it incurs no phone calls.
 func TestAsteriskCellularGateway(t *testing.T) {
 	root := os.Getenv("NASSIMHUB_SIP_TEST_ROOT")
@@ -207,7 +208,7 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	if root == "" || client == "" {
 		t.Skip("requires isolated Asterisk fixture")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	trigger := filepath.Join(root, "incoming-trigger")
 	b := &integrationBackend{active: map[string]airsimgw.Call{}, owners: map[string]string{}, uplink: map[string]int{}, accept: trigger + ".accept"}
@@ -243,22 +244,103 @@ func TestAsteriskCellularGateway(t *testing.T) {
 		for ctx.Err() == nil {
 			if _, err := os.Stat(trigger); err == nil {
 				b.incoming()
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		// Simulate a carrier dropping an established call. The desk phone
+		// sends no hangup, and the transferred SIM A must remain untouched.
+		for ctx.Err() == nil {
+			if _, err := os.Stat(trigger + ".drop-b"); err == nil {
+				b.mu.Lock()
+				for id, call := range b.active {
+					if call.LineID == "sim-b" && call.Phase == "active" {
+						delete(b.active, id)
+						delete(b.owners, id)
+					}
+				}
+				b.mu.Unlock()
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
 	command := exec.CommandContext(ctx, "python3", client, trigger)
+	reverseDone := make(chan error, 1)
+	go func() {
+		for {
+			if _, e := os.Stat(trigger + ".return"); e == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		b.mu.Lock()
+		call := b.transferred
+		b.mu.Unlock()
+		move := func(ctx context.Context, id airsimgw.Identity) (airsimgw.PCMStream, error) {
+			b.mu.Lock()
+			if b.owners[call] != "test-client" || b.active[call].LineID != id.LineID || b.staleHangup {
+				b.mu.Unlock()
+				return nil, airsimgw.ErrConflict
+			}
+			b.returnedOwner = id.PairingID
+			b.owners[call] = id.PairingID
+			b.mu.Unlock()
+			return b.AttachPCM(ctx, id, call)
+		}
+		if err := m.TransferToDesk(ctx, "sim-a", call, "203", move); err == nil {
+			reverseDone <- errors.New("rejected SIP leg took control")
+			return
+		}
+		b.mu.Lock()
+		intact := b.returnedOwner == "" && b.owners[call] == "test-client" && b.active[call].LineID == "sim-a"
+		b.mu.Unlock()
+		if !intact {
+			reverseDone <- errors.New("rejection lost original call")
+			return
+		}
+		if err := m.TransferToDesk(ctx, "sim-a", call, "201", move); err != nil {
+			reverseDone <- err
+			return
+		}
+		for {
+			if _, e := os.Stat(trigger + ".end-return"); e == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		b.mu.Lock()
+		delete(b.active, call)
+		delete(b.owners, call)
+		b.mu.Unlock()
+		reverseDone <- nil
+	}()
 	command.Env = append(os.Environ(), "SIP_FIXTURE_GUEST_PASSWORD="+issued["203"], "SIP_FIXTURE_FOURTH_PASSWORD="+issued["204"])
 	output, err := command.CombinedOutput()
 	t.Log(string(output))
 	if err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case err := <-reverseDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	dials := strings.Join(b.dials, ",")
-	for _, want := range []string{"sim-a:10086", "sim-b:10010", "sim-a:10010"} {
+	for _, want := range []string{"sim-a:10086", "sim-b:10010", "sim-a:10010", "sim-b:10012"} {
 		if !strings.Contains(dials, want) {
 			t.Fatalf("missing %s in %s", want, dials)
 		}
@@ -266,8 +348,7 @@ func TestAsteriskCellularGateway(t *testing.T) {
 	if len(b.answers) != 2 || b.uplink["sim-a"] < 5 || b.uplink["sim-b"] < 5 {
 		t.Fatalf("answers=%v audio=%v", b.answers, b.uplink)
 	}
-	if b.dtmf != 0 || b.staleHangup || b.transferred == "" || b.owners[b.transferred] != "test-client" ||
-		b.active[b.transferred].LineID != "sim-a" || len(b.active) != 1 {
-		t.Fatal("expected only the transferred SIM A call to remain, without forwarded digits or stale SIP hangup")
+	if b.dtmf != 0 || b.staleHangup || b.transferred == "" || b.returnedOwner == "" || len(b.active) != 0 {
+		t.Fatalf("unexpected DTMF=%d stale=%t transferred=%t returned=%t active=%d", b.dtmf, b.staleHangup, b.transferred != "", b.returnedOwner != "", len(b.active))
 	}
 }

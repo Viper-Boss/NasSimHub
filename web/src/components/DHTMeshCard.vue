@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAmbientMotion } from '../composables/useAmbientMotion'
 import { useI18n } from 'vue-i18n'
 import { meshCanvasLabel, meshNote, networkCardLabels } from '../i18n/networkCardNotes'
 import { advance, buildField, type MeshField } from './dhtMeshField'
@@ -59,13 +60,11 @@ async function load(): Promise<void> {
   }
 }
 
-const reducedMotion = typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const ready = computed(() => dht.value?.state === 'ready')
 
 const canvas = ref<HTMLCanvasElement | null>(null)
+const reducedMotion = useAmbientMotion(canvas)
 let field: MeshField | null = null
 let builtFor = ''
 let frame = 0
@@ -137,6 +136,10 @@ function render(): void {
 }
 
 function tick(now: number): void {
+  if (lastFrameAt && now - lastFrameAt < 1000 / 30) {
+    frame = requestAnimationFrame(tick)
+    return
+  }
   // Seconds, clamped: a tab that was in the background for a minute must not
   // jump the net a minute forward when it comes back.
   if (lastFrameAt) time += Math.min((now - lastFrameAt) / 1000, 0.05)
@@ -147,6 +150,14 @@ function tick(now: number): void {
 
 let observer: ResizeObserver | undefined
 
+function refreshMotion() {
+  if (frame) cancelAnimationFrame(frame)
+  lastFrameAt = 0
+  if (reducedMotion.value) render()
+  else frame = requestAnimationFrame(tick)
+}
+watch(reducedMotion, refreshMotion)
+
 onMounted(() => {
   void load()
   timer = setInterval(() => { void load() }, 60_000)
@@ -156,8 +167,7 @@ onMounted(() => {
   }
   // A reader who asked for no motion gets the picture, still. It carries the
   // same information -- the information is in the figures and the rows.
-  if (reducedMotion) render()
-  else frame = requestAnimationFrame(tick)
+  refreshMotion()
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
@@ -165,7 +175,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
 })
 
-watch(ready, () => { if (reducedMotion) render() })
+watch(ready, () => { if (reducedMotion.value) render() })
 
 // The state names come from the DHT settings panel's own keys rather than a
 // parallel set. One state, one translation: a second copy is a second thing to

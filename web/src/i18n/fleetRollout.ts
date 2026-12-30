@@ -1,4 +1,9 @@
 export const rolloutLabels = {
+  queued: ['排队中', 'Queued'],
+  stable: ['稳定观察通过', 'Observation passed'],
+  confirmed: ['已确认，观察稳定性', 'Confirmed, observing health'],
+  pendingReceipt: ['等待版本和回执匹配', 'Awaiting version and receipt match'],
+  evidence: ['已下载仅表示包已验签。已运行表示观察到新版驻网。收到匹配回执后才算已确认，观察时间只计入设备连续上报的有效样本。', 'Downloaded means verified locally. Running means the new version was seen registered. Confirmation requires a matching receipt. Progress uses consecutive healthy device samples.'],
   maintenanceWindow: ['等待自动维护时段', 'Waiting for maintenance window'],
   maintenanceBusy: ['等待通话或后台任务结束', 'Waiting for calls or jobs to finish'],
   off: ["已关闭", "Off"],

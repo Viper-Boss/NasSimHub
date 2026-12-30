@@ -597,7 +597,7 @@ func resolveTelegramUnitScope(
 	}
 	unit.AssignedUserEnabled = enabled != 0
 	statement := `SELECT line_id FROM modemdeck_user_lines
-		WHERE user_id = ? ORDER BY line_id`
+		WHERE user_id = ? AND (permissions & 3)=3 ORDER BY line_id`
 	arguments := []any{unit.AssignedUserID}
 	rows, err := queryer.QueryContext(ctx, statement, arguments...)
 	if err != nil {

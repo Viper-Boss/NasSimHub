@@ -430,6 +430,16 @@ func TestIOSPushTargetsAreScopedByLineAndTokenKind(t *testing.T) {
 	}
 	assertTarget(IOSPushTokenAPNS, apnsToken)
 	assertTarget(IOSPushTokenVoIP, voipToken)
+	if _, err := repository.database.Exec("UPDATE modemdeck_user_lines SET permissions=? WHERE user_id=?", auth.Calls, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := repository.IOSPushTargetsForLine(ctx, lineID, IOSPushTokenAPNS); err != nil || len(targets) > 0 {
+		t.Fatal("SMS permission was revoked", err)
+	}
+	assertTarget(IOSPushTokenVoIP, voipToken)
+	if _, err := repository.database.Exec("UPDATE modemdeck_user_lines SET permissions=? WHERE user_id=?", auth.AllLinePermissions, member.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	secondDigest := mobilepairing.TokenDigest{6, 5, 4}
 	if _, err := repository.CreateIOSPairingCredential(

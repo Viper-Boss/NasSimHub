@@ -114,7 +114,7 @@ test('every dialer request has a monotonic event revision even for the same numb
   assert.match(dialer, /\(\) => uiState\.dialRequestRevision/)
   assert.match(
     dialer,
-    /beginDraft\(uiState\.dialTarget, uiState\.dialLabel, focus, uiState\.dialLineKey\)/
+    /beginDraft\(uiState\.dialTarget, uiState\.dialLabel, focus, uiState\.dialLineKey, uiState\.dialPreference\)/
   )
   assert.match(dialer, /if \(!dialImmediately\) return/)
   assert.match(dialer, /if \(!requestedLine\) \{[\s\S]{0,160}lineReview\.value = 'missing'\s*return/)

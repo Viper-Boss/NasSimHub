@@ -35,21 +35,29 @@ type hubSample struct {
 	Temp      *float64          `json:"temp"`
 	RAM       *float64          `json:"ram"`
 	Disk      *float64          `json:"disk"`
+	CPU       *float64          `json:"cpu"`
+	Free      *uint64           `json:"freeBytes"`
+	ClipDisk  *float64          `json:"clipDisk"`
+	ClipFree  *uint64           `json:"clipFreeBytes"`
+	DBMS      *float64          `json:"databaseMs"`
+	Issues    map[string]string `json:"issues,omitempty"`
 }
 type hubJournal struct {
-	ForwardSeen        map[string]bool   `json:"forward_seen,omitempty"`
-	Pending            []hubNotice       `json:"pending,omitempty"`
-	Identities         map[string]string `json:"identities,omitempty"`
-	Events             []hubEvent        `json:"events"`
-	Samples            []hubSample       `json:"samples"`
-	ReadAt             int64             `json:"readAt"`
-	LastBackup         int64             `json:"lastBackup"`
-	LastBackupFailedAt int64             `json:"lastBackupFailedAt,omitempty"`
-	LastBackupError    string            `json:"lastBackupError,omitempty"`
-	LastDaily          string            `json:"lastDaily"`
-	Beat               int64             `json:"beat"`
-	Warnings           map[string]bool   `json:"warnings"`
-	Repairs            []int64           `json:"repairs"`
+	ForwardSeen        map[string]bool    `json:"forward_seen,omitempty"`
+	Pending            []hubNotice        `json:"pending,omitempty"`
+	Identities         map[string]string  `json:"identities,omitempty"`
+	Events             []hubEvent         `json:"events"`
+	Samples            []hubSample        `json:"samples"`
+	ReadAt             int64              `json:"readAt"`
+	LastBackup         int64              `json:"lastBackup"`
+	LastBackupFailedAt int64              `json:"lastBackupFailedAt,omitempty"`
+	LastBackupError    string             `json:"lastBackupError,omitempty"`
+	LastDrill          *backupDrillStatus `json:"lastDrill,omitempty"`
+	LastAutoDrill      int64              `json:"lastAutoDrill,omitempty"`
+	LastDaily          string             `json:"lastDaily"`
+	Beat               int64              `json:"beat"`
+	Warnings           map[string]bool    `json:"warnings"`
+	Repairs            []int64            `json:"repairs"`
 }
 
 func (h *hubRuntime) load() {
@@ -151,7 +159,6 @@ func (api *API) hubWatch(ctx context.Context) {
 	defer tick.Stop()
 	var count int
 	var previous []string
-	var lastTry time.Time
 	for ctx.Err() == nil {
 		now := time.Now()
 		opt := h.config()
@@ -211,6 +218,13 @@ func (api *API) hubWatch(ctx context.Context) {
 				alerts = append(alerts, desc)
 			}
 			check("agent", "主机代理离线", !sample.Agent)
+			check("database", "数据库查询失败或超时", sample.DBMS == nil)
+			if sample.CPU != nil {
+				check("cpu", "主机 CPU 使用率过高", *sample.CPU >= 95)
+			}
+			if sample.ClipDisk != nil {
+				check("recording-storage", "录音目录可用空间不足", *sample.ClipDisk >= float64(opt.Disk))
+			}
 			check("no-lines", "未检测到通信线路", sample.Agent && len(lines) == 0)
 			check("network", "NKN 连接异常", sample.NKN == "error")
 			check("dht", "DHT 连接异常", sample.DHT == "error" || sample.DHT == "unavailable")
@@ -299,18 +313,6 @@ func (api *API) hubWatch(ctx context.Context) {
 			h.mu.Unlock()
 			previous = nil
 		}
-		if opt.Backup && now.Sub(lastTry) > time.Hour {
-			h.mu.Lock()
-			run := !h.busy && now.Sub(time.UnixMilli(h.journal.LastBackup)) >= 24*time.Hour
-			if run {
-				h.busy = true
-			}
-			h.mu.Unlock()
-			if run {
-				lastTry = now
-				_ = api.hubBackup(ctx)
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return
@@ -329,17 +331,24 @@ func containsHub(xs []string, x string) bool {
 func (api *API) hubSample(ctx context.Context) (hubSample, []store.LineSummary) {
 	limit, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	s := hubSample{At: time.Now().UnixMilli(), NKN: "unavailable", DHT: "disabled", Bluetooth: "unavailable", Signals: map[string]uint32{}}
+	s := hubSample{At: time.Now().UnixMilli(), NKN: "unavailable", DHT: "disabled", Bluetooth: "unavailable", Signals: map[string]uint32{}, Issues: map[string]string{}}
 	var lines []store.LineSummary
 	if api.communications != nil {
 		if t, e := api.communications.Status(limit); e == nil {
 			s.Agent = t.Connected
 			lines = t.Lines
+			if !s.Agent {
+				s.Issues["agent"] = "offline"
+			}
+		} else {
+			s.Issues["agent"] = probeIssue(e)
 		}
+	} else {
+		s.Issues["agent"] = "unconfigured"
 	}
 	// SystemMetrics belongs to the cellular module. Host health must
 	// remain available even when there is no module or ADB connection.
-	s.Temp, s.RAM, s.Disk = hubHostMetrics(api.hub.dir)
+	api.measureSystem(ctx, &s)
 	if api.nknNetwork != nil {
 		s.NKN = api.nknNetwork.status().Runtime.State
 	}
@@ -347,6 +356,8 @@ func (api *API) hubSample(ctx context.Context) (hubSample, []store.LineSummary) 
 		d := api.dhtRuntimeStatus(limit, cfg, false)
 		s.DHT = d.State
 		s.Peers = d.ConnectedPeers
+	} else if e != nil {
+		s.DHT = "unavailable"
 	}
 	if b := api.rustSimHubBluetooth; b != nil {
 		s.Bluetooth = "已关闭"

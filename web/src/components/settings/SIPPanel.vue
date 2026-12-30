@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { bindGroup, syncGroup, routeStages } from '../../utils/householdCalls'
+import { bindGroup, syncGroup, routeStages, invalidSchedule } from '../../utils/householdCalls'
 import { sipText } from '../../i18n/sipMessages'
 import SelectControl from '../SelectControl.vue'
+import SIPRouteEditor from './SIPRouteEditor.vue'
 import { Copy, Network, Phone, Plus, RefreshCw, Save, Trash2 } from '@lucide/vue'
 import { readSIPSettings, saveSIPSettings, type SIPConfiguration, type SIPLineRoute, type SIPExtension, type SIPStatus } from '../../api/sip'
 import { lineDisplayLabel } from '../../utils/lineIdentity'
@@ -27,12 +28,47 @@ const options = computed(() => lines.value.map(line => ({
 const remaining = computed(() => options.value.filter(line => !config.value?.lines.some(route => route.line_id === line.id)))
 const dirty = computed(() => !!config.value && JSON.stringify(config.value) !== JSON.stringify(status.value?.configuration))
 const phoneCount = computed(() => status.value?.endpoints.filter(endpoint => endpoint.state.toLowerCase() === 'online').length || 0)
+const stale = ref(false)
+const liveError = ref(false)
+let refreshing = false
+let timer:ReturnType<typeof setInterval> | undefined
+let disposed = false
+
+// Poll only operational fields. Never replace a draft or one-time credentials.
+async function poll() {
+  const previous=status.value
+  if(disposed || document.hidden || loading.value || saving.value || refreshing || !previous || stale.value)return
+  refreshing=true
+  try {
+    const { status: next }=await readSIPSettings()
+    if(disposed || status.value!==previous || loading.value || saving.value)return
+    if(!next){liveError.value=true;return}
+    if(next.revision!==previous.revision){
+      stale.value=true
+      return
+    }
+    liveError.value=false
+    previous.endpoints=next.endpoints||[]
+    previous.connected=next.connected
+    previous.plans=next.plans
+  } catch { if(!disposed && status.value===previous)liveError.value=true }
+  finally { refreshing=false }
+}
+const activityLabels:Record<string,string>={idle:'Idle',busy:'Busy',ringing:'Ringing',talking:'On a call',offline:'Offline'}
+function endpoint(number:string) {
+  return liveError.value || stale.value ? undefined : status.value?.endpoints.find(e=>e.number===number)
+}
+function currentPlan(lineID:string) {
+  return liveError.value || stale.value ? undefined : status.value?.plans?.find(p=>p.line_id===lineID)
+}
 
 function label(id: string) {
   return options.value.find(line => line.id === id)?.label || id
 }
 
 function apply(next: SIPStatus) {
+  stale.value=false
+  liveError.value=false
   const nextConfig = structuredClone(next.configuration)
   nextConfig.extensions ||= []
   nextConfig.lines ||= []
@@ -73,6 +109,9 @@ function removePhone(number: string) {
   for (const route of config.value.lines) {
     route.ring = route.ring.filter(extension => extension !== number)
     route.fallback = route.fallback?.filter(extension => extension !== number)
+    for (const rule of route.schedule?.rules || []) {
+      if(rule.members)rule.members=rule.members.filter(n=>n!==number)
+    }
     ensurePrimary(route)
   }
 }
@@ -85,6 +124,9 @@ function renamePhone(phone: SIPExtension, event: Event) {
   for (const route of config.value.lines) {
     route.ring = route.ring.map(value => value === phone.number ? number : value)
     route.fallback = route.fallback?.map(value => value === phone.number ? number : value)
+    for (const rule of route.schedule?.rules || []) {
+      if(rule.members)rule.members=rule.members.map(n=>n===phone.number?number:n)
+    }
   }
   for(const group of config.value.groups||[])group.members=group.members.map(n=>n===phone.number?number:n)
   phone.number = number
@@ -93,6 +135,7 @@ function renamePhone(phone: SIPExtension, event: Event) {
 
 function ensurePrimary(route: SIPLineRoute) {
   if (!route.ring.length) {
+    route.schedule = undefined
     route.fallback = []
     route.allow_transfer = false
     route.no_answer = undefined
@@ -131,7 +174,7 @@ function rotatePassword(phone: SIPExtension) {
 }
 
 function phoneState(number: string) {
-  const snapshot = status.value?.endpoints.find(endpoint => endpoint.number === number)
+  const snapshot = endpoint(number)
   if (snapshot?.state.toLowerCase() === 'online') return w('Online')
   if (snapshot?.state.toLowerCase() === 'offline') return w('Offline')
   return w('Registration unknown')
@@ -154,7 +197,11 @@ function moveMember(id:string,index:number){
  syncGroup(config.value,id)
 }
 async function save() {
-  if (!config.value || !status.value || saving.value) return
+  if (!config.value || !status.value || saving.value || stale.value || loading.value) return
+  if (config.value.lines.some(invalidSchedule)) {
+    error.value=w('Check names, times, holiday dates and selected phones.')
+    return
+  }
   if(config.value.groups?.some(g=>!g.members.length||!g.name.trim())){
     error.value=w('Give each group a name and at least one extension.')
     return
@@ -185,7 +232,16 @@ async function copyPassword(number: string, password: string) {
   }
 }
 
-onMounted(() => void load())
+onMounted(() => {
+  void load()
+  timer=setInterval(poll,5000)
+  document.addEventListener('visibilitychange',poll)
+})
+onBeforeUnmount(()=>{
+  disposed=true
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange',poll)
+})
 </script>
 
 <template>
@@ -206,9 +262,25 @@ onMounted(() => void load())
     </div>
     <template v-if="available && config">
       <div class="sip-metrics">
-        <div><Network :size="18" /><small>{{ w('Gateway') }}</small><strong>{{ status?.connected ? w('Connected') : config.enabled ? w('Waiting') : w('Disabled') }}</strong></div>
-        <div><Phone :size="18" /><small>{{ w('Online extensions') }}</small><strong>{{ phoneCount }} / {{ config.extensions.length }}</strong></div>
-        <div><Network :size="18" /><small>{{ w('SIM lines') }}</small><strong>{{ config.lines.length }}</strong></div>
+        <div><Network :size="18" /><small>{{ w('Gateway') }}</small><strong>{{ liveError||stale ? '—' : status?.connected ? w('Connected') : status?.configuration.enabled ? w('Waiting') : w('Disabled') }}</strong></div>
+        <div><Phone :size="18" /><small>{{ w('Online extensions') }}</small><strong>{{ liveError||stale ? '—' : phoneCount }} / {{ status?.configuration.extensions.length }}</strong></div>
+        <div><Network :size="18" /><small>{{ w('SIM lines') }}</small><strong>{{ status?.configuration.lines.length }}</strong></div>
+      </div>
+      <p v-if="liveError" role="status" class="sip-info">{{w('Live status unavailable. Retrying…')}}</p>
+      <div v-if="stale" class="sip-info" role="status">
+        {{w('Another administrator saved new settings. Your draft is unchanged.')}}
+        <button class="secondary-button" @click="load">{{w('Discard draft and reload')}}</button>
+      </div>
+      <div v-if="status?.configuration.extensions.length" class="sip-card">
+        <div class="sip-card-title"><h3>{{w('Switchboard')}}</h3><small>{{w('Current configuration · refreshes every 5 s')}}</small></div>
+        <div class="sip-directory"><div v-for="e in status.configuration.extensions" :key="e.number">
+          <strong>{{e.number}} <span>{{e.name}}</span></strong>
+          <small>{{phoneState(e.number)}}</small>
+          <span v-if="endpoint(e.number)?.activity && endpoint(e.number)?.activity!=='offline'" class="sip-activity" :data-state="endpoint(e.number)?.activity">
+            {{w(activityLabels[endpoint(e.number)?.activity||'']||'Activity unknown')}}
+          </span>
+          <span v-for="id in endpoint(e.number)?.lines" :key="id" class="sip-line">{{label(id)}}</span>
+        </div></div>
       </div>
       <div v-if="Object.keys(issued).length" class="sip-card sip-credentials">
         <h3>{{ w('New extension passwords') }}</h3>
@@ -251,9 +323,6 @@ onMounted(() => void load())
           <button type="button" class="secondary-button" :disabled="(config.groups?.length||0)>=32" @click="addGroup"><Plus :size="15"/>{{w('New group')}}</button>
         </div>
         <p>{{w('Dial the extension directly for an internal call. No SIM or outside prefix is used.')}}</p>
-        <div class="sip-directory"><div v-for="e in config.extensions" :key="e.number">
-          <strong>{{e.number}}</strong><span>{{e.name||w('Extension')}}</span><small>{{phoneState(e.number)}}</small>
-        </div></div>
         <article v-for="group in config.groups" :key="group.id" class="sip-extension">
           <div class="sip-row"><input v-model.trim="group.name" :aria-label="w('Group name')" maxlength="32"/>
             <button class="icon-button" type="button" :disabled="config.lines.some(r=>r.group_id===group.id)" :aria-label="w('Remove group')" @click="config.groups=config.groups?.filter(g=>g!==group)"><Trash2 :size="15"/></button>
@@ -307,17 +376,20 @@ onMounted(() => void load())
             </div>
             <div class="sip-grid"><label>{{w('After the last stage')}}<SelectControl :model-value="route.no_answer||''" :label="w('After the last stage')" :options="onMiss" @update:model-value="route.no_answer=$event" /></label></div>
             <p v-if="route.no_answer==='mailbox'">{{w('Enable voicemail and prepare a greeting in Gateway health. If unavailable, manual answering stays active.')}}</p>
+            <small>{{w('Base route before schedule')}}</small>
             <ol class="sip-flow"><li v-for="(stage,i) in routeStages(route)" :key="i">
               <small>{{stage.start}}–{{stage.end}} s</small>
-              <b>{{stage.members.map(n=>config?.extensions.find(e=>e.number===n)?.name||n).join(' + ')}}</b>
+              <b>{{stage.members.map(n=>[n,config?.extensions.find(e=>e.number===n)?.name].filter(Boolean).join(' ')).join(' + ')}}</b>
             </li><li><small>{{w('No answer')}}</small><b>{{onMiss.find(o=>o.value===(route.no_answer||''))?.label}}</b></li></ol>
+            <SIPRouteEditor :route="route" :phones="config.extensions" :active="currentPlan(route.line_id)" :running="status?.connected||false"
+                :saved="status?.configuration.lines.find(r=>r.line_id===route.line_id)" @change="route.schedule=$event" />
             <label class="sip-toggle"><input v-model="route.allow_transfer" type="checkbox" class="ui-check" />{{ w('Allow transfers during SIM calls') }}</label>
             <p v-if="route.allow_transfer" class="sip-info">{{ w('Private consultation: ***extension#. When answered press # to transfer, or * to return. No confirmation in 60 s returns to the original phone.') }}</p>
             <p v-if="route.allow_transfer" class="sip-info">{{ w('On the desk phone dial **, the extension or six-digit code, then #. Get a code from the active call in the web or iOS client. Keep the desk phone connected until the other device accepts.') }}</p>
           </template>
         </article>
       </div>
-      <footer class="sip-footer"><span>{{ w('The phone system must be idle when applying changes.') }}</span><button class="primary-button" :disabled="!dirty || saving" @click="save"><Save :size="16" />{{ saving ? w('Applying…') : w('Save and apply') }}</button></footer>
+      <footer class="sip-footer"><span>{{ w('The phone system must be idle when applying changes.') }}</span><button class="primary-button" :disabled="!dirty || saving || stale" @click="save"><Save :size="16" />{{ saving ? w('Applying…') : w('Save and apply') }}</button></footer>
     </template>
   </section>
 </template>
@@ -328,6 +400,10 @@ onMounted(() => void load())
 .sip-directory>div{flex:1 0 min(140px,100%);border:1px solid var(--border);background:var(--surface)}
 .sip-directory strong{font-size:20px;color:var(--accent);font-variant-numeric:tabular-nums}
 .sip-directory small,.sip-flow small{color:var(--muted)}
+.sip-directory strong span,.sip-line,.sip-card-title small{font-size:13px;color:var(--muted-strong)}
+.sip-activity{font-size:13px;font-weight:650;color:var(--muted-strong)}
+.sip-activity[data-state="ringing"],.sip-activity[data-state="busy"]{color:var(--warning)}
+.sip-activity[data-state="talking"]{color:var(--success)}
 .sip-flow li{font-size:13px;border-left:2px solid var(--accent)}
 .sip-flow li:last-child{background:var(--surface);border:1px dashed var(--border)}
 .sip-panel{display:grid;gap:16px;max-width:1080px;margin:auto}
