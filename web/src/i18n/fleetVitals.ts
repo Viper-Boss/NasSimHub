@@ -29,6 +29,11 @@ const en: typeof zh = {
 
 export const vitalsWords = (locale: string) => locale.startsWith('zh') ? zh : en
 
+export function signalGrade(bars: number, locale: string) {
+  return (locale.startsWith('zh') ? ['极弱', '较弱', '一般', '良好', '很强']
+    : ['Very weak', 'Weak', 'Fair', 'Good', 'Strong'])[bars]
+}
+
 export function elapsed(value: number | null, locale: string) {
   if (value == null || !Number.isFinite(value) || value < 0) return '—'
   const t = vitalsWords(locale)
@@ -42,6 +47,15 @@ export function imsText(value: Vitals['ims'], locale: string) {
   if (value === 'volte') return 'VoLTE'
   if (value === 'vowifi') return 'VoWiFi'
   return vitalsWords(locale)[value]
+}
+
+export function homeVoice(v: Vitals, locale: string) {
+  if (!v.active) return vitalsWords(locale).offline
+  if (!v.registered) return locale.startsWith('zh') ? '未驻网' : 'No network'
+  if (['no_imsa', 'unknown', 'unavailable'].includes(v.ims))
+    return locale.startsWith('zh') ? 'IMS 待确认' : 'IMS unverified'
+  const text = imsText(v.ims, locale)
+  return v.ims === 'volte' || v.ims === 'vowifi' ? text : 'IMS ' + text
 }
 
 export function warnings(v: Vitals, locale: string) {

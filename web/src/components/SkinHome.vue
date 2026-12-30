@@ -21,13 +21,13 @@ import { lineDisplayAlias, lineDisplayCarrier, lineDisplayNumber } from '../util
 import { collectCodeSuggestions } from '../utils/smsInsight'
 import GatewayOverview from './GatewayOverview.vue'
 import OrbitalEarth from './OrbitalEarth.vue'
-import SignalBars from './SignalBars.vue'
+import HomeSignal from './HomeSignal.vue'
 import SmsCodeButton from './SmsCodeButton.vue'
 
 type LineCard = {
   recent?: string; voice?: string
   line: LineSummary; number: string; ip: string; usb: boolean; label: string
-  registered: boolean; strength: string | null; vitals?: ReturnType<typeof moduleRows>[number]['vitals']; alert: string
+  registered: boolean; bars: number | null; strength: string | null; vitals?: ReturnType<typeof moduleRows>[number]['vitals']; alert: string
 }
 const props = defineProps<{
   skin: Skin
@@ -61,7 +61,8 @@ const cards = computed(() => props.lines.map((card, index) => {
     ...card,
     id: lineKey(card.line),
     tone: `is-tone-${index % 6}`,
-    carrier: lineDisplayCarrier(line) || lineDisplayAlias(line) || copy.value.lines,
+    carrier: lineDisplayCarrier(line) || lineDisplayAlias(line) || (copy.value.lines + ' ' + (index + 1)),
+    voiceDetail: card.vitals?.registered ? imsText(card.vitals.ims, locale.value) : undefined,
     alias: lineDisplayCarrier(line) ? lineDisplayAlias(line) : '',
     title: lineDisplayNumber(line) || t('calls.unknownNumber'),
     technology: card.registered ? accessTechnologyLabel(card.line.serving_radio?.access_technology) : '',
@@ -199,12 +200,11 @@ const count = (value: number | null) => value ?? '—'
             <span class="skin-sim__carrier"><strong>{{ card.carrier }}</strong><span v-if="card.alias">{{ card.alias }}</span></span>
             <span class="skin-sim__number"><b>{{ card.title }}</b><i class="skin-sim__chip" aria-hidden="true" /></span>
             <span class="skin-sim__facts">
-              <span><SignalBars :value="card.registered ? card.line.signal_quality : null" />{{ card.technology }} <bdi dir="ltr">{{ card.strength ?? t('signal.unknown') }}</bdi></span>
+              <span><HomeSignal :bars="card.bars" :reading="card.strength" />{{ card.technology }}</span>
+              <span :title="card.voiceDetail">{{ card.voice || '—' }}</span>
               <span v-if="admin && (card.ip || card.remote)">{{ card.usb ? 'USB' : 'IP' }} <bdi dir="ltr">{{ card.ip || '—' }}</bdi></span>
-              <span v-if="card.vitals?.active">IMS {{ imsText(card.vitals.ims, locale) }}</span>
-              <span v-else>{{ card.voice }}</span>
-              <span>{{ card.recent }}</span>
               <span v-if="card.vitals?.temperature != null">{{ card.vitals.temperature.toFixed(1) }} °C</span>
+              <span v-if="card.recent" class="skin-sim__recent">{{ card.recent }}</span>
             </span>
             <span v-if="card.alert" class="skin-sim__alert">{{ card.alert }}</span>
           </button>
@@ -258,17 +258,16 @@ const count = (value: number | null) => value ?? '—'
               <header><h2>{{ skin === 'signal' ? headline : copy.lines }}</h2>
                 <RouterLink to="/devices">{{ t('dashboard.manageDevices') }}<ChevronRight :size="16" /></RouterLink></header>
               <RouterLink v-for="card in cards" :key="card.id || card.label" class="skin-line" :class="{ 'is-off': !card.registered }" :to="card.to">
-                <SignalBars :value="card.registered ? card.line.signal_quality : null" />
+                <HomeSignal :bars="card.bars" :reading="card.strength" />
                 <span class="skin-line__name"><strong>{{ card.carrier }}<em v-if="card.alias">{{ card.alias }}</em></strong><b>{{ card.title }}</b>
                   <small>
                     <span v-if="admin && (card.ip || card.remote)">{{ card.usb ? 'USB' : 'IP' }} <bdi dir="ltr">{{ card.ip || '—' }}</bdi></span>
-                    <span v-if="card.vitals?.active">IMS {{ imsText(card.vitals.ims, locale) }}</span>
-                    <span v-else>{{ card.voice }}</span>
+                    <span :title="card.voiceDetail">{{ card.voice }}</span>
                     <span>{{ card.recent }}</span>
                     <span v-if="card.vitals?.temperature != null">{{ card.vitals.temperature.toFixed(1) }} °C</span>
                     <span v-if="card.alert" class="skin-line__alert">{{ card.alert }}</span>
                   </small></span>
-                <span class="skin-line__signal">{{ card.technology }} <bdi dir="ltr">{{ card.strength ?? t('signal.unknown') }}</bdi></span>
+                <span class="skin-line__signal">{{ card.technology }}</span>
               </RouterLink>
               <p v-if="!cards.length" class="skin-empty">{{ lineNotice }}</p>
             </section>
