@@ -34,6 +34,11 @@ html[data-skin="cards"] .skin-home--cards > * { max-width: 1420px; margin-inline
 html[data-skin="cards"] .skin-home--cards .skin-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 8px 18px; }
 html[data-skin="cards"] .skin-home--cards .skin-hero h1 { margin-inline-end: auto; font-size: 32px; line-height: 1.2; font-weight: 800; }
 html[data-skin="cards"] .skin-sims { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 20px; margin-bottom: 30px; }
+@media (min-width: 861px) {
+  @container skin (min-width: 640px) and (width < 1300px) {
+    html[data-skin="cards"] .skin-sims:has(> .skin-sim:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+}
 html[data-skin="cards"] .skin-sim { display: grid; container-type: inline-size; --sim: #0a5cff; --sim-ink: #ffffff; position: relative; min-width: 0; max-width: 700px; color: var(--sim-ink); }
 html[data-skin="cards"] .skin-sim.is-tone-1 { --sim: #ffb400; --sim-ink: #1b1300; }
 html[data-skin="cards"] .skin-sim.is-tone-2 { --sim: #00806a; }
